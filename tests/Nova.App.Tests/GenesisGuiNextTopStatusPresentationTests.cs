@@ -102,6 +102,70 @@ public sealed class GenesisGuiNextTopStatusPresentationTests
             network with { Nat = network.Nat with { RegisteredInternalPorts = [] } }).Port.Text);
     }
 
+    [Fact]
+    public void PortIndicatorUsesGreenForOpenAndRedForClosedOrErrorAcrossManualChecks()
+    {
+        var baseNetwork = Network() with
+        {
+            PublicListenerAvailability = NovaApplicationPublicListenerAvailability.Unavailable,
+            PublicRelay = null,
+            Nat = null,
+        };
+
+        var openValue = GenesisGuiNextTopStatusPresentation.Create(null, baseNetwork with
+        {
+            PortCheck = new(NovaPortCheckState.Open, 7144, "198.51.100.1", "開放済み", DateTimeOffset.UtcNow),
+        }).Port;
+        Assert.Equal("外部到達確認済み", openValue.Text);
+        Assert.Equal("開放", openValue.Compact);
+        Assert.Equal("開放済", GenesisGuiNextTopStatusPresentation.Display(openValue, false));
+        Assert.Equal(GenesisGuiNextDesign.Success, openValue.Color);
+
+        var closedValue = GenesisGuiNextTopStatusPresentation.Create(null, baseNetwork with
+        {
+            PortCheck = new(NovaPortCheckState.Closed, 7144, "198.51.100.1", "未開放", DateTimeOffset.UtcNow),
+        }).Port;
+        Assert.Equal("外部到達不可", closedValue.Text);
+        Assert.Equal("不可", closedValue.Compact);
+        Assert.Equal("未開放", GenesisGuiNextTopStatusPresentation.Display(closedValue, false));
+        Assert.Equal(GenesisGuiNextDesign.Recording, closedValue.Color);
+
+        var checkingValue = GenesisGuiNextTopStatusPresentation.Create(null, baseNetwork with
+        {
+            PortCheck = new(NovaPortCheckState.Checking, 7144, null, "確認中", null),
+        }).Port;
+        Assert.Equal("確認", checkingValue.Compact);
+        Assert.Equal("確認中", GenesisGuiNextTopStatusPresentation.Display(checkingValue, false));
+        Assert.Equal(GenesisGuiNextDesign.Warning, checkingValue.Color);
+
+        var failedValue = GenesisGuiNextTopStatusPresentation.Create(null, baseNetwork with
+        {
+            PortCheck = new(NovaPortCheckState.Failed, 7144, null, "失敗", DateTimeOffset.UtcNow),
+        }).Port;
+        Assert.Equal("確認エラー", failedValue.Text);
+        Assert.Equal(GenesisGuiNextDesign.Recording, failedValue.Color);
+
+        // 公開待受ポートが変更された後は古いポートのチェック結果を流用しない。
+        var mismatchedListener = Network() with
+        {
+            PublicRelay = null,
+            SharedPublicRelay = new(GenesisSharedPublicRelayState.Listening, 7145, 0, null, false, null),
+            PortCheck = new(NovaPortCheckState.Open, 7144, "198.51.100.1", "開放済み", DateTimeOffset.UtcNow),
+        };
+        var fallbackValue = GenesisGuiNextTopStatusPresentation.Create(null, mismatchedListener).Port;
+        Assert.Equal("待受中・到達未確認", fallbackValue.Text);
+        Assert.NotEqual(GenesisGuiNextDesign.Success, fallbackValue.Color);
+
+        // 既存の NAT 到達不可・エラー状態も赤で表示する。
+        var unreachableNat = Network() with
+        {
+            Nat = Mapping() with { ExternalReachability = NatDisplayReachability.Unreachable },
+        };
+        Assert.Equal(GenesisGuiNextDesign.Recording, GenesisGuiNextTopStatusPresentation.Create(null, unreachableNat).Port.Color);
+        var conflictNat = Network() with { Nat = Mapping() with { State = NatDisplayState.PortConflict } };
+        Assert.Equal(GenesisGuiNextDesign.Recording, GenesisGuiNextTopStatusPresentation.Create(null, conflictNat).Port.Color);
+    }
+
     private static NovaApplicationNetworkSnapshot Network() => new(
         true, false, false, false, 1, false, false, false, null, false, 0, 0, 0, null,
         NovaApplicationNetworkFailure.None, NovaApplicationNetworkFailure.None, null, null,

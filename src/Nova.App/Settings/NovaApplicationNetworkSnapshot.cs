@@ -34,6 +34,22 @@ internal enum NovaApplicationPublicListenerAvailability
     Failed,
 }
 
+internal enum NovaPortCheckState
+{
+    NotChecked,
+    Checking,
+    Open,
+    Closed,
+    Failed,
+}
+
+internal sealed record NovaPortCheckSnapshot(
+    NovaPortCheckState State,
+    int? CheckedPort,
+    string? ExternalAddress,
+    string? Message,
+    DateTimeOffset? CheckedAt);
+
 internal sealed record NovaApplicationNetworkInitializationResult(
     bool Initialized,
     NovaApplicationNetworkFailure Failure);
@@ -73,6 +89,7 @@ internal sealed record NovaApplicationNetworkSnapshot(
     // Has its own revision: the relay progresses independently of settings.
     public NovaPublicRelaySnapshot? PublicRelay { get; init; }
     public GenesisSharedPublicRelaySnapshot? SharedPublicRelay { get; init; }
+    public NovaPortCheckSnapshot? PortCheck { get; init; }
 
     public NovaApplicationNetworkFailure SafeFailure =>
         ShutdownFailure != NovaApplicationNetworkFailure.None ? ShutdownFailure :

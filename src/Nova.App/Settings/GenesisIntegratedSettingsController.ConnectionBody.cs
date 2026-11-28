@@ -23,7 +23,7 @@ internal sealed partial class GenesisIntegratedSettingsController
     private bool _placingConnectionBody;
 
     private nint[] ConnectionBodyTexts => [_connectionNotice, _connectionRuntime, _connectionSaved, _connectionStatus];
-    private nint[] ConnectionBodyControls => [.. ConnectionBodyTexts, .. _connectionLabels, .. _connectionInputs, _connectionWan, _natSettingsStatus];
+    private nint[] ConnectionBodyControls => [.. ConnectionBodyTexts, .. _connectionLabels, .. _connectionInputs, _connectionWan, _connectionPortCheck, _connectionPortCheckStatus, _natSettingsStatus];
 
     internal static nint CreateConnectionBodyWindow(nint parent, nint instance, nint owner)
     {
@@ -66,6 +66,12 @@ internal sealed partial class GenesisIntegratedSettingsController
         {
             controller._host.ProcessCommand(value, data);
             return 0;
+        }
+
+        if (message == WindowMessageDrawItem && data != 0 &&
+            controller.DrawButton(Marshal.PtrToStructure<Win32DrawItem>(data)))
+        {
+            return 1;
         }
 
         if (message is 0x0115 or 0x020A)
@@ -160,6 +166,11 @@ internal sealed partial class GenesisIntegratedSettingsController
 
                 Add(_connectionWan, 188, top, Math.Max(140, width - 190), 26);
                 top += 34;
+                Add(_connectionPortCheck, 188, top, 168, 28);
+                top += 34;
+                var portCheckHeight = Math.Max(22, TextHeight(_connectionPortCheckStatus, Math.Max(140, width - 190)));
+                Add(_connectionPortCheckStatus, 188, top, Math.Max(140, width - 190), portCheckHeight);
+                top += portCheckHeight + 8;
                 var natHeight = Math.Max(38, TextHeight(_natSettingsStatus, width));
                 Add(_natSettingsStatus, 2, top, width, natHeight);
                 top += natHeight + 8;

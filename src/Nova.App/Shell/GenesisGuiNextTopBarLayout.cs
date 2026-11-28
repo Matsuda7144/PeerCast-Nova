@@ -34,7 +34,7 @@ internal static class GenesisGuiNextTopBarLayout
 
     internal static (int Left, int Width) StatusCell(int width, int index)
     {
-        ReadOnlySpan<int> weights = width < FullStatusWidth ? [80, 64, 64, 64, 80] : [124, 72, 92, 92, 144];
+        ReadOnlySpan<int> weights = width < FullStatusWidth ? [78, 56, 62, 62, 94] : [124, 72, 92, 92, 144];
         var total = width < FullStatusWidth ? 352 : FullStatusWidth;
         var left = 0;
         for (var i = 0; i < index; i++) left += weights[i];

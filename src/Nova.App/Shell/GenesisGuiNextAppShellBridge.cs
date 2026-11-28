@@ -459,7 +459,7 @@ internal sealed partial class GenesisGuiNextAppShellBridge : IAsyncDisposable
             0,
             "STATIC",
             GenesisGuiNextTopStatusPresentation.FormatUnavailable(),
-            WindowStyleChild | WindowStyleVisible,
+            WindowStyleChild | WindowStyleVisible | 0x0100, // SS_NOTIFY: Port セルクリックでポート確認を実行するため通知を有効化する。
             8,
             0,
             statusTextWidth,
@@ -998,6 +998,12 @@ internal sealed partial class GenesisGuiNextAppShellBridge : IAsyncDisposable
         if (message == PublishingExternalProbeCompleted)
         {
             state.Publishing.CompleteExternalProbe(wParam);
+            return 0;
+        }
+        if (message == PortReachabilityCheckCompleted)
+        {
+            state.Settings.CompletePortCheck(wParam);
+            state.RefreshTopStatus();
             return 0;
         }
         if (message == WindowMessageCommand)

@@ -13,6 +13,8 @@ internal sealed partial class GenesisIntegratedSettingsController
     private nint _yellowPagesCategory;
     private nint _connectionIpv6;
     private nint _connectionWan;
+    private nint _connectionPortCheck;
+    private nint _connectionPortCheckStatus;
     private nint _connectionAutoMapping;
     private nint _natSettingsStatus;
     private nint _ypEnabled;
@@ -32,8 +34,8 @@ internal sealed partial class GenesisIntegratedSettingsController
     private Task<GenesisGuiNextConnectionSaveResult>? _connectionSave;
 
     private nint[] NetworkSettingsInputs => [.. _connectionInputs, .. _ypInputs];
-    private nint[] NetworkSettingsTexts => [.. _connectionLabels, .. _ypLabels, _natSettingsStatus, .. ConnectionBodyTexts];
-    private nint[] NetworkSettingsButtons => [_connectionCategory, _yellowPagesCategory, _ypNew, _ypRemove, _ypToggle];
+    private nint[] NetworkSettingsTexts => [.. _connectionLabels, .. _ypLabels, _natSettingsStatus, _connectionPortCheckStatus, .. ConnectionBodyTexts];
+    private nint[] NetworkSettingsButtons => [_connectionCategory, _yellowPagesCategory, _connectionPortCheck, _ypNew, _ypRemove, _ypToggle];
     private bool NetworkCategory => _settingsCategory is GenesisIntegratedSettingsCategory.Connection or GenesisIntegratedSettingsCategory.YellowPages;
     private bool ConnectionCategory => _settingsCategory == GenesisIntegratedSettingsCategory.Connection;
     private bool YellowPagesCategory => _settingsCategory == GenesisIntegratedSettingsCategory.YellowPages;
@@ -69,6 +71,9 @@ internal sealed partial class GenesisIntegratedSettingsController
         _connectionIpv6 = Check("IPv6を使う（未対応）", ConnectionIpv6Id);
         _connectionWan = Check("WAN Relayを公開", ConnectionWanId);
         _ = SetParent(_connectionWan, _connectionBody);
+        _connectionPortCheck = _host.CreateOwnerDrawButton("ポート開放テスト", _connectionBody, ConnectionPortCheckId, 0, instance);
+        _connectionPortCheckStatus = Control("STATIC", string.Empty, 0, 0);
+        _ = SetParent(_connectionPortCheckStatus, _connectionBody);
         _connectionAutoMapping = Check(GenesisNetworkSettingsWindow.NatCheckboxLabel, ConnectionAutoMappingId);
         _natSettingsStatus = Control("STATIC", string.Empty, 0, 0);
         _ = SetParent(_natSettingsStatus, _connectionBody);
@@ -159,6 +164,8 @@ internal sealed partial class GenesisIntegratedSettingsController
 
         Show(_connectionIpv6, ConnectionCategory);
         Show(_connectionWan, ConnectionCategory);
+        Show(_connectionPortCheck, ConnectionCategory);
+        Show(_connectionPortCheckStatus, ConnectionCategory);
         Show(_connectionAutoMapping, ConnectionCategory);
         Show(_natSettingsStatus, ConnectionCategory);
         Show(_connectionBody, ConnectionCategory);
@@ -280,6 +287,10 @@ internal sealed partial class GenesisIntegratedSettingsController
                 _ = nat.SetEnabledAsync(SendMessageW(_connectionAutoMapping, 0xF0, 0, 0) == 1);
             }
         }
+        else if (ConnectionCategory && id == ConnectionPortCheckId && control == _connectionPortCheck)
+        {
+            StartNetworkPortCheck();
+        }
         else if (control == _connectionIpv6 || control == _connectionWan || control == _ypEnabled)
         {
             ReadNetworkDraft();
@@ -386,6 +397,67 @@ internal sealed partial class GenesisIntegratedSettingsController
         }
     }
 
+    internal void CompletePortCheck(nuint token)
+    {
+        if ((token == 0 || token == _networkSettingsToken) && !_host.IsDetached && ConnectionCategory)
+        {
+            Refresh();
+        }
+    }
+
+    internal void RefreshOnPortCheckUpdate()
+    {
+        if (!_host.IsDetached && ConnectionCategory)
+        {
+            Refresh();
+        }
+    }
+
+    private void StartNetworkPortCheck()
+    {
+        if (_host.ViewModel.NetworkSettingsAdapter is not IGuiNextPortReachabilityCheckAdapter checker)
+        {
+            return;
+        }
+
+        int? parsedPort = null;
+        try
+        {
+            if (int.TryParse(ReadNetworkInput(_connectionInputs[0]).Trim(), out var candidate) && candidate is >= 1 and <= 65535)
+            {
+                parsedPort = candidate;
+            }
+        }
+        catch
+        {
+            // 読み取り失敗時は現在適用中のポートへフォールバックする。
+        }
+
+        var port = GenesisGuiNextTopStatusPresentation.ResolvePortCheckTargetPort(_host.ViewModel, parsedPort);
+        var tracker = GenesisGuiNextTopStatusPresentation.ResolvePortCheckTrackerEndpoint(_host.ViewModel);
+        var pane = _settingsPane;
+        var checkTask = checker.CheckPortReachabilityAsync(port, tracker);
+        _ = PostPortCheckCompletionAsync(checkTask, pane);
+        RefreshTopStatus(_host.ListView);
+    }
+
+    private async Task PostPortCheckCompletionAsync(Task<NovaPortCheckSnapshot> checkTask, nint pane)
+    {
+        try
+        {
+            _ = await checkTask.ConfigureAwait(false);
+        }
+        catch
+        {
+            // 結果は NetworkOwner のスナップショット経由で反映する。
+        }
+
+        if (!_host.IsDetached && pane != 0)
+        {
+            _ = PostMessageW(pane, PortReachabilityCheckCompleted, _networkSettingsToken, 0);
+        }
+    }
+
     private void RefreshNetworkSettings()
     {
         void Text(nint h, string value) => _ = SetWindowTextW(h, value);
@@ -426,6 +498,11 @@ internal sealed partial class GenesisIntegratedSettingsController
                 _ = EnableWindow(_connectionAutoMapping, nat?.CanEdit == true);
                 _ = SendMessageW(_connectionAutoMapping, 0xF1, nat?.Checked == true ? 1u : 0u, 0);
                 Text(_natSettingsStatus, nat?.IntegratedSettings ?? GuiNextNetworkSettingsPresentation.AutoMappingUnavailable);
+                var portCheck = _host.ViewModel.NetworkSettingsAdapter?.ReadSnapshot().PortCheck;
+                var checkingPort = portCheck?.State == NovaPortCheckState.Checking;
+                _ = EnableWindow(_connectionPortCheck, !checkingPort && _host.ViewModel.NetworkSettingsAdapter is IGuiNextPortReachabilityCheckAdapter);
+                Text(_connectionPortCheck, checkingPort ? "確認中…" : "ポート開放テスト");
+                Text(_connectionPortCheckStatus, portCheck?.Message ?? "ボタンを押すと登録YP経由で外部から待受ポートへ接続できるか確認します。");
                 _ = EnableWindow(_generalSave, !page.IsSaving && !page.Conflict);
                 _ = EnableWindow(_generalCancel, !page.IsSaving);
             }
