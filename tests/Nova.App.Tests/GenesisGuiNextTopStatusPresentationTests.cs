@@ -126,7 +126,7 @@ public sealed class GenesisGuiNextTopStatusPresentationTests
             PortCheck = new(NovaPortCheckState.Closed, 7144, "198.51.100.1", "未開放", DateTimeOffset.UtcNow),
         }).Port;
         Assert.Equal("外部到達不可", closedValue.Text);
-        Assert.Equal("未開放", closedValue.Compact);
+        Assert.Equal("不可", closedValue.Compact);
         Assert.Equal("未開放", GenesisGuiNextTopStatusPresentation.Display(closedValue, false));
         Assert.Equal(GenesisGuiNextDesign.Recording, closedValue.Color);
 
@@ -134,7 +134,8 @@ public sealed class GenesisGuiNextTopStatusPresentationTests
         {
             PortCheck = new(NovaPortCheckState.Checking, 7144, null, "確認中", null),
         }).Port;
-        Assert.Equal("確認中", checkingValue.Compact);
+        Assert.Equal("確認", checkingValue.Compact);
+        Assert.Equal("確認中", GenesisGuiNextTopStatusPresentation.Display(checkingValue, false));
         Assert.Equal(GenesisGuiNextDesign.Warning, checkingValue.Color);
 
         var failedValue = GenesisGuiNextTopStatusPresentation.Create(null, baseNetwork with

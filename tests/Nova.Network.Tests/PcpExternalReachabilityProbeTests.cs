@@ -1,6 +1,8 @@
+using System.Buffers;
 using System.IO.Pipelines;
 using System.Net;
 using System.Net.Sockets;
+using PeerCast.Nova.Network.Pcp;
 using PeerCast.Nova.Network.Publishing;
 using PeerCast.Nova.Protocol.Pcp;
 
@@ -155,6 +157,161 @@ public sealed class PcpExternalReachabilityProbeTests
         Assert.True(await serverTask);
         Assert.Equal(PcpKnownAtomNames.Oleh, reply.Name);
         Assert.Equal(serverSessionId, PcpHeloCodec.ParseOleh(reply).SessionId);
+    }
+
+    [Fact]
+    public async Task HandleTemporaryPingStreamAsync_RepliesToSplitPreambleAndSidOnlyHelo()
+    {
+        var serverSessionId = Guid.NewGuid();
+        var clientSessionId = Guid.NewGuid();
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var serverTask = Task.Run(async () =>
+        {
+            using var accepted = await listener.AcceptTcpClientAsync(cts.Token);
+            using var serverStream = accepted.GetStream();
+            return await PcpExternalReachabilityProbe.HandleTemporaryPingStreamAsync(serverStream, serverSessionId, cts.Token);
+        }, cts.Token);
+
+        using var client = new TcpClient();
+        await client.ConnectAsync(IPAddress.Loopback, port, cts.Token);
+        using var stream = client.GetStream();
+
+        var preamble = new byte[PcpPreamble.Size];
+        PcpPreamble.Write(preamble);
+        await stream.WriteAsync(preamble.AsMemory(0, 4), cts.Token);
+        await stream.FlushAsync(cts.Token);
+
+        var sidOnlyHelo = PcpAtom.Parent(
+            PcpKnownAtomNames.Helo,
+            PcpAtom.Leaf(PcpKnownAtomNames.HeloSessionId, PcpWireValueCodec.EncodeGuid(clientSessionId)));
+        var remaining = preamble.AsSpan(4).ToArray().Concat(PcpAnnounceDocument.EncodeAtom(sidOnlyHelo)).ToArray();
+        await stream.WriteAsync(remaining, cts.Token);
+        await stream.FlushAsync(cts.Token);
+
+        var pipe = PipeReader.Create(stream, new StreamPipeReaderOptions(leaveOpen: true));
+        await using var reader = new PcpAtomPipeMessageReader(
+            pipe,
+            new PcpProtocolLimits { MaxContentLength = 4096, MaxChildCount = 32, MaxNestingDepth = 4 },
+            4096);
+        var reply = await reader.ReadNextAsync(cts.Token);
+
+        Assert.True(await serverTask);
+        Assert.Equal(PcpKnownAtomNames.Oleh, reply.Name);
+        Assert.Equal(serverSessionId, PcpHeloCodec.ParseOleh(reply).SessionId);
+    }
+
+    [Fact]
+    public async Task ProbePortWithFallbackListenerAsync_MatchesActiveListenerPingSessionIdWhenPortIsAlreadyBound()
+    {
+        var wanOptions = new PcpWanIngressOptions
+        {
+            SourceAllowed = static address => address is not null && IPAddress.IsLoopback(address),
+        };
+        await using var relayListener = new PcpSharedDownstreamRelayListener(
+            new IPEndPoint(IPAddress.Any, 0),
+            static (_, _) => null,
+            wanOptions: wanOptions);
+        Assert.NotEqual(Guid.Empty, relayListener.PingSessionId);
+
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var relayRunTask = relayListener.StartAsync(cts.Token);
+        var boundPort = relayListener.LocalEndPoint.Port;
+
+        using var mockTracker = new TcpListener(IPAddress.Loopback, 0);
+        mockTracker.Start();
+        var trackerPort = ((IPEndPoint)mockTracker.LocalEndpoint).Port;
+        var trackerEndpoint = $"pcp://127.0.0.1:{trackerPort}/";
+
+        var trackerTask = Task.Run(async () =>
+        {
+            for (var i = 0; i < 2; i++)
+            {
+                using var accepted = await mockTracker.AcceptTcpClientAsync(cts.Token);
+                using var stream = accepted.GetStream();
+                var pipe = PipeReader.Create(stream, new StreamPipeReaderOptions(leaveOpen: true));
+                await using var reader = new PcpAtomPipeMessageReader(
+                    pipe,
+                    new PcpProtocolLimits { MaxContentLength = 4096, MaxChildCount = 32, MaxNestingDepth = 4 },
+                    4096);
+
+                Assert.True(await PcpWanProtocolIngress.IsDirectPcpAsync(pipe, cts.Token));
+                var clientHelo = PcpHeloCodec.ParseHelo(await reader.ReadNextAsync(cts.Token));
+                var pingPort = clientHelo.PingPort ?? 0;
+
+                ushort verifiedPort = 0;
+                if (pingPort > 0)
+                {
+                    using var pingClient = new TcpClient();
+                    await pingClient.ConnectAsync(IPAddress.Loopback, pingPort, cts.Token);
+                    using var pingStream = pingClient.GetStream();
+
+                    var preamble = new byte[PcpPreamble.Size];
+                    PcpPreamble.Write(preamble);
+                    var sidOnlyHelo = PcpAtom.Parent(
+                        PcpKnownAtomNames.Helo,
+                        PcpAtom.Leaf(PcpKnownAtomNames.HeloSessionId, PcpWireValueCodec.EncodeGuid(Guid.NewGuid())));
+                    var pingPayload = preamble.Concat(PcpAnnounceDocument.EncodeAtom(sidOnlyHelo)).ToArray();
+                    await pingStream.WriteAsync(pingPayload, cts.Token);
+                    await pingStream.FlushAsync(cts.Token);
+
+                    var pingPipe = PipeReader.Create(pingStream, new StreamPipeReaderOptions(leaveOpen: true));
+                    await using var pingReader = new PcpAtomPipeMessageReader(
+                        pingPipe,
+                        new PcpProtocolLimits { MaxContentLength = 4096, MaxChildCount = 32, MaxNestingDepth = 4 },
+                        4096);
+                    var pingOleh = PcpHeloCodec.ParseOleh(await pingReader.ReadNextAsync(cts.Token));
+                    if (pingOleh.SessionId == clientHelo.SessionId)
+                    {
+                        verifiedPort = pingPort;
+                    }
+                }
+
+                var oleh = PcpHeloCodec.CreateOleh(
+                    "MockTracker/1.0",
+                    Guid.NewGuid(),
+                    remoteIp: IPAddress.Parse("198.41.0.4"),
+                    openPort: verifiedPort > 0 ? verifiedPort : null);
+                await stream.WriteAsync(PcpAnnounceDocument.EncodeAtom(oleh), cts.Token);
+                await stream.FlushAsync(cts.Token);
+            }
+        }, cts.Token);
+
+        try
+        {
+            var matched = await PcpExternalReachabilityProbe.ProbePortWithFallbackListenerCoreAsync(
+                trackerEndpoint,
+                boundPort,
+                new PcpAnnounceLoopbackConnector(),
+                sessionId: relayListener.PingSessionId,
+                timeout: TimeSpan.FromSeconds(5),
+                cancellationToken: cts.Token);
+            Assert.True(matched.Succeeded, matched.FailureReason);
+            Assert.Equal("198.41.0.4", matched.ExternalAddress);
+            Assert.True(matched.PortReachable);
+
+            var mismatched = await PcpExternalReachabilityProbe.ProbePortWithFallbackListenerCoreAsync(
+                trackerEndpoint,
+                boundPort,
+                new PcpAnnounceLoopbackConnector(),
+                sessionId: Guid.NewGuid(),
+                timeout: TimeSpan.FromSeconds(5),
+                cancellationToken: cts.Token);
+            Assert.True(mismatched.Succeeded, mismatched.FailureReason);
+            Assert.False(mismatched.PortReachable);
+
+            await trackerTask;
+            Assert.Equal(2, relayListener.WanIngress!.PingResponses);
+        }
+        finally
+        {
+            mockTracker.Stop();
+            await relayListener.StopAsync(CancellationToken.None);
+            await relayRunTask;
+        }
     }
 
     private sealed class ProbeConnector : IPcpAnnounceConnector

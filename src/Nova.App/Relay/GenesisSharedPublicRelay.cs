@@ -104,6 +104,7 @@ internal sealed class GenesisSharedPublicRelay : IAsyncDisposable
         }
     }
     internal IPEndPoint? LocalEndPoint => _listener?.LocalEndPoint;
+    internal Guid? PingSessionId => _listener?.PingSessionId;
 
     // Startup owns the listener independently of channel routes. No upstream is opened.
     internal async Task StartAsync()

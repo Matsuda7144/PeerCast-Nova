@@ -64,7 +64,7 @@ internal sealed class NovaApplicationNetworkOwner : INovaApplicationNetworkOwner
     private readonly Func<NatPortMappingOptions, INovaApplicationNatRuntime> createRuntime;
     private readonly Func<NatPortMappingManager, NovaSettingsStore, NovaOptions, bool, INovaApplicationPortMappingControl> createControl;
     private readonly Func<NovaBorrowedNatManager, INovaPublicRelayDriver> createPublicRelayDriver;
-    private readonly Func<string, int, CancellationToken, Task<PcpExternalReachabilityProbeResult>> probePort;
+    private readonly Func<string, int, Guid?, CancellationToken, Task<PcpExternalReachabilityProbeResult>> probePort;
     private readonly Guid runtimeOwnerId = Guid.NewGuid();
     private readonly Dictionary<long, Task<NovaApplicationNetworkPersistenceResult>> saves = [];
     private Task<NovaApplicationNetworkInitializationResult>? initialization;
@@ -143,7 +143,7 @@ internal sealed class NovaApplicationNetworkOwner : INovaApplicationNetworkOwner
         Func<NatPortMappingOptions, INovaApplicationNatRuntime>? createRuntime = null,
         Func<NatPortMappingManager, NovaSettingsStore, NovaOptions, bool, INovaApplicationPortMappingControl>? createControl = null,
         Func<NovaBorrowedNatManager, INovaPublicRelayDriver>? createPublicRelayDriver = null,
-        Func<string, int, CancellationToken, Task<PcpExternalReachabilityProbeResult>>? probePort = null)
+        Func<string, int, Guid?, CancellationToken, Task<PcpExternalReachabilityProbeResult>>? probePort = null)
     {
         ArgumentNullException.ThrowIfNull(store);
         this.store = store;
@@ -156,7 +156,11 @@ internal sealed class NovaApplicationNetworkOwner : INovaApplicationNetworkOwner
                 new NovaPortMappingControl(manager, settings, saved, overridden)));
         this.createPublicRelayDriver = createPublicRelayDriver ?? (static borrowed => new NovaBorrowedPublicRelayDriver(borrowed));
         this.probePort = probePort ??
-            (static (tracker, port, token) => PcpExternalReachabilityProbe.ProbePortWithFallbackListenerAsync(tracker, port, cancellationToken: token));
+            (static (tracker, port, sessionId, token) => PcpExternalReachabilityProbe.ProbePortWithFallbackListenerAsync(
+                tracker,
+                port,
+                sessionId: sessionId,
+                cancellationToken: token));
     }
 
     public Task<NovaPortCheckSnapshot> CheckPortReachabilityAsync(
@@ -192,6 +196,12 @@ internal sealed class NovaApplicationNetworkOwner : INovaApplicationNetworkOwner
                 return activePortCheck;
             }
 
+            var activePingSessionId = sharedRelay is not null &&
+                sharedRelay.Snapshot is { State: GenesisSharedPublicRelayState.Listening } sharedSnapshot &&
+                sharedSnapshot.Port == port
+                    ? sharedRelay.PingSessionId
+                    : null;
+
             token = ++portCheckToken;
             portCheck = new(
                 NovaPortCheckState.Checking,
@@ -200,7 +210,7 @@ internal sealed class NovaApplicationNetworkOwner : INovaApplicationNetworkOwner
                 $"ポート {port} の開放状態を確認しています…",
                 null);
             revision++;
-            var task = ExecutePortCheckAsync(token, port, trackerEndpoint, cancellationToken);
+            var task = ExecutePortCheckAsync(token, port, trackerEndpoint, activePingSessionId, cancellationToken);
             activePortCheck = task;
             return task;
         }
@@ -210,12 +220,13 @@ internal sealed class NovaApplicationNetworkOwner : INovaApplicationNetworkOwner
         long token,
         int port,
         string trackerEndpoint,
+        Guid? activePingSessionId,
         CancellationToken cancellationToken)
     {
         PcpExternalReachabilityProbeResult result;
         try
         {
-            result = await probePort(trackerEndpoint, port, cancellationToken).ConfigureAwait(false);
+            result = await probePort(trackerEndpoint, port, activePingSessionId, cancellationToken).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {

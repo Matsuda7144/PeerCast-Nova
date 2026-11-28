@@ -18,13 +18,30 @@ public sealed record PcpExternalReachabilityProbeResult(
 /// </summary>
 public static class PcpExternalReachabilityProbe
 {
-    public static async Task<PcpExternalReachabilityProbeResult> ProbeAsync(
+    public static Task<PcpExternalReachabilityProbeResult> ProbeAsync(
         string trackerEndpoint,
         int listenPort,
         Guid? sessionId = null,
         Guid? broadcastId = null,
         TimeSpan? timeout = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        ProbeInternalAsync(
+            trackerEndpoint,
+            listenPort,
+            sessionId,
+            broadcastId,
+            new PcpAnnounceProductionConnector(),
+            timeout,
+            cancellationToken);
+
+    private static async Task<PcpExternalReachabilityProbeResult> ProbeInternalAsync(
+        string trackerEndpoint,
+        int listenPort,
+        Guid? sessionId,
+        Guid? broadcastId,
+        IPcpAnnounceConnector connector,
+        TimeSpan? timeout,
+        CancellationToken cancellationToken)
     {
         if (!TryParseEndpoint(trackerEndpoint, out var parsed) || parsed is null)
         {
@@ -39,23 +56,39 @@ public static class PcpExternalReachabilityProbe
         var sid = sessionId is { } s && s != Guid.Empty ? s : Guid.NewGuid();
         var bcid = PcpAnnounceOwner.NormalizeOrCreateBroadcastId(broadcastId);
         return await ProbeCoreAsync(
-        parsed,
-        listenPort,
-        sid,
-        bcid,
-        new PcpAnnounceProductionConnector(),
-        static (host, token) => Dns.GetHostAddressesAsync(host, token),
-        timeout ?? TimeSpan.FromSeconds(5),
-        cancellationToken).ConfigureAwait(false);
+            parsed,
+            listenPort,
+            sid,
+            bcid,
+            connector,
+            static (host, token) => Dns.GetHostAddressesAsync(host, token),
+            timeout ?? TimeSpan.FromSeconds(5),
+            cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>
     /// まだ対象ポートを待受していない場合でもテストできるよう、プローブ中のみ一時的な PCP ping 応答リスナーを起動して検証する。
-    /// 既に同じポートが待受中の場合は既存リスナーをそのまま利用する。
+    /// 既に同じポートが待受中の場合は既存リスナーをそのまま利用し、指定されたセッション ID を HELO に使用する。
     /// </summary>
-    public static async Task<PcpExternalReachabilityProbeResult> ProbePortWithFallbackListenerAsync(
+    public static Task<PcpExternalReachabilityProbeResult> ProbePortWithFallbackListenerAsync(
         string trackerEndpoint,
         int listenPort,
+        Guid? sessionId = null,
+        TimeSpan? timeout = null,
+        CancellationToken cancellationToken = default) =>
+        ProbePortWithFallbackListenerCoreAsync(
+            trackerEndpoint,
+            listenPort,
+            new PcpAnnounceProductionConnector(),
+            sessionId,
+            timeout,
+            cancellationToken);
+
+    internal static async Task<PcpExternalReachabilityProbeResult> ProbePortWithFallbackListenerCoreAsync(
+        string trackerEndpoint,
+        int listenPort,
+        IPcpAnnounceConnector connector,
+        Guid? sessionId = null,
         TimeSpan? timeout = null,
         CancellationToken cancellationToken = default)
     {
@@ -64,7 +97,9 @@ public static class PcpExternalReachabilityProbe
             return new(false, null, null, "ポート番号が無効です。");
         }
 
-        var probeSessionId = Guid.NewGuid();
+        var probeSessionId = sessionId is { } explicitSessionId && explicitSessionId != Guid.Empty
+            ? explicitSessionId
+            : Guid.NewGuid();
         TcpListener? temporaryListener = null;
         CancellationTokenSource? listenerStop = null;
         Task? acceptLoop = null;
@@ -87,10 +122,12 @@ public static class PcpExternalReachabilityProbe
                 listenerStop = null;
             }
 
-            return await ProbeAsync(
+            return await ProbeInternalAsync(
                 trackerEndpoint,
                 listenPort,
                 sessionId: probeSessionId,
+                broadcastId: null,
+                connector: connector,
                 timeout: timeout,
                 cancellationToken: cancellationToken).ConfigureAwait(false);
         }

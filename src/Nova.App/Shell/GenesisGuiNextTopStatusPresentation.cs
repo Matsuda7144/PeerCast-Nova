@@ -138,9 +138,9 @@ internal static class GenesisGuiNextTopStatusPresentation
         {
             return check.State switch
             {
-                NovaPortCheckState.Checking => PortValue("開放確認中", "確認中", GenesisGuiNextDesign.Warning),
+                NovaPortCheckState.Checking => PortValue("開放確認中", "確認", GenesisGuiNextDesign.Warning),
                 NovaPortCheckState.Open => PortValue("外部到達確認済み", "開放", GenesisGuiNextDesign.Success),
-                NovaPortCheckState.Closed => PortValue("外部到達不可", "未開放", GenesisGuiNextDesign.Recording),
+                NovaPortCheckState.Closed => PortValue("外部到達不可", "不可", GenesisGuiNextDesign.Recording),
                 NovaPortCheckState.Failed => PortValue("確認エラー", "失敗", GenesisGuiNextDesign.Recording),
                 _ => Value("未待受", "未待"),
             };

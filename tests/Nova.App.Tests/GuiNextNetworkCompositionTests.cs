@@ -1,3 +1,5 @@
+using System.Net;
+using System.Net.Sockets;
 using PeerCast.Nova.Foundation.Configuration;
 using PeerCast.Nova.Network.PortMapping;
 using PeerCast.Nova.Network.Publishing;
@@ -98,7 +100,7 @@ public sealed class GuiNextNetworkCompositionTests
             var nextResult = new PcpExternalReachabilityProbeResult(true, "203.0.113.10", true, null);
             await using var owner = new NovaApplicationNetworkOwner(
                 store,
-                probePort: (_, _, _) => Task.FromResult(nextResult));
+                probePort: (_, _, _, _) => Task.FromResult(nextResult));
             var adapter = new GuiNextNetworkSettingsAdapter(owner);
             var checker = Assert.IsAssignableFrom<IGuiNextPortReachabilityCheckAdapter>(adapter);
 
@@ -120,6 +122,67 @@ public sealed class GuiNextNetworkCompositionTests
             Assert.Equal(NovaPortCheckState.Failed, failed.State);
             Assert.Contains("Tracker timeout", failed.Message);
             Assert.Equal(failed, adapter.ReadSnapshot().PortCheck);
+        }
+        finally
+        {
+            if (Directory.Exists(tempRoot))
+            {
+                Directory.Delete(tempRoot, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task CheckPortReachabilityPassesSharedRelayPingSessionIdWhenListeningOnTargetPort()
+    {
+        var tempRoot = Path.Combine(Path.GetTempPath(), "Nova-port-check-sid-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempRoot);
+        try
+        {
+            var store = new NovaSettingsStore(Path.Combine(tempRoot, "settings.json"));
+            var capturedSessionIds = new List<Guid?>();
+            var router = new FakeNatRouter();
+            var network = new Network();
+            var clock = new ManualNatTimeProvider();
+            await using var owner = new NovaApplicationNetworkOwner(
+                store,
+                () => null,
+                options => new CountedRuntime(new NatPortMappingRuntime(options, router, network, clock), () => false),
+                (manager, s, saved, overridden) => new CountedControl(new NovaPortMappingControl(manager, s, saved, overridden), () => false),
+                _ => throw new InvalidOperationException("No public relay expected."),
+                probePort: (_, _, sessionId, _) =>
+                {
+                    capturedSessionIds.Add(sessionId);
+                    return Task.FromResult(new PcpExternalReachabilityProbeResult(true, "203.0.113.10", true, null));
+                });
+
+            var initialized = await owner.InitializeAsync();
+            Assert.True(initialized.Initialized);
+
+            int listenPort;
+            using (var probe = new TcpListener(IPAddress.Any, 0))
+            {
+                probe.Start();
+                listenPort = ((IPEndPoint)probe.LocalEndpoint).Port;
+            }
+
+            var sharedRelay = owner.GetSharedRelay(
+                new GenesisGuiNextConnectionPreferences
+                {
+                    ListenPort = listenPort,
+                    WanRelayEnabled = true,
+                },
+                static (_, _) => null);
+            await sharedRelay.StartAsync();
+
+            Assert.NotNull(sharedRelay.PingSessionId);
+            Assert.NotEqual(Guid.Empty, sharedRelay.PingSessionId);
+
+            _ = await owner.CheckPortReachabilityAsync(listenPort, "pcp://sp.example:7146/");
+            var differentPort = listenPort == 65535 ? 65534 : listenPort + 1;
+            _ = await owner.CheckPortReachabilityAsync(differentPort, "pcp://sp.example:7146/");
+
+            Assert.Equal([sharedRelay.PingSessionId, null], capturedSessionIds);
         }
         finally
         {
