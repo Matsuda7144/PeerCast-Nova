@@ -56,6 +56,7 @@ internal sealed partial class GenesisGuiNextAppShellBridge
             if (message == WindowMessageNotify && state.HandleListViewCustomDraw(lParam, out var drawResult))
                 return drawResult;
             if (state.PaintTopStatus(window, message)) return message == 0x0014 ? 1 : 0;
+            if (message == 0x0202 && state.HandleTopStatusClick(window, lParam)) return 0;
             if (state.IsTopInput(window) && message is (0x0007 or 0x0008))
                 _ = RedrawWindow(window, 0, 0, 0x0001 | 0x0400); // repaint the native focus border
             if (state.IsTopInput(window) && message is (0x0085 or WindowMessagePaint))

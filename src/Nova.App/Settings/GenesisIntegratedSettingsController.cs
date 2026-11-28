@@ -492,11 +492,22 @@ internal sealed partial class GenesisIntegratedSettingsController
 
             _ = FillRect(dc, ref box, control == _settingsTitle ? _host.MainBrush : _host.TopBrush);
             var title = control == _settingsTitle || control == _generalTitle || control == _updateTitle;
-            var color = ((control == _generalStatus || control == _connectionStatus) && SettingsError ||
-                control == _natSettingsStatus && _natSettingsError ||
-                control == _updateStatus && !_checkingUpdates && _lastUpdateResult?.Status == NovaUpdateCheckStatus.Failed)
-                ? GenesisGuiNextDesign.Warning
-                : title ? GenesisGuiNextDesign.Text : GenesisGuiNextDesign.SecondaryText;
+            var portCheckState = control == _connectionPortCheckStatus
+                ? _host.ViewModel.NetworkSettingsAdapter?.ReadSnapshot().PortCheck?.State
+                : null;
+            var color = control == _connectionPortCheckStatus
+                ? portCheckState switch
+                {
+                    NovaPortCheckState.Open => GenesisGuiNextDesign.Success,
+                    NovaPortCheckState.Closed or NovaPortCheckState.Failed => GenesisGuiNextDesign.Recording,
+                    NovaPortCheckState.Checking => GenesisGuiNextDesign.Warning,
+                    _ => GenesisGuiNextDesign.SecondaryText,
+                }
+                : ((control == _generalStatus || control == _connectionStatus) && SettingsError ||
+                    control == _natSettingsStatus && _natSettingsError ||
+                    control == _updateStatus && !_checkingUpdates && _lastUpdateResult?.Status == NovaUpdateCheckStatus.Failed)
+                    ? GenesisGuiNextDesign.Warning
+                    : title ? GenesisGuiNextDesign.Text : GenesisGuiNextDesign.SecondaryText;
             _host.DrawCardLabel(
                 dc,
                 box,
@@ -504,7 +515,7 @@ internal sealed partial class GenesisIntegratedSettingsController
                 color,
                 title ? _host.CardTitleFontHandle : _host.VisualFontHandle,
                 control,
-                control == _generalNotice || control == _generalStatus || control == _updateStatus || control == _natSettingsStatus || ConnectionCategory && ConnectionBodyTexts.Contains(control)
+                control == _generalNotice || control == _generalStatus || control == _updateStatus || control == _natSettingsStatus || control == _connectionPortCheckStatus || ConnectionCategory && ConnectionBodyTexts.Contains(control)
                     ? 0x0010u | 0x8000
                     : DrawTextSingleLine | DrawTextVerticalCenter | 0x8000);
             return true;

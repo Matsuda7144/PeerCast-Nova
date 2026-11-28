@@ -36,6 +36,7 @@ internal sealed partial class GenesisGuiNextAppShellBridge
     internal const int ConnectionInputId = 1210;
     internal const int ConnectionAutoMappingId = 1216;
     internal const int ConnectionWanId = 1217;
+    internal const int ConnectionPortCheckId = 1218;
     internal const int YpInputId = 1220;
     internal const int YpListId = 1230;
     internal const int YpEnabledId = 1231;
@@ -50,6 +51,7 @@ internal sealed partial class GenesisGuiNextAppShellBridge
     internal const uint NetworkSettingsSaveCompleted = 0x8730;
     internal const uint NatSettingsSaveCompleted = 0x8731;
     internal const uint LivePublicSettingsApplied = 0x8732;
+    internal const uint PortReachabilityCheckCompleted = 0x8734;
 
     internal static nint CreateConnectionBodyWindow(nint parent, nint instance, nint owner) =>
         GenesisIntegratedSettingsController.CreateConnectionBodyWindow(parent, instance, owner);

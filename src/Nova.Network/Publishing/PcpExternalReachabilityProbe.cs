@@ -1,4 +1,8 @@
+using System.Buffers;
+using System.IO.Pipelines;
 using System.Net;
+using System.Net.Sockets;
+using PeerCast.Nova.Network.Pcp;
 using PeerCast.Nova.Protocol.Pcp;
 
 namespace PeerCast.Nova.Network.Publishing;
@@ -35,14 +39,187 @@ public static class PcpExternalReachabilityProbe
         var sid = sessionId is { } s && s != Guid.Empty ? s : Guid.NewGuid();
         var bcid = PcpAnnounceOwner.NormalizeOrCreateBroadcastId(broadcastId);
         return await ProbeCoreAsync(
-            parsed,
-            listenPort,
-            sid,
-            bcid,
-            new PcpAnnounceProductionConnector(),
-            static (host, token) => Dns.GetHostAddressesAsync(host, token),
-            timeout ?? TimeSpan.FromSeconds(5),
-            cancellationToken).ConfigureAwait(false);
+        parsed,
+        listenPort,
+        sid,
+        bcid,
+        new PcpAnnounceProductionConnector(),
+        static (host, token) => Dns.GetHostAddressesAsync(host, token),
+        timeout ?? TimeSpan.FromSeconds(5),
+        cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// まだ対象ポートを待受していない場合でもテストできるよう、プローブ中のみ一時的な PCP ping 応答リスナーを起動して検証する。
+    /// 既に同じポートが待受中の場合は既存リスナーをそのまま利用する。
+    /// </summary>
+    public static async Task<PcpExternalReachabilityProbeResult> ProbePortWithFallbackListenerAsync(
+        string trackerEndpoint,
+        int listenPort,
+        TimeSpan? timeout = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (listenPort is < 1 or > 65535)
+        {
+            return new(false, null, null, "ポート番号が無効です。");
+        }
+
+        var probeSessionId = Guid.NewGuid();
+        TcpListener? temporaryListener = null;
+        CancellationTokenSource? listenerStop = null;
+        Task? acceptLoop = null;
+        try
+        {
+            try
+            {
+                temporaryListener = new TcpListener(IPAddress.Any, listenPort);
+                temporaryListener.Start();
+                listenerStop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                acceptLoop = AcceptTemporaryPingLoopAsync(temporaryListener, probeSessionId, listenerStop.Token);
+            }
+            catch (SocketException)
+            {
+                // 既に共有リスナー等で同じポートを待受中の場合は、一時リスナーを使わずにそのまま確認する。
+                try { temporaryListener?.Stop(); }
+                catch { }
+                temporaryListener = null;
+                listenerStop?.Dispose();
+                listenerStop = null;
+            }
+
+            return await ProbeAsync(
+                trackerEndpoint,
+                listenPort,
+                sessionId: probeSessionId,
+                timeout: timeout,
+                cancellationToken: cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            if (listenerStop is not null)
+            {
+                try { listenerStop.Cancel(); }
+                catch { }
+            }
+
+            if (temporaryListener is not null)
+            {
+                try { temporaryListener.Stop(); }
+                catch { }
+            }
+
+            if (acceptLoop is not null)
+            {
+                try { _ = await Task.WhenAny(acceptLoop, Task.Delay(TimeSpan.FromMilliseconds(200), CancellationToken.None)).ConfigureAwait(false); }
+                catch { }
+            }
+
+            listenerStop?.Dispose();
+        }
+    }
+
+    private static async Task AcceptTemporaryPingLoopAsync(
+        TcpListener listener,
+        Guid sessionId,
+        CancellationToken cancellationToken)
+    {
+        const int maxConnections = 8;
+        var handlers = new List<Task>(maxConnections);
+        try
+        {
+            for (var count = 0; count < maxConnections && !cancellationToken.IsCancellationRequested; count++)
+            {
+                TcpClient client;
+                try
+                {
+                    client = await listener.AcceptTcpClientAsync(cancellationToken).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    break;
+                }
+                catch (ObjectDisposedException)
+                {
+                    break;
+                }
+                catch (SocketException)
+                {
+                    break;
+                }
+
+                handlers.Add(HandleTemporaryPingClientAsync(client, sessionId, cancellationToken));
+            }
+
+            if (handlers.Count > 0)
+            {
+                await Task.WhenAll(handlers).ConfigureAwait(false);
+            }
+        }
+        catch
+        {
+            // 一時リスナー停止時の例外は無視する。
+        }
+    }
+
+    private static async Task HandleTemporaryPingClientAsync(
+        TcpClient client,
+        Guid sessionId,
+        CancellationToken cancellationToken)
+    {
+        using var owned = client;
+        using var clientTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        clientTimeout.CancelAfter(TimeSpan.FromSeconds(3));
+        try
+        {
+            using var stream = owned.GetStream();
+            _ = await HandleTemporaryPingStreamAsync(stream, sessionId, clientTimeout.Token).ConfigureAwait(false);
+        }
+        catch
+        {
+            // 外部スキャナや不正入力に対しては静かに閉じる。
+        }
+    }
+
+    internal static async Task<bool> HandleTemporaryPingStreamAsync(
+        Stream stream,
+        Guid sessionId,
+        CancellationToken cancellationToken)
+    {
+        var pipeReader = PipeReader.Create(stream, new StreamPipeReaderOptions(leaveOpen: true));
+        try
+        {
+            await using var atomReader = new PcpAtomPipeMessageReader(
+                pipeReader,
+                new PcpProtocolLimits { MaxContentLength = 4096, MaxChildCount = 32, MaxNestingDepth = 4 },
+                4096);
+            if (!await PcpWanProtocolIngress.IsDirectPcpAsync(pipeReader, cancellationToken).ConfigureAwait(false))
+            {
+                return false;
+            }
+
+            var atom = await atomReader.ReadNextAsync(cancellationToken).ConfigureAwait(false);
+            if (atom.Name == PcpKnownAtomNames.Quit)
+            {
+                return false;
+            }
+
+            var helo = PcpHeloCodec.ParseHelo(atom);
+            if (helo.SessionId == Guid.Empty)
+            {
+                return false;
+            }
+
+            var writer = new ArrayBufferWriter<byte>();
+            PcpAtomTreeCodec.Write(writer, PcpHeloCodec.CreateOleh("PeerCastNova", sessionId));
+            await stream.WriteAsync(writer.WrittenMemory, cancellationToken).ConfigureAwait(false);
+            await stream.FlushAsync(cancellationToken).ConfigureAwait(false);
+            return true;
+        }
+        finally
+        {
+            try { await pipeReader.CompleteAsync().ConfigureAwait(false); }
+            catch { }
+        }
     }
 
     internal static async Task<PcpExternalReachabilityProbeResult> ProbeCoreAsync(

@@ -1,5 +1,6 @@
 using PeerCast.Nova.Foundation.Configuration;
 using PeerCast.Nova.Network.PortMapping;
+using PeerCast.Nova.Network.Publishing;
 
 namespace PeerCast.Nova.App;
 
@@ -9,6 +10,14 @@ internal interface INovaApplicationNetworkOwner : IAsyncDisposable
     Task<NovaApplicationNetworkPersistenceResult> SetAutoPortMappingAsync(bool enabled);
     Task<NovaPublicRelayAcquireResult> AcquirePublicRelayAsync(NovaPublicRelayRequest request, CancellationToken cancellationToken = default);
     NovaApplicationNetworkSnapshot ReadSnapshot();
+}
+
+internal interface INovaPortReachabilityCheckOwner
+{
+    Task<NovaPortCheckSnapshot> CheckPortReachabilityAsync(
+        int port,
+        string trackerEndpoint,
+        CancellationToken cancellationToken = default);
 }
 
 // An ownership seam, not another NAT implementation. Only the application
@@ -47,7 +56,7 @@ internal interface INovaPublishingPortMappingProvider
 /// Construction and reads are inert. Public relay acquisition is explicit and
 /// separate from NAT desired state; listener details stay behind a driver.
 /// </summary>
-internal sealed class NovaApplicationNetworkOwner : INovaApplicationNetworkOwner, INovaSharedPublicRelayProvider, INovaPublishingPortMappingProvider
+internal sealed class NovaApplicationNetworkOwner : INovaApplicationNetworkOwner, INovaSharedPublicRelayProvider, INovaPublishingPortMappingProvider, INovaPortReachabilityCheckOwner
 {
     private readonly object gate = new();
     private readonly NovaSettingsStore store;
@@ -55,6 +64,7 @@ internal sealed class NovaApplicationNetworkOwner : INovaApplicationNetworkOwner
     private readonly Func<NatPortMappingOptions, INovaApplicationNatRuntime> createRuntime;
     private readonly Func<NatPortMappingManager, NovaSettingsStore, NovaOptions, bool, INovaApplicationPortMappingControl> createControl;
     private readonly Func<NovaBorrowedNatManager, INovaPublicRelayDriver> createPublicRelayDriver;
+    private readonly Func<string, int, CancellationToken, Task<PcpExternalReachabilityProbeResult>> probePort;
     private readonly Guid runtimeOwnerId = Guid.NewGuid();
     private readonly Dictionary<long, Task<NovaApplicationNetworkPersistenceResult>> saves = [];
     private Task<NovaApplicationNetworkInitializationResult>? initialization;
@@ -67,6 +77,9 @@ internal sealed class NovaApplicationNetworkOwner : INovaApplicationNetworkOwner
     private GenesisGuiNextConnectionPreferences? sharedRelaySettings;
     private Func<PeerCast.Nova.Core.Channels.ChannelId, PeerCast.Nova.Network.Pcp.PcpRelayFanout,
         PeerCast.Nova.Network.Pcp.PcpRelayCoordinator?>? sharedResolver;
+    private NovaPortCheckSnapshot? portCheck;
+    private Task<NovaPortCheckSnapshot>? activePortCheck;
+    private long portCheckToken;
 
     public NatPortMappingManager? TryGetPortMappingManager()
     {
@@ -129,7 +142,8 @@ internal sealed class NovaApplicationNetworkOwner : INovaApplicationNetworkOwner
         Func<string?>? readEnvironment = null,
         Func<NatPortMappingOptions, INovaApplicationNatRuntime>? createRuntime = null,
         Func<NatPortMappingManager, NovaSettingsStore, NovaOptions, bool, INovaApplicationPortMappingControl>? createControl = null,
-        Func<NovaBorrowedNatManager, INovaPublicRelayDriver>? createPublicRelayDriver = null)
+        Func<NovaBorrowedNatManager, INovaPublicRelayDriver>? createPublicRelayDriver = null,
+        Func<string, int, CancellationToken, Task<PcpExternalReachabilityProbeResult>>? probePort = null)
     {
         ArgumentNullException.ThrowIfNull(store);
         this.store = store;
@@ -141,6 +155,128 @@ internal sealed class NovaApplicationNetworkOwner : INovaApplicationNetworkOwner
             (static (manager, settings, saved, overridden) => new NovaApplicationPortMappingControl(
                 new NovaPortMappingControl(manager, settings, saved, overridden)));
         this.createPublicRelayDriver = createPublicRelayDriver ?? (static borrowed => new NovaBorrowedPublicRelayDriver(borrowed));
+        this.probePort = probePort ??
+            (static (tracker, port, token) => PcpExternalReachabilityProbe.ProbePortWithFallbackListenerAsync(tracker, port, cancellationToken: token));
+    }
+
+    public Task<NovaPortCheckSnapshot> CheckPortReachabilityAsync(
+        int port,
+        string trackerEndpoint,
+        CancellationToken cancellationToken = default)
+    {
+        long token;
+        lock (gate)
+        {
+            if (disposing || disposed)
+            {
+                return Task.FromResult(new NovaPortCheckSnapshot(
+                    NovaPortCheckState.Failed,
+                    port,
+                    null,
+                    "終了処理中のためポート開放確認を実行できません。",
+                    DateTimeOffset.UtcNow));
+            }
+
+            if (port is < 1 or > 65535)
+            {
+                return Task.FromResult(new NovaPortCheckSnapshot(
+                    NovaPortCheckState.Failed,
+                    port,
+                    null,
+                    "ポート番号は 1〜65535 の範囲で指定してください。",
+                    DateTimeOffset.UtcNow));
+            }
+
+            if (activePortCheck is { IsCompleted: false } && portCheck?.CheckedPort == port)
+            {
+                return activePortCheck;
+            }
+
+            token = ++portCheckToken;
+            portCheck = new(
+                NovaPortCheckState.Checking,
+                port,
+                null,
+                $"ポート {port} の開放状態を確認しています…",
+                null);
+            revision++;
+            var task = ExecutePortCheckAsync(token, port, trackerEndpoint, cancellationToken);
+            activePortCheck = task;
+            return task;
+        }
+    }
+
+    private async Task<NovaPortCheckSnapshot> ExecutePortCheckAsync(
+        long token,
+        int port,
+        string trackerEndpoint,
+        CancellationToken cancellationToken)
+    {
+        PcpExternalReachabilityProbeResult result;
+        try
+        {
+            result = await probePort(trackerEndpoint, port, cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            result = new(false, null, null, "ポート開放確認がキャンセルされました。");
+        }
+        catch (Exception exception)
+        {
+            result = new(false, null, null, exception.Message);
+        }
+
+        var checkedAt = DateTimeOffset.UtcNow;
+        NovaPortCheckSnapshot snapshot;
+        lock (gate)
+        {
+            if (result.PortReachable == true)
+            {
+                var endpointText = result.ExternalAddress is { } ip ? $"{ip}:{port}" : $"Port {port}";
+                snapshot = new(
+                    NovaPortCheckState.Open,
+                    port,
+                    result.ExternalAddress,
+                    $"開放済み ({endpointText})",
+                    checkedAt);
+                if (!disposing && !disposed)
+                {
+                    _ = runtime?.Manager.ReportExternalReachability(port, NatExternalReachability.Reachable, result.ExternalAddress);
+                }
+            }
+            else if (result.PortReachable == false)
+            {
+                var endpointText = result.ExternalAddress is { } ip ? $"{ip}:{port}" : $"Port {port}";
+                snapshot = new(
+                    NovaPortCheckState.Closed,
+                    port,
+                    result.ExternalAddress,
+                    $"未開放 ({endpointText}) — ルーターまたはファイアウォールを確認してください",
+                    checkedAt);
+                if (!disposing && !disposed)
+                {
+                    _ = runtime?.Manager.ReportExternalReachability(port, NatExternalReachability.Unreachable, result.ExternalAddress);
+                }
+            }
+            else
+            {
+                snapshot = new(
+                    NovaPortCheckState.Failed,
+                    port,
+                    result.ExternalAddress,
+                    $"確認エラー: {result.FailureReason ?? "Tracker へ接続できませんでした"}",
+                    checkedAt);
+            }
+
+            if (!disposing && !disposed && token == portCheckToken)
+            {
+                portCheck = snapshot;
+                activePortCheck = null;
+                revision++;
+            }
+        }
+
+        return snapshot;
     }
 
     public Task<NovaPublicRelayAcquireResult> AcquirePublicRelayAsync(NovaPublicRelayRequest request, CancellationToken cancellationToken = default)
@@ -230,7 +366,7 @@ internal sealed class NovaApplicationNetworkOwner : INovaApplicationNetworkOwner
                 environmentEnabled ?? savedEnabled, saves.Count, lastAcceptedRequestId,
                 lastPersistedRequestId, lastPersistence, initializationFailure, shutdownFailure,
                 shutdownOutcome, nat, availability)
-            { PublicRelay = relay, SharedPublicRelay = shared };
+            { PublicRelay = relay, SharedPublicRelay = shared, PortCheck = portCheck };
         }
     }
 

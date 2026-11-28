@@ -73,6 +73,18 @@ internal sealed partial class GenesisGuiNextAppShellBridge
                         DrawTextSingleLine | DrawTextVerticalCenter);
                     box.Left += measured.Right + Scale(4);
                     var value = _topStatus.Value(i);
+                    if (i == 4)
+                    {
+                        var dotSize = Scale(7);
+                        var dotTop = (bounds.Top + bounds.Bottom - dotSize) / 2;
+                        var dotBrush = CreateSolidBrush((uint)value.Color);
+                        using var dotPen = new GenesisVisualPen(dc, Scale(1), value.Color);
+                        var oldBrush = dotBrush != 0 ? SelectObject(dc, dotBrush) : 0;
+                        _ = Ellipse(dc, box.Left, dotTop, box.Left + dotSize, dotTop + dotSize);
+                        if (oldBrush != 0) _ = SelectObject(dc, oldBrush);
+                        if (dotBrush != 0) _ = DeleteObject(dotBrush);
+                        box.Left += dotSize + Scale(4);
+                    }
                     DrawCardLabel(dc, box, GenesisGuiNextTopStatusPresentation.Display(value, width < GenesisGuiNextTopBarLayout.FullStatusWidth),
                         value.Color, 0, control, DrawTextSingleLine | DrawTextVerticalCenter | 0x8000);
                     if (i == 4) continue;
@@ -83,6 +95,62 @@ internal sealed partial class GenesisGuiNextAppShellBridge
                 return true;
             }
             finally { _ = EndPaint(control, ref paint); }
+        }
+
+        internal bool HandleTopStatusClick(nint control, nint lParam)
+        {
+            if (!IsModern || Volatile.Read(ref _detached) != 0 || control != TopStatusWindow ||
+                !GetClientRect(control, out var bounds))
+            {
+                return false;
+            }
+
+            var x = (short)((long)lParam & 0xffff);
+            var cell = GenesisGuiNextTopBarLayout.StatusCell(LogicalWidth(bounds.Right), 4);
+            if (x < Scale(cell.Left) || x >= Scale(cell.Left + cell.Width))
+            {
+                return false;
+            }
+
+            StartTopBarPortReachabilityCheck();
+            return true;
+        }
+
+        private void StartTopBarPortReachabilityCheck()
+        {
+            if (_viewModel.NetworkSettingsAdapter is not IGuiNextPortReachabilityCheckAdapter checker)
+            {
+                return;
+            }
+
+            var port = GenesisGuiNextTopStatusPresentation.ResolvePortCheckTargetPort(_viewModel);
+            var tracker = GenesisGuiNextTopStatusPresentation.ResolvePortCheckTrackerEndpoint(_viewModel);
+            var statusTarget = _statusBar;
+            var checkTask = checker.CheckPortReachabilityAsync(port, tracker);
+            RefreshTopStatus();
+            if (_settings.IsOpen)
+            {
+                _settings.RefreshOnPortCheckUpdate();
+            }
+
+            _ = PostTopBarPortCheckCompletionAsync(checkTask, statusTarget);
+        }
+
+        private async Task PostTopBarPortCheckCompletionAsync(Task<NovaPortCheckSnapshot> checkTask, nint statusTarget)
+        {
+            try
+            {
+                _ = await checkTask.ConfigureAwait(false);
+            }
+            catch
+            {
+                // 結果は NetworkOwner のスナップショット経由で反映する。
+            }
+
+            if (Volatile.Read(ref _detached) == 0 && statusTarget != 0)
+            {
+                _ = PostMessageW(statusTarget, PortReachabilityCheckCompleted, 0, 0);
+            }
         }
 
         internal void PaintTopInputFrame(nint window)

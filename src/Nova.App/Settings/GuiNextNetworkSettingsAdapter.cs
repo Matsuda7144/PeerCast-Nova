@@ -10,7 +10,15 @@ internal interface IGuiNextNetworkSettingsAdapter
     Task<NovaApplicationNetworkPersistenceResult> SetAutoPortMappingAsync(bool enabled);
 }
 
-internal sealed class GuiNextNetworkSettingsAdapter : IGuiNextNetworkSettingsAdapter
+internal interface IGuiNextPortReachabilityCheckAdapter
+{
+    Task<NovaPortCheckSnapshot> CheckPortReachabilityAsync(
+        int port,
+        string trackerEndpoint,
+        CancellationToken cancellationToken = default);
+}
+
+internal sealed class GuiNextNetworkSettingsAdapter : IGuiNextNetworkSettingsAdapter, IGuiNextPortReachabilityCheckAdapter
 {
     private readonly INovaApplicationNetworkOwner owner;
 
@@ -24,6 +32,19 @@ internal sealed class GuiNextNetworkSettingsAdapter : IGuiNextNetworkSettingsAda
 
     public Task<NovaApplicationNetworkPersistenceResult> SetAutoPortMappingAsync(bool enabled) =>
         owner.SetAutoPortMappingAsync(enabled);
+
+    public Task<NovaPortCheckSnapshot> CheckPortReachabilityAsync(
+        int port,
+        string trackerEndpoint,
+        CancellationToken cancellationToken = default) =>
+        owner is INovaPortReachabilityCheckOwner checker
+            ? checker.CheckPortReachabilityAsync(port, trackerEndpoint, cancellationToken)
+            : Task.FromResult(new NovaPortCheckSnapshot(
+                NovaPortCheckState.Failed,
+                port,
+                null,
+                "ポート開放確認機能を利用できません。",
+                DateTimeOffset.UtcNow));
 
     internal void ConfigurePublicRelay(GenesisGuiNextPublicChannelComposition channels,
         GenesisGuiNextConnectionPreferences settings) => channels.ConfigurePublic(settings, owner as INovaSharedPublicRelayProvider);

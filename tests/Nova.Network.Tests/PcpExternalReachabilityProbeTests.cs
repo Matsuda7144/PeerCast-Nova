@@ -1,4 +1,6 @@
+using System.IO.Pipelines;
 using System.Net;
+using System.Net.Sockets;
 using PeerCast.Nova.Network.Publishing;
 using PeerCast.Nova.Protocol.Pcp;
 
@@ -113,6 +115,46 @@ public sealed class PcpExternalReachabilityProbeTests
 
         Assert.False(connectError.Succeeded);
         Assert.NotNull(connectError.FailureReason);
+    }
+
+    [Fact]
+    public async Task HandleTemporaryPingStreamAsync_RepliesWithOlehForValidHelo()
+    {
+        var serverSessionId = Guid.NewGuid();
+        var clientSessionId = Guid.NewGuid();
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var serverTask = Task.Run(async () =>
+        {
+            using var accepted = await listener.AcceptTcpClientAsync(cts.Token);
+            using var serverStream = accepted.GetStream();
+            return await PcpExternalReachabilityProbe.HandleTemporaryPingStreamAsync(serverStream, serverSessionId, cts.Token);
+        }, cts.Token);
+
+        using var client = new TcpClient();
+        await client.ConnectAsync(IPAddress.Loopback, port, cts.Token);
+        using var stream = client.GetStream();
+
+        var preamble = new byte[PcpPreamble.Size];
+        PcpPreamble.Write(preamble);
+        var helo = PcpHeloCodec.CreateHelo("FakeTracker/1.0", clientSessionId);
+        var payload = preamble.Concat(PcpAnnounceDocument.EncodeAtom(helo)).ToArray();
+        await stream.WriteAsync(payload, cts.Token);
+        await stream.FlushAsync(cts.Token);
+
+        var pipe = PipeReader.Create(stream, new StreamPipeReaderOptions(leaveOpen: true));
+        await using var reader = new PcpAtomPipeMessageReader(
+            pipe,
+            new PcpProtocolLimits { MaxContentLength = 4096, MaxChildCount = 32, MaxNestingDepth = 4 },
+            4096);
+        var reply = await reader.ReadNextAsync(cts.Token);
+
+        Assert.True(await serverTask);
+        Assert.Equal(PcpKnownAtomNames.Oleh, reply.Name);
+        Assert.Equal(serverSessionId, PcpHeloCodec.ParseOleh(reply).SessionId);
     }
 
     private sealed class ProbeConnector : IPcpAnnounceConnector
