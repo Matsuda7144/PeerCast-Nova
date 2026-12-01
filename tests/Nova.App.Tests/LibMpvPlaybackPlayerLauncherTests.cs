@@ -520,6 +520,140 @@ public sealed class LibMpvPlaybackPlayerLauncherTests
     }
 
     [Fact]
+    public void MouseGestureTrackerRecognizesDirectionsSuppressesMenuAndCancelsCleanly()
+    {
+        var tracker = new LibMpvMouseGestureTracker(strokeThreshold: 20);
+        tracker.Begin(100, 100);
+        Assert.True(tracker.IsActive);
+        Assert.False(tracker.Update(110, 105));
+        var noStroke = tracker.End();
+        Assert.False(noStroke.SuppressContextMenu);
+        Assert.Equal(string.Empty, noStroke.Sequence);
+        Assert.False(tracker.IsActive);
+
+        tracker.Begin(100, 100);
+        Assert.True(tracker.Update(102, 75)); // U
+        Assert.False(tracker.Update(102, 50)); // 連続同方向は無視
+        Assert.True(tracker.Update(103, 85)); // D
+        Assert.True(tracker.Update(135, 85)); // R
+        Assert.Equal("UDR", tracker.Sequence);
+        var completed = tracker.End();
+        Assert.True(completed.SuppressContextMenu);
+        Assert.Equal("UDR", completed.Sequence);
+        Assert.False(tracker.IsActive);
+
+        tracker.Begin(200, 200);
+        Assert.True(tracker.Update(230, 200)); // R
+        tracker.MarkWheelUsed();
+        Assert.False(tracker.Update(230, 240));
+        var wheeled = tracker.End();
+        Assert.True(wheeled.SuppressContextMenu);
+        Assert.Equal(string.Empty, wheeled.Sequence);
+
+        tracker.Begin(50, 50);
+        Assert.True(tracker.Update(50, 80)); // D
+        Assert.True(tracker.Cancel());
+        Assert.False(tracker.IsActive);
+        Assert.Equal(string.Empty, tracker.Sequence);
+    }
+
+    [Fact]
+    public void MouseGestureCatalogNormalizesResolvesOverridesAndFormatsHelp()
+    {
+        Assert.Equal("UDLR", LibMpvMouseGestureCatalog.NormalizeSequence("↑↓←→"));
+        Assert.Equal("UD", LibMpvMouseGestureCatalog.NormalizeSequence(" u u d "));
+        Assert.Null(LibMpvMouseGestureCatalog.NormalizeSequence("UX"));
+        Assert.Null(LibMpvMouseGestureCatalog.NormalizeSequence("UDUDUDU")); // 7ステップ超過
+        Assert.Equal("↑↓", LibMpvMouseGestureCatalog.FormatArrows("UD"));
+
+        Assert.Equal(LibMpvMouseGestureAction.Reload, LibMpvMouseGestureCatalog.ResolveAction("UD", null));
+        Assert.Equal(LibMpvMouseGestureAction.Close, LibMpvMouseGestureCatalog.ResolveAction("DR", null));
+        Assert.Equal(LibMpvMouseGestureAction.ToggleMute, LibMpvMouseGestureCatalog.ResolveAction("DL", null));
+        Assert.Equal(LibMpvMouseGestureAction.Screenshot, LibMpvMouseGestureCatalog.ResolveAction("RD", null));
+
+        var normalizedOverrides = LibMpvMouseGestureCatalog.NormalizeOverrides(new Dictionary<string, string>
+        {
+            ["↑↓"] = "ToggleMute",
+            ["invalid!"] = "Reload",
+            ["UR"] = "NotAnAction",
+        });
+        Assert.NotNull(normalizedOverrides);
+        Assert.Single(normalizedOverrides);
+        Assert.Equal(LibMpvMouseGestureAction.ToggleMute, LibMpvMouseGestureCatalog.ResolveAction("UD", normalizedOverrides));
+
+        var preview = LibMpvMouseGestureCatalog.FormatOsdPreview("UD", LibMpvMouseGestureAction.Reload);
+        Assert.Equal("ジェスチャー: ↑↓  再読込", preview);
+
+        var help = LibMpvMouseGestureCatalog.FormatHelpText(
+            enabled: true,
+            LibMpvRightWheelAction.WindowScale,
+            LibMpvMouseGestureAction.ToggleMute,
+            overrides: null);
+        Assert.Contains("右ドラッグ マウスジェスチャー: 有効", help);
+        Assert.Contains("↑↓", help);
+        Assert.Contains("再読込", help);
+    }
+
+    [Fact]
+    public void StepVideoSizePreservesAspectRatioAndGestureSettingsPersistStructurally()
+    {
+        Assert.Equal((1056, 594), LibMpvPlaybackWindowState.StepVideoSize(960, 540, 1280, 720, 1));
+        Assert.Equal((960, 540), LibMpvPlaybackWindowState.StepVideoSize(1056, 594, 1280, 720, -1));
+        Assert.Equal((873, 491), LibMpvPlaybackWindowState.StepVideoSize(960, 540, 1280, 720, -1));
+        Assert.Equal((160, 90), LibMpvPlaybackWindowState.StepVideoSize(160, 90, 1280, 720, -5));
+
+        var first = new LibMpvPlaybackWindowState(
+            MouseGestureBindings: new Dictionary<string, string> { ["ud"] = "ToggleMute" }).Normalized();
+        var second = new LibMpvPlaybackWindowState(
+            MouseGestureBindings: new Dictionary<string, string> { ["UD"] = "ToggleMute" }).Normalized();
+        Assert.Equal(first, second);
+        Assert.Equal(first.GetHashCode(), second.GetHashCode());
+
+        var tempDir = Directory.CreateTempSubdirectory("nova-gesture-state-");
+        try
+        {
+            var path = Path.Combine(tempDir.FullName, "embedded-player-window.json");
+            var store = new LibMpvPlaybackWindowStateStore(path);
+            store.Update(store.Current with
+            {
+                MouseGesturesEnabled = false,
+                RightWheelAction = LibMpvRightWheelAction.Seek,
+                MiddleClickAction = LibMpvMouseGestureAction.TogglePause,
+                MouseGestureBindings = new Dictionary<string, string> { ["UD"] = "Close" },
+            });
+
+            var reloaded = new LibMpvPlaybackWindowStateStore(path);
+            Assert.False(reloaded.Current.MouseGesturesEnabled);
+            Assert.Equal(LibMpvRightWheelAction.Seek, reloaded.Current.RightWheelAction);
+            Assert.Equal(LibMpvMouseGestureAction.TogglePause, reloaded.Current.MiddleClickAction);
+            Assert.Equal("Close", reloaded.Current.MouseGestureBindings!["UD"]);
+        }
+        finally
+        {
+            tempDir.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task WindowOsdMessageRequestedForwardsToClientShowOsdText()
+    {
+        using var dll = new TestLibrary();
+        using var timeout = new CancellationTokenSource(TestTimeout);
+        var client = new ControlledClient();
+        var window = new ControlledWindow(static () => { });
+        var launcher = new LibMpvPlaybackPlayerLauncher(dll.Path, _ => client, _ => new(window));
+
+        var launching = launcher.LaunchAsync(Source, timeout.Token).AsTask();
+        await client.Loaded.Task.WaitAsync(timeout.Token);
+        client.Signal(LibMpvPlaybackEvent.FileLoaded);
+        await using var player = await launching.WaitAsync(timeout.Token);
+
+        window.RaiseOsdMessageRequested("ジェスチャー: ↑↓  再読込", 1200);
+        Assert.Contains(client.OsdMessages, message =>
+            message.Text == "ジェスチャー: ↑↓  再読込" && message.DurationMs == 1200);
+    }
+
+    [Fact]
     public void SpeedClampingAndPresetSteppingStayWithinBounds()
     {
         Assert.Equal(1.0, LibMpvPlaybackClient.ClampSpeed(double.NaN));
@@ -781,6 +915,7 @@ public sealed class LibMpvPlaybackPlayerLauncherTests
         public event Action<double>? SeekRequested;
         public Func<(IReadOnlyList<LibMpvAudioDevice> Devices, string? CurrentDevice)>? AudioDevicesProvider { get; set; }
         public event Action<string>? AudioDeviceSelected;
+        public event Action<string, int>? OsdMessageRequested;
         public Task Closed => _closed.Task;
         public int DisposeCount { get; private set; }
 
@@ -799,6 +934,8 @@ public sealed class LibMpvPlaybackPlayerLauncherTests
         public void RaiseSeekRequested(double seconds) => SeekRequested?.Invoke(seconds);
 
         public void RaiseAudioDeviceSelected(string deviceName) => AudioDeviceSelected?.Invoke(deviceName);
+
+        public void RaiseOsdMessageRequested(string text, int durationMs) => OsdMessageRequested?.Invoke(text, durationMs);
 
         public void Close() => _closed.TrySetResult();
 

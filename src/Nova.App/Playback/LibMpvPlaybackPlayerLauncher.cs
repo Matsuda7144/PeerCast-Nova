@@ -19,6 +19,7 @@ internal interface ILibMpvPlaybackWindow : IAsyncDisposable
     Func<(IReadOnlyList<LibMpvAudioDevice> Devices, string? CurrentDevice)>? AudioDevicesProvider { get => null; set { } }
     event Action<string>? AudioDeviceSelected { add { } remove { } }
     event Action<LibMpvVideoAdjustment, string>? VideoAdjustmentChanged { add { } remove { } }
+    event Action<string, int>? OsdMessageRequested { add { } remove { } }
     void UpdateStatusStats(string? statsText) { }
     void UpdateVideoStats(LibMpvPlaybackStats stats) { }
     Task Closed { get; }
@@ -258,6 +259,7 @@ internal sealed class LibMpvPlaybackPlayerLauncher : IDailyPlaybackPlayerLaunche
             _host.SeekRequested += OnSeekRequested;
             _host.AudioDeviceSelected += OnAudioDeviceSelected;
             _host.VideoAdjustmentChanged += OnVideoAdjustmentChanged;
+            _host.OsdMessageRequested += OnOsdMessageRequested;
         }
 
         public uint WindowId { get; }
@@ -276,6 +278,7 @@ internal sealed class LibMpvPlaybackPlayerLauncher : IDailyPlaybackPlayerLaunche
             set => _host.AudioDevicesProvider = value;
         }
         public event Action<LibMpvVideoAdjustment, string>? VideoAdjustmentChanged;
+        public event Action<string, int>? OsdMessageRequested;
         public Task Closed => _host.Closed;
 
         public void UpdateStatusStats(string? statsText) => _host.UpdateStatusStats(statsText);
@@ -292,6 +295,7 @@ internal sealed class LibMpvPlaybackPlayerLauncher : IDailyPlaybackPlayerLaunche
             _host.SeekRequested -= OnSeekRequested;
             _host.AudioDeviceSelected -= OnAudioDeviceSelected;
             _host.VideoAdjustmentChanged -= OnVideoAdjustmentChanged;
+            _host.OsdMessageRequested -= OnOsdMessageRequested;
             _host.AudioDevicesProvider = null;
             if (_windowStateStore is not null)
             {
@@ -329,6 +333,9 @@ internal sealed class LibMpvPlaybackPlayerLauncher : IDailyPlaybackPlayerLaunche
 
         private void OnVideoAdjustmentChanged(LibMpvVideoAdjustment adjustment, string summary) =>
             VideoAdjustmentChanged?.Invoke(adjustment, summary);
+
+        private void OnOsdMessageRequested(string text, int durationMs) =>
+            OsdMessageRequested?.Invoke(text, durationMs);
     }
 
     private sealed class Lifetime : IDailyPlaybackPlayerLifetime
@@ -473,6 +480,14 @@ internal sealed class LibMpvPlaybackPlayerLauncher : IDailyPlaybackPlayerLaunche
                 client.ShowOsdText(summary, 2500);
             }
 
+            void OnOsdMessageRequested(string text, int durationMs)
+            {
+                if (!string.IsNullOrWhiteSpace(text))
+                {
+                    client.ShowOsdText(text, Math.Max(300, durationMs));
+                }
+            }
+
             void OnPauseChanged(bool paused)
             {
                 client.SetPaused(paused);
@@ -530,6 +545,7 @@ internal sealed class LibMpvPlaybackPlayerLauncher : IDailyPlaybackPlayerLaunche
             window.SeekRequested += OnSeekRequested;
             window.AudioDeviceSelected += OnAudioDeviceSelected;
             window.VideoAdjustmentChanged += OnVideoAdjustmentChanged;
+            window.OsdMessageRequested += OnOsdMessageRequested;
             if (window.BbsSession is { } bbsSession)
             {
                 bbsSession.NewPostsReceived += OnBbsNewPostsReceived;
@@ -580,6 +596,7 @@ internal sealed class LibMpvPlaybackPlayerLauncher : IDailyPlaybackPlayerLaunche
                     session.NewPostsReceived -= OnBbsNewPostsReceived;
                 }
 
+                window.OsdMessageRequested -= OnOsdMessageRequested;
                 window.VideoAdjustmentChanged -= OnVideoAdjustmentChanged;
                 window.AudioDeviceSelected -= OnAudioDeviceSelected;
                 window.AudioDevicesProvider = null;
