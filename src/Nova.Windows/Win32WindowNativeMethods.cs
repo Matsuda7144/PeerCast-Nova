@@ -442,6 +442,22 @@ internal static class Win32WindowNativeMethods
     internal static extern nint CreateCompatibleDC(nint hdc);
 
     [DllImport("gdi32.dll")]
+    internal static extern nint CreateCompatibleBitmap(nint hdc, int width, int height);
+
+    [DllImport("gdi32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool BitBlt(
+        nint hdcDest,
+        int xDest,
+        int yDest,
+        int width,
+        int height,
+        nint hdcSrc,
+        int xSrc,
+        int ySrc,
+        uint rop);
+
+    [DllImport("gdi32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     internal static extern bool DeleteDC(nint hdc);
 
