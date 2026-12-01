@@ -26,7 +26,7 @@ public sealed record PcpChannelSessionOptions
 
     public int PcpVersion { get; init; } = 1;
 
-    public string UserAgent { get; init; } = "PeerCastNova/0.0.6c2-fix1";
+    public string UserAgent { get; init; } = PcpNovaUserAgent.Default;
 
     public uint ServantVersion { get; init; } =
         PcpHeloCodec.LegacyServantVersion;

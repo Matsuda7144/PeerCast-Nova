@@ -47,7 +47,7 @@ if (-not (Get-Command dotnet -ErrorAction SilentlyContinue)) {
     throw ".NET SDK was not found on PATH. Install the .NET 10 SDK and open a new PowerShell session."
 }
 
-$repoRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
+$repoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $originalLib = $env:LIB
 Push-Location $repoRoot
 

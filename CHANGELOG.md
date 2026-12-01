@@ -2,6 +2,20 @@
 
 ## [Unreleased]
 
+- リポジトリルート直下のファイル構成を整理し、コード・マニフェスト・ドキュメント間のバージョン表記（正本: `Directory.Build.props` `0.2.0`）を統一しました。
+- スマートリレー有効時の録画アタッチ失敗・復旧直後 `HEAD`／初回 `DATA` の不連続誤検知を修正し、手動録画の診断ログを追加しました。
+- 通知音に任意の音声ファイル（MP3/M4A/FLAC/OGG/WAV 等）を設定・参照できるよう対応し、Windows Media Foundation による再生をサポートしました。
+- スマートリレー Phase 3（リレーツリー WAN 表示・上部バー反映・候補選定・メタデータ互換・帯域耐性）および接続中上流ノードの鮮度維持を改善しました。
+
+## [0.2.0]
+
+- **Modern UI と操作性**: モダン GUI モード、`PerMonitorV2` 高 DPI スケーリング、一覧／詳細スプリッター復元、日本語設定ダイアログ、リレーツリー色分け表示を追加しました。
+- **再生機能**: 内蔵 `libmpv` プレイヤー（自動セットアップ・再生中音声出力切替・低遅延・マウスジェスチャー・BBS スレッド表示）および外部プレイヤー（`PCRPlayer64.exe` / `DSPlayer` / カスタム引数）連携を実装しました。
+- **録画機能**: FLV タイムスタンプ正規化およびデコード可能開始点検出に対応した手動・ルールベース自動録画、録画履歴／ライブラリ／ルール編集 UI を統合しました。
+- **配信・ネットワーク・配布**: OBS RTMP → FLV → PCP 配信ホスト、YP アナウンス（HTTPS YP / ポート省略 Tracker 対応）、NAT-PMP ポート自動開放、ポート開放確認機能、および Windows x64 Portable / Self-Contained / Inno Setup 配布・GitHub Releases 更新確認を整備しました。
+
+### Smart Relay・OBS 配信・録画基盤の詳細履歴
+
 - Smart Relay Phase W: opt-in fixed receiving port on the existing shared PCP
   listener, exact current Owner routing, shared loopback/public Admission and
   owner-local referrals. Public children now participate in Coordinator recovery

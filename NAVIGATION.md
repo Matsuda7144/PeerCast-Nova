@@ -2,13 +2,15 @@
 
 ## Read this first
 
+現在の開発・配布バージョンは `v0.2.0`（正本: `Directory.Build.props`）です。最新の機能一覧・ビルド手順は [README.md](README.md) を参照してください。
+
 The Version 0.1.0 product MVP is complete and integrated into main: playback and relay are both established. PeerCastStation compatibility is the first protocol target.
 
 The accepted playback path hands a loopback-only HTTP-FLV stream to a compatible external player, including PCRPlayer and DSPlayer. Managed decoder／scheduler／Windows output integration and regular MP4 production playback through that additional route are post-MVP work, not MVP blockers.
 
 - User-facing summary and build instructions: [README.md](README.md)
 - MVP completion and post-MVP roadmap: [ROADMAP.md](ROADMAP.md)
-- Project principles: [PROJECT_CHARTER.md](PROJECT_CHARTER.md)
+- Project principles: [PROJECT_CHARTER.md](docs/PROJECT_CHARTER.md)
 - Architecture and module boundaries: [PCN-0004](docs/architecture/PCN-0004-SYSTEM-ARCHITECTURE.md), [PCN-0005](docs/architecture/PCN-0005-SOLUTION-STRUCTURE.md), and [Control/Data Planes](docs/architecture/CONTROL-AND-DATA-PLANES.md)
 - Compatibility scope: [PCP Compatibility Plan](docs/protocol/PCP-COMPATIBILITY-PLAN.md)
 - Smart Relay Phase W: [ADR-0495](docs/adr/ADR-0495-shared-public-smart-relay-owner-and-nat-integration.md) and [PCN-0505](docs/reviews/PCN-0505-SHARED-PUBLIC-SMART-RELAY-OWNER-AND-NAT-INTEGRATION.md). Existing shared public listener, exact Owner/Admission and central NAT integration; default OFF, managed TCP verified scope, WAN実機受入未確認.

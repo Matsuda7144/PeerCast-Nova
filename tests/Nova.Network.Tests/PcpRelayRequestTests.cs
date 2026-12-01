@@ -42,4 +42,21 @@ public sealed class PcpRelayRequestTests
 
         Assert.Throws<ArgumentException>(request.Encode);
     }
+
+    [Fact]
+    public void DefaultUserAgents_MatchAssemblyProductVersion()
+    {
+        var expected = $"PeerCastNova/{PcpNovaUserAgent.ResolveProductVersion()}";
+
+        var sessionOptions = new PcpChannelSessionOptions();
+        var compatibilityOptions = new PcpCompatibilityOptions();
+        var downstreamOptions = new PcpDownstreamChildOptions();
+        var relayRequest = new PcpRelayRequest { ChannelId = Guid.NewGuid() };
+
+        Assert.Equal(expected, sessionOptions.UserAgent);
+        Assert.Equal(expected, compatibilityOptions.UserAgent);
+        Assert.Equal(expected, downstreamOptions.UserAgent);
+        Assert.Equal(expected, relayRequest.UserAgent);
+        Assert.DoesNotContain("0.0.6c2-fix1", expected, StringComparison.OrdinalIgnoreCase);
+    }
 }
