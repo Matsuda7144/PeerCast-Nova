@@ -27,6 +27,7 @@ public sealed partial class RepositoryDocumentationSynchronizationTests
             "ROADMAP.md",
             "CHANGELOG.md",
             "CONTRIBUTING.md",
+            "SECURITY.md",
         ];
 
         foreach (var relativePath in requiredDocuments)
@@ -44,6 +45,7 @@ public sealed partial class RepositoryDocumentationSynchronizationTests
         var issues = new List<string>();
         ValidateMarkdownLinks(root, "README.md", issues);
         ValidateMarkdownLinks(root, "CONTRIBUTING.md", issues);
+        ValidateMarkdownLinks(root, "SECURITY.md", issues);
         ValidateMarkdownLinks(root, "NAVIGATION.md", issues);
         ValidateMarkdownLinks(root, "CHANGELOG.md", issues);
         ValidateRoadmapDocumentPaths(root, issues);
