@@ -1,5 +1,6 @@
 using PeerCast.Nova.Core.Channels;
 using PeerCast.Nova.Core.Recording;
+using PeerCast.Nova.Foundation.Logging;
 
 namespace PeerCast.Nova.App;
 
@@ -406,6 +407,15 @@ internal sealed class GenesisManualRecordingSessionController :
                         }
                     }
 
+                    if (result.Kind is not (RecordingManualStartResultKind.Started or
+                        RecordingManualStartResultKind.AlreadyRunning or
+                        RecordingManualStartResultKind.Canceled))
+                    {
+                        FileNovaLogger.Default.Log(
+                            LogLevel.Warning,
+                            $"Manual recording start did not succeed for channel {channelId.Value:N}: {result.Kind}.");
+                    }
+
                     return Outcome(
                         result.Kind switch
                         {
@@ -432,8 +442,12 @@ internal sealed class GenesisManualRecordingSessionController :
                     GenesisManualRecordingCommandKind.Cancelled,
                     ReadSnapshot(channel, channelId));
             }
-            catch
+            catch (Exception exception)
             {
+                FileNovaLogger.Default.Log(
+                    LogLevel.Warning,
+                    $"Manual recording start failed for channel {channelId.Value:N}.",
+                    exception);
                 return Outcome(
                     GenesisManualRecordingCommandKind.Failed,
                     ReadSnapshot(channel, channelId));
@@ -592,8 +606,12 @@ internal sealed class GenesisManualRecordingSessionController :
                     GenesisManualRecordingCommandKind.Cancelled,
                     ReadSnapshot(channelId));
             }
-            catch
+            catch (Exception exception)
             {
+                FileNovaLogger.Default.Log(
+                    LogLevel.Warning,
+                    $"Manual recording stop failed for channel {channelId.Value:N}.",
+                    exception);
                 return Outcome(
                     GenesisManualRecordingCommandKind.Failed,
                     ReadSnapshot(channelId));

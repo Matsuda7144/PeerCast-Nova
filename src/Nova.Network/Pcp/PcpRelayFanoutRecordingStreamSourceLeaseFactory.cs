@@ -164,7 +164,7 @@ public sealed partial class PcpRelayFanoutRecordingStreamSourceLeaseFactory :
                 {
                     try
                     {
-                        if (_fanout.TryAddChild(lease, out var registration))
+                        if (_fanout.TryAddChild(lease, out var registration, surviveRecovery: true))
                         {
                             lease.Attach(registration);
                             _leases.Add(lease);
@@ -292,6 +292,9 @@ public sealed partial class PcpRelayFanoutRecordingStreamSourceLeaseFactory :
         IPcpRelayChildSink,
         IPcpRelayChildCompletionObserver
     {
+        private const uint HeadPacketType = 0x64616568;
+        private const uint DataPacketType = 0x61746164;
+
         private readonly object _gate = new();
         private readonly PcpRelayFanoutRecordingStreamSourceLeaseFactory _owner;
         private readonly ChannelId _channelId;
@@ -315,6 +318,7 @@ public sealed partial class PcpRelayFanoutRecordingStreamSourceLeaseFactory :
         private int _workerTokenObserved;
         private long? _expectedSourceSequence;
         private long _recordingSequence;
+        private bool _startedWithRecoveryHead;
         private bool _completedGracefullyOnStreamBreak;
         private int _terminalRequested;
         private int _disposed;
@@ -434,8 +438,22 @@ public sealed partial class PcpRelayFanoutRecordingStreamSourceLeaseFactory :
                     _expectedSourceSequence is { } expected &&
                     packet.Sequence != expected;
 
+                var isInitialRecoveryHead =
+                    _recordingSequence == 0 &&
+                    packet.Type == HeadPacketType &&
+                    packet.Discontinuity is not null;
+                var isFirstDataAfterRecoveryHead =
+                    _recordingSequence == 1 &&
+                    _startedWithRecoveryHead &&
+                    packet.Type == DataPacketType &&
+                    !hasSequenceGap;
+                var effectiveDiscontinuity =
+                    isInitialRecoveryHead || isFirstDataAfterRecoveryHead
+                        ? null
+                        : packet.Discontinuity;
+
                 if (_recordingSequence > 0 &&
-                    (hasSequenceGap || packet.Discontinuity is not null))
+                    (hasSequenceGap || effectiveDiscontinuity is not null))
                 {
                     // すでに録画データを受信済みの場合は、途中のパケット欠損や不連続で
                     // 録画ファイルを破棄せず正常 EOF で確定保存させる。
@@ -460,11 +478,13 @@ public sealed partial class PcpRelayFanoutRecordingStreamSourceLeaseFactory :
                     packet.WirePosition,
                     packet.StreamPosition,
                     packet.Payload,
-                    packet.Discontinuity);
+                    effectiveDiscontinuity);
 
                 await _bridge.ConsumeAsync(
                     recordingPacket,
                     cancellationToken).ConfigureAwait(false);
+
+                _startedWithRecoveryHead = isInitialRecoveryHead;
 
                 if (!packet.IsRetainedHeadReplay)
                 {

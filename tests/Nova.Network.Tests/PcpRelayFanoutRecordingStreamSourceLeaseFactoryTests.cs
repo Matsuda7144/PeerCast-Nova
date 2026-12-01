@@ -478,6 +478,71 @@ public sealed class PcpRelayFanoutRecordingStreamSourceLeaseFactoryTests :
         await lease.DisposeAsync();
     }
 
+    [Fact]
+    public async Task Acquire_WhileFanoutSuspendedForRecovery_SucceedsAndReceivesPacketsAfterResume()
+    {
+        await using var fanout = new PcpRelayFanout(replayHeadForNewChildren: true);
+        var factory = new PcpRelayFanoutRecordingStreamSourceLeaseFactory(
+            ChannelId,
+            SessionId,
+            fanout);
+        factory.StartAccepting();
+
+        await fanout.SuspendForRecoveryAsync(TimeSpan.FromSeconds(2), TimeProvider.System, CancellationToken.None);
+
+        var lease = await factory.AcquireAsync(
+            CreateRequest(),
+            CancellationToken.None);
+        Assert.NotNull(lease);
+
+        fanout.ResumeAfterRecovery();
+        await fanout.ConsumeAsync(CreatePacket(0, [0x42], type: 0x64616568), CancellationToken.None);
+        await fanout.ConsumeAsync(CreatePacket(1, [0x11, 0x22], type: 0x61746164), CancellationToken.None);
+        Assert.True(await fanout.WaitForIdleAsync(TimeSpan.FromSeconds(2)));
+        await factory.CompleteAsync();
+
+        using var recordedPayload = new MemoryStream();
+        await lease.ReadStream.CopyToAsync(recordedPayload);
+        Assert.Equal([0x42, 0x11, 0x22], recordedPayload.ToArray());
+        await lease.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task InitialRecoveryHeadAndFirstDataDiscontinuity_StartsCleanlyThenPreservesBytesOnLaterDiscontinuity()
+    {
+        await using var fanout = new PcpRelayFanout(replayHeadForNewChildren: true);
+        var factory = new PcpRelayFanoutRecordingStreamSourceLeaseFactory(
+            ChannelId,
+            SessionId,
+            fanout);
+        factory.StartAccepting();
+
+        var lease = await factory.AcquireAsync(
+            CreateRequest(),
+            CancellationToken.None);
+        Assert.NotNull(lease);
+
+        var initialDiscontinuity = new PcpStreamDiscontinuity(100, 500, 100);
+        await fanout.ConsumeAsync(
+            CreatePacket(0, [0x42], type: 0x64616568, discontinuity: initialDiscontinuity),
+            CancellationToken.None);
+        await fanout.ConsumeAsync(
+            CreatePacket(1, [0x11], type: 0x61746164, discontinuity: initialDiscontinuity),
+            CancellationToken.None);
+        await fanout.ConsumeAsync(
+            CreatePacket(2, [0x22], type: 0x61746164),
+            CancellationToken.None);
+        await fanout.ConsumeAsync(
+            CreatePacket(3, [0x99], type: 0x61746164, discontinuity: new PcpStreamDiscontinuity(200, 900, 200)),
+            CancellationToken.None);
+        Assert.True(await fanout.WaitForIdleAsync(TimeSpan.FromSeconds(2)));
+
+        using var recordedPayload = new MemoryStream();
+        await lease.ReadStream.CopyToAsync(recordedPayload);
+        Assert.Equal([0x42, 0x11, 0x22], recordedPayload.ToArray());
+        await lease.DisposeAsync();
+    }
+
     private static RecordingSinkStartRequest CreateRequest()
     {
         return new RecordingSinkStartRequest(
