@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using PeerCast.Nova.Foundation.Configuration;
 using PeerCast.Nova.Foundation.Logging;
 
@@ -10,7 +11,8 @@ internal sealed record GenesisMainWindowPlacement(
     int Width,
     int Height,
     bool Maximized,
-    int? DetailsHeight = null)
+    int? DetailsHeight = null,
+    GenesisChannelSort? ChannelSort = null)
 {
     public GenesisMainWindowPlacement ClampToWorkArea(
         int workLeft,
@@ -30,7 +32,7 @@ internal sealed record GenesisMainWindowPlacement(
         var maxTop = Math.Max(workTop, workBottom - clampedHeight);
         var clampedLeft = Math.Clamp(Left, workLeft, maxLeft);
         var clampedTop = Math.Clamp(Top, workTop, maxTop);
-        return new(clampedLeft, clampedTop, clampedWidth, clampedHeight, Maximized, DetailsHeight);
+        return new(clampedLeft, clampedTop, clampedWidth, clampedHeight, Maximized, DetailsHeight, ChannelSort);
     }
 }
 
@@ -39,6 +41,7 @@ internal sealed class GenesisMainWindowPlacementStore
     private static readonly JsonSerializerOptions SerializerOptions = new()
     {
         WriteIndented = true,
+        Converters = { new JsonStringEnumConverter() },
     };
 
     private readonly string _path;
@@ -62,7 +65,18 @@ internal sealed class GenesisMainWindowPlacementStore
 
             var json = File.ReadAllText(_path);
             var placement = JsonSerializer.Deserialize<GenesisMainWindowPlacement>(json, SerializerOptions);
-            return placement is { Width: > 0, Height: > 0 } ? placement : null;
+            if (placement is not { Width: > 0, Height: > 0 })
+            {
+                return null;
+            }
+
+            if (placement.ChannelSort is { } sort &&
+                (!Enum.IsDefined(sort.Column) || !Enum.IsDefined(sort.Direction)))
+            {
+                return placement with { ChannelSort = null };
+            }
+
+            return placement;
         }
         catch (Exception exception)
         {

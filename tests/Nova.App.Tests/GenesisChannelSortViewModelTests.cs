@@ -63,6 +63,32 @@ public sealed class GenesisChannelSortViewModelTests
         Assert.Equal(refreshedSelected.Source, viewModel.SourceText);
     }
 
+    [Fact]
+    public void ApplyChannelSort_RestoresInitialSortBeforeChannelsArriveAndTogglesNormally()
+    {
+        var viewModel = new GenesisMainViewModel(new FakePlaybackSessionController());
+        viewModel.ApplyChannelSort(new(GenesisChannelColumn.ListenerRelay, GenesisChannelSortDirection.Descending));
+
+        viewModel.ReplaceChannels([
+            Channel("Low", listeners: 5),
+            Channel("High", listeners: 50),
+            Channel("Mid", listeners: 20),
+        ]);
+
+        Assert.Equal(["High", "Mid", "Low"], viewModel.Channels.Select(x => x.Name));
+
+        viewModel.SortChannels(GenesisChannelColumn.ListenerRelay);
+        Assert.Equal(
+            new(GenesisChannelColumn.ListenerRelay, GenesisChannelSortDirection.Ascending),
+            viewModel.ChannelSort);
+        Assert.Equal(["Low", "Mid", "High"], viewModel.Channels.Select(x => x.Name));
+
+        viewModel.ApplyChannelSort(new((GenesisChannelColumn)999, (GenesisChannelSortDirection)999));
+        Assert.Equal(
+            new(GenesisChannelColumn.ListenerRelay, GenesisChannelSortDirection.Ascending),
+            viewModel.ChannelSort);
+    }
+
     private static GenesisMainViewModel CreateViewModel(
         params GenesisChannelItem[] channels)
     {

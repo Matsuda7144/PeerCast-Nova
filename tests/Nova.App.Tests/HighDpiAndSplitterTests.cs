@@ -170,6 +170,90 @@ public sealed class HighDpiAndSplitterTests
         }
     }
 
+    [Fact]
+    public void GenesisMainWindowPlacementStore_PersistsAndRestoresChannelSort()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), $"NovaPlacementSort-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var path = Path.Combine(directory, "main-window-placement.json");
+            var store = new GenesisMainWindowPlacementStore(path);
+            var expectedSort = new GenesisChannelSort(GenesisChannelColumn.ListenerRelay, GenesisChannelSortDirection.Descending);
+            var original = new GenesisMainWindowPlacement(120, 80, 1280, 760, Maximized: false, DetailsHeight: 310, ChannelSort: expectedSort);
+
+            store.Save(original);
+            var json = File.ReadAllText(path);
+            Assert.Contains("\"ListenerRelay\"", json, StringComparison.Ordinal);
+            Assert.Contains("\"Descending\"", json, StringComparison.Ordinal);
+
+            var loaded = store.Load();
+            Assert.Equal(original, loaded);
+            var clamped = loaded!.ClampToWorkArea(0, 0, 1920, 1080, 720, 480);
+            Assert.Equal(expectedSort, clamped.ChannelSort);
+        }
+        finally
+        {
+            if (Directory.Exists(directory))
+            {
+                Directory.Delete(directory, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
+    public void GenesisMainWindowPlacementStore_BackwardCompatibleAndSanitizesInvalidChannelSort()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), $"NovaPlacementCompat-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var legacyPath = Path.Combine(directory, "legacy.json");
+            File.WriteAllText(
+                legacyPath,
+                """
+                {
+                  "Left": 15,
+                  "Top": 15,
+                  "Width": 1117,
+                  "Height": 746,
+                  "Maximized": false,
+                  "DetailsHeight": 216
+                }
+                """);
+            var legacyLoaded = new GenesisMainWindowPlacementStore(legacyPath).Load();
+            Assert.NotNull(legacyLoaded);
+            Assert.Equal(216, legacyLoaded!.DetailsHeight);
+            Assert.Null(legacyLoaded.ChannelSort);
+
+            var invalidSortPath = Path.Combine(directory, "invalid-sort.json");
+            File.WriteAllText(
+                invalidSortPath,
+                """
+                {
+                  "Left": 15,
+                  "Top": 15,
+                  "Width": 1117,
+                  "Height": 746,
+                  "Maximized": false,
+                  "DetailsHeight": 216,
+                  "ChannelSort": { "Column": 999, "Direction": 888 }
+                }
+                """);
+            var sanitized = new GenesisMainWindowPlacementStore(invalidSortPath).Load();
+            Assert.NotNull(sanitized);
+            Assert.Equal(216, sanitized!.DetailsHeight);
+            Assert.Null(sanitized.ChannelSort);
+        }
+        finally
+        {
+            if (Directory.Exists(directory))
+            {
+                Directory.Delete(directory, recursive: true);
+            }
+        }
+    }
+
     private static string FindRepositoryFile(params string[] segments) =>
         RepositorySourceTestHelper.FindRepositoryFile(segments);
 
