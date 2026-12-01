@@ -236,6 +236,17 @@ public sealed class GenesisCustomNotificationSoundTests : IDisposable
         Assert.Contains("0x00003002", logged, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void MciWorkerThreadUsesStaApartmentOnWindows()
+    {
+        var thread = SystemGenesisSystemNotificationSoundPlayer.CreateMciWorkerThread(() => { });
+        Assert.True(thread.IsBackground);
+        if (OperatingSystem.IsWindows())
+        {
+            Assert.Equal(ApartmentState.STA, thread.GetApartmentState());
+        }
+    }
+
     private sealed class RecordingCustomSoundPlayer : IGenesisSystemNotificationSoundPlayer
     {
         public List<string?> PlayedPaths { get; } = [];
