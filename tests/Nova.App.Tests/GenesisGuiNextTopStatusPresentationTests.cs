@@ -166,6 +166,16 @@ public sealed class GenesisGuiNextTopStatusPresentationTests
         Assert.Equal(GenesisGuiNextDesign.Recording, GenesisGuiNextTopStatusPresentation.Create(null, conflictNat).Port.Color);
     }
 
+    [Fact]
+    public void ActiveViewingRelayMarksTopStatusConnectionAsConnected()
+    {
+        var stopped = new GenesisRelayActivationSnapshot(State: GenesisRelayActivationState.Stopped);
+        Assert.Equal("未接続", GenesisGuiNextTopStatusPresentation.Create(stopped, null, hasActiveViewingRelay: false).Connection.Text);
+        var connected = GenesisGuiNextTopStatusPresentation.Create(stopped, null, hasActiveViewingRelay: true).Connection;
+        Assert.Equal("接続中", connected.Text);
+        Assert.Equal(GenesisGuiNextDesign.Success, connected.Color);
+    }
+
     private static NovaApplicationNetworkSnapshot Network() => new(
         true, false, false, false, 1, false, false, false, null, false, 0, 0, 0, null,
         NovaApplicationNetworkFailure.None, NovaApplicationNetworkFailure.None, null, null,

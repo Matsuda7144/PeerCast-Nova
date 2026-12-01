@@ -101,6 +101,32 @@ public static class PcpWireValueCodec
         }
     }
 
+    public static string DecodeNullTerminatedMetadataText(ReadOnlySpan<byte> value)
+    {
+        if (value.IsEmpty || value[^1] != 0)
+        {
+            throw new InvalidDataException(
+                "A PCP string must end with a NUL byte.");
+        }
+
+        var textBytes = value[..^1];
+
+        if (textBytes.Contains((byte)0))
+        {
+            throw new InvalidDataException(
+                "A PCP string cannot contain an embedded NUL byte.");
+        }
+
+        try
+        {
+            return StrictUtf8.GetString(textBytes);
+        }
+        catch (DecoderFallbackException)
+        {
+            return Encoding.UTF8.GetString(textBytes);
+        }
+    }
+
     /// <summary>
     /// Encodes a Guid in RFC/network byte order, matching the 16-byte PCP GID.
     /// </summary>

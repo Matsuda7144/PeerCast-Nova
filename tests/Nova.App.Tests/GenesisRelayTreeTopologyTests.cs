@@ -304,6 +304,18 @@ public sealed class GenesisRelayTreeTopologyTests
         Assert.Equal("現在リレー中のチャンネルはありません", GenesisRelayTreeNodePresentation.Summary(GenesisRelayTreeSnapshot.Empty()));
     }
 
+    [Fact]
+    public void LocalNovaRowShowsWanPublicPortWhenSharedListenerIsActive()
+    {
+        var loopback = new PcpLocalRelayEndpoint(0x7F000001u, 58151);
+        var nova = new GenesisRelayTreeNode("nova", null, GenesisRelayTreeNodeKind.LocalNova, PcpRelayConnectionPhase.Connected,
+            Details: new(null, loopback));
+        var tree = new GenesisRelayTreeSnapshot(_channel, new(Guid.NewGuid()), GenesisRelayTreeState.Active, [nova]);
+
+        Assert.Contains("ローカル視聴", GenesisRelayTreeNodePresentation.Row(tree, nova, mask: false), StringComparison.Ordinal);
+        Assert.Contains("WAN公開 (Port 7144)", GenesisRelayTreeNodePresentation.Row(tree, nova, mask: false, publicWanPort: 7144), StringComparison.Ordinal);
+    }
+
     private sealed class TopologyClock : TimeProvider
     {
         private long _ticks;

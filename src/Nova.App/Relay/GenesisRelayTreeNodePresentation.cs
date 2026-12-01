@@ -167,12 +167,12 @@ internal static class GenesisRelayTreeNodePresentation
           $"観測ピア {tree.Nodes.Count(n => n.Kind == GenesisRelayTreeNodeKind.ReportedPeer)} · " +
           "（※観測ピアの情報は各ピアからの申告値）";
 
-    internal static string Row(GenesisRelayTreeSnapshot tree, GenesisRelayTreeNode node, bool mask)
+    internal static string Row(GenesisRelayTreeSnapshot tree, GenesisRelayTreeNode node, bool mask, int? publicWanPort = null)
     {
         if (node.Kind == GenesisRelayTreeNodeKind.LocalNova)
         {
             var downstreamCount = tree.Nodes.Count(n => n.Kind == GenesisRelayTreeNodeKind.Downstream);
-            var localLabel = LocalEndpointLabel(node.Details?.Endpoint, mask);
+            var localLabel = LocalEndpointLabel(node.Details?.Endpoint, mask, publicWanPort);
             return $"★ PeerCast Nova（自分） · {GenesisGuiNextRelayTreePresentation.State(tree.State)} · 直接下流 {downstreamCount}" +
                 AppendIf(localLabel);
         }
@@ -265,8 +265,16 @@ internal static class GenesisRelayTreeNodePresentation
     internal static string Endpoint(PcpLocalRelayEndpoint? endpoint, bool mask) => endpoint is null ? "IP/Port Unknown" :
         (mask ? "<IP非表示>" : endpoint.AddressText) + ":" + endpoint.Port.ToString(CultureInfo.InvariantCulture);
 
-    private static string? LocalEndpointLabel(PcpLocalRelayEndpoint? endpoint, bool mask)
+    private static string? LocalEndpointLabel(PcpLocalRelayEndpoint? endpoint, bool mask, int? publicWanPort)
     {
+        if (publicWanPort is >= 1 and <= 65535 &&
+            (endpoint is null ||
+             endpoint.AddressText is "127.0.0.1" or "::1" ||
+             string.Equals(endpoint.AddressText, "localhost", StringComparison.OrdinalIgnoreCase)))
+        {
+            return $"WAN公開 (Port {publicWanPort.Value.ToString(CultureInfo.InvariantCulture)})";
+        }
+
         if (endpoint is null)
         {
             return null;

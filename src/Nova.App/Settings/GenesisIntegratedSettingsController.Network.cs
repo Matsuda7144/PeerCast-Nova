@@ -513,6 +513,11 @@ internal sealed partial class GenesisIntegratedSettingsController
                 _ = SendMessageW(_connectionAutoMapping, 0xF1, nat?.Checked == true ? 1u : 0u, 0);
                 Text(_natSettingsStatus, nat?.IntegratedSettings ?? GuiNextNetworkSettingsPresentation.AutoMappingUnavailable);
                 var portCheck = _host.ViewModel.NetworkSettingsAdapter?.ReadSnapshot().PortCheck;
+                if (portCheck is not null && portCheck.CheckedPort != page.Active.ListenPort)
+                {
+                    portCheck = null;
+                }
+
                 var checkingPort = portCheck?.State == NovaPortCheckState.Checking;
                 _ = EnableWindow(_connectionPortCheck, !checkingPort && _host.ViewModel.NetworkSettingsAdapter is IGuiNextPortReachabilityCheckAdapter);
                 Text(_connectionPortCheck, checkingPort ? "確認中…" : "ポート開放テスト");

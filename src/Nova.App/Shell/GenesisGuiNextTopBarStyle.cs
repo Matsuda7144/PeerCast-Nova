@@ -24,7 +24,11 @@ internal sealed partial class GenesisGuiNextAppShellBridge
             PeerCast.Nova.Network.Transport.PcpTransportSnapshot? traffic = null;
             try { traffic = PeerCast.Nova.Network.Transport.PcpTransportStatistics.Shared.Capture(); }
             catch { /* A failed observation clears the sampling baseline. */ }
-            var value = GenesisGuiNextTopStatusPresentation.Create(_viewModel.RelayActivation?.Snapshot, network, _trafficSampler.Sample(traffic));
+            var value = GenesisGuiNextTopStatusPresentation.Create(
+                _viewModel.RelayActivation?.Snapshot,
+                network,
+                _trafficSampler.Sample(traffic),
+                hasActiveViewingRelay: (_viewModel.PublicChannels?.OwnerCount ?? 0) > 0);
             if (Volatile.Read(ref _detached) != 0 || _topStatusInitialized && value == _topStatus) return;
             _topStatusInitialized = true;
             _topStatus = value;

@@ -83,6 +83,18 @@ public sealed class PcpWireValueCodecTests
     }
 
     [Fact]
+    public void MetadataText_AcceptsLegacyNonUtf8BytesWithoutThrowingWhileKeepingNulContract()
+    {
+        Assert.Equal("Nova", PcpWireValueCodec.DecodeNullTerminatedMetadataText([0x4E, 0x6F, 0x76, 0x61, 0x00]));
+        Assert.Throws<InvalidDataException>(
+            () => PcpWireValueCodec.DecodeNullTerminatedMetadataText([0x4E, 0x6F, 0x76, 0x61]));
+        Assert.Throws<InvalidDataException>(
+            () => PcpWireValueCodec.DecodeNullTerminatedMetadataText([0x41, 0x00, 0x42, 0x00]));
+        var legacyText = PcpWireValueCodec.DecodeNullTerminatedMetadataText([0x82, 0xA0, 0x00]);
+        Assert.False(string.IsNullOrEmpty(legacyText));
+    }
+
+    [Fact]
     public void LegacyIpv4_ReversesWireBytes()
     {
         var address = IPAddress.Parse("192.0.2.10");
