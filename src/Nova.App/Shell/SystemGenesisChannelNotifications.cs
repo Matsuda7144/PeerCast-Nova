@@ -371,7 +371,22 @@ internal sealed class SystemGenesisSystemNotificationSoundPlayer :
             : fullPath;
     }
 
-    // MCI エイリアスはオープンしたスレッドに紐づくため、専用バックグラウンドスレッドで直列実行する。
+    internal static Thread CreateMciWorkerThread(ThreadStart start)
+    {
+        var thread = new Thread(start)
+        {
+            IsBackground = true,
+            Name = "PeerCastNova.MciNotificationSound",
+        };
+        if (OperatingSystem.IsWindows())
+        {
+            thread.SetApartmentState(ApartmentState.STA);
+        }
+
+        return thread;
+    }
+
+    // MCI エイリアスはオープンしたスレッドに紐づくため、専用 STA スレッドで直列実行する。
     private sealed class MciNotificationSoundRunner
     {
         private readonly object _callGate = new();
@@ -383,11 +398,7 @@ internal sealed class SystemGenesisSystemNotificationSoundPlayer :
 
         public MciNotificationSoundRunner()
         {
-            _thread = new Thread(RunLoop)
-            {
-                IsBackground = true,
-                Name = "PeerCastNova.MciNotificationSound",
-            };
+            _thread = CreateMciWorkerThread(RunLoop);
             _thread.Start();
         }
 
