@@ -79,10 +79,14 @@ internal sealed class LibMpvPlaybackWindowHost : IAsyncDisposable
     private const uint WindowMessageMouseMove = 0x0200;
     private const uint WindowMessageLeftButtonDown = 0x0201;
     private const uint WindowMessageLeftButtonDblClk = 0x0203;
+    private const uint WindowMessageRightButtonDown = 0x0204;
     private const uint WindowMessageRightButtonUp = 0x0205;
+    private const uint WindowMessageMiddleButtonUp = 0x0208;
     private const uint WindowMessageMouseWheel = 0x020A;
+    private const uint WindowMessageCaptureChanged = 0x0215;
     private const uint WindowMessageMoving = 0x0216;
     private const uint WindowMessageExitSizeMove = 0x0232;
+    private const uint WindowMessageCancelMode = 0x001F;
     private const uint WindowMessageBbsStateChanged = 0x8001;
     private const uint WindowMessageBbsPostCompleted = 0x8002;
     private const uint WindowMessageApplyAutoScale = 0x8003;
@@ -168,6 +172,10 @@ internal sealed class LibMpvPlaybackWindowHost : IAsyncDisposable
     private const uint MenuCmdVolumeDown = 2181;
     private const uint MenuCmdVolumePresetBase = 2182;
     private const uint MenuCmdAudioDeviceBase = 2190;
+    private const uint MenuCmdToggleMouseGestures = 2200;
+    private const uint MenuCmdShowGestureGuide = 2201;
+    private const uint MenuCmdRightWheelBase = 2210;
+    private const uint MenuCmdMiddleClickBase = 2220;
     private const uint MenuCmdThreadBase = 3000;
     private const int MaxAudioDeviceMenuItems = 32;
 
@@ -235,6 +243,11 @@ internal sealed class LibMpvPlaybackWindowHost : IAsyncDisposable
     private bool _autoResizeTo100PercentOnStart;
     private bool _appliedInitialAutoResize;
     private bool _userResized;
+    private readonly LibMpvMouseGestureTracker _gestureTracker = new();
+    private bool _mouseGesturesEnabled;
+    private LibMpvRightWheelAction _rightWheelAction;
+    private LibMpvMouseGestureAction _middleClickAction;
+    private Dictionary<string, string>? _mouseGestureBindings;
 
     public LibMpvPlaybackWindowHost(LibMpvPlaybackWindowOptions? options = null)
     {
@@ -251,6 +264,10 @@ internal sealed class LibMpvPlaybackWindowHost : IAsyncDisposable
         _borderless = initialState.Borderless;
         _bbsUseSage = initialState.BbsUseSage;
         _autoResizeTo100PercentOnStart = initialState.AutoResizeTo100PercentOnStart;
+        _mouseGesturesEnabled = initialState.MouseGesturesEnabled;
+        _rightWheelAction = initialState.RightWheelAction;
+        _middleClickAction = initialState.MiddleClickAction;
+        _mouseGestureBindings = initialState.MouseGestureBindings;
         _audio = new(initialState.AudioState);
         _audio.StateChanged += state =>
         {
@@ -279,6 +296,8 @@ internal sealed class LibMpvPlaybackWindowHost : IAsyncDisposable
     public event Action<string>? AudioDeviceSelected;
 
     public event Action<LibMpvVideoAdjustment, string>? VideoAdjustmentChanged;
+
+    public event Action<string, int>? OsdMessageRequested;
 
     public void UpdateStatusStats(string? statsText)
     {
@@ -695,6 +714,13 @@ internal sealed class LibMpvPlaybackWindowHost : IAsyncDisposable
                 if (message.Message == WindowMessageMouseWheel)
                 {
                     var wheelDelta = unchecked((short)((message.WParam >> 16) & 0xFFFF));
+                    if (_gestureTracker.IsActive && _rightWheelAction != LibMpvRightWheelAction.None)
+                    {
+                        _gestureTracker.MarkWheelUsed();
+                        HandleRightWheel(window, wheelDelta);
+                        continue;
+                    }
+
                     if (TryHandleBbsMouseWheel(wheelDelta, out var passToControl))
                     {
                         if (!passToControl)
@@ -729,6 +755,17 @@ internal sealed class LibMpvPlaybackWindowHost : IAsyncDisposable
                             SubmitBbsPost();
                             continue;
                         }
+                    }
+                    else if (message.WParam == VirtualKeyEscape && _gestureTracker.IsActive)
+                    {
+                        var cancelled = _gestureTracker.Cancel();
+                        _ = ReleaseCapture();
+                        if (cancelled)
+                        {
+                            OsdMessageRequested?.Invoke("ジェスチャーをキャンセル", 1000);
+                        }
+
+                        continue;
                     }
                     else if (TryHandleKeyDown(window, message.WParam))
                     {
@@ -995,11 +1032,79 @@ internal sealed class LibMpvPlaybackWindowHost : IAsyncDisposable
 
                 return DefWindowProcW(window, message, wParam, lParam);
 
+            case WindowMessageRightButtonDown:
+                if (IsClientPointInVideoArea(window, lParam) &&
+                    (_mouseGesturesEnabled || _rightWheelAction != LibMpvRightWheelAction.None))
+                {
+                    HideBbsPopup();
+                    _ = SetCapture(window);
+                    _gestureTracker.Begin(
+                        unchecked((short)(lParam.ToInt64() & 0xFFFF)),
+                        unchecked((short)((lParam.ToInt64() >> 16) & 0xFFFF)));
+                    return 0;
+                }
+
+                return DefWindowProcW(window, message, wParam, lParam);
+
+            case WindowMessageMouseMove:
+                if (_gestureTracker.IsActive && _mouseGesturesEnabled && !_gestureTracker.WheelUsed)
+                {
+                    var moveX = unchecked((short)(lParam.ToInt64() & 0xFFFF));
+                    var moveY = unchecked((short)((lParam.ToInt64() >> 16) & 0xFFFF));
+                    if (_gestureTracker.Update(moveX, moveY))
+                    {
+                        var action = LibMpvMouseGestureCatalog.ResolveAction(_gestureTracker.Sequence, _mouseGestureBindings);
+                        var preview = LibMpvMouseGestureCatalog.FormatOsdPreview(_gestureTracker.Sequence, action);
+                        if (!string.IsNullOrEmpty(preview))
+                        {
+                            OsdMessageRequested?.Invoke(preview, 1200);
+                        }
+                    }
+
+                    return 0;
+                }
+
+                return DefWindowProcW(window, message, wParam, lParam);
+
             case WindowMessageRightButtonUp:
+                if (_gestureTracker.IsActive)
+                {
+                    var completion = _gestureTracker.End();
+                    _ = ReleaseCapture();
+                    if (completion.SuppressContextMenu)
+                    {
+                        if (!string.IsNullOrEmpty(completion.Sequence))
+                        {
+                            ExecuteGestureSequence(window, completion.Sequence);
+                        }
+
+                        return 0;
+                    }
+                }
+
                 if (IsClientPointInVideoArea(window, lParam))
                 {
                     ShowVideoContextMenu(window);
                     return 0;
+                }
+
+                return DefWindowProcW(window, message, wParam, lParam);
+
+            case WindowMessageMiddleButtonUp:
+                if (IsClientPointInVideoArea(window, lParam) &&
+                    _middleClickAction != LibMpvMouseGestureAction.None)
+                {
+                    ExecuteMouseGestureAction(window, _middleClickAction);
+                    return 0;
+                }
+
+                return DefWindowProcW(window, message, wParam, lParam);
+
+            case WindowMessageCancelMode:
+            case WindowMessageCaptureChanged:
+                if (_gestureTracker.IsActive)
+                {
+                    _ = _gestureTracker.Cancel();
                 }
 
                 return DefWindowProcW(window, message, wParam, lParam);
@@ -2274,6 +2379,57 @@ internal sealed class LibMpvPlaybackWindowHost : IAsyncDisposable
                 _ = AppendMenuW(menu, MenuFlagPopup, (nuint)volumeMenu, $"音量 ({currentAudio.FormatVolumeLabel()})");
             }
 
+            var gestureMenu = CreatePopupMenu();
+            if (gestureMenu != 0)
+            {
+                _ = AppendMenuW(
+                    gestureMenu,
+                    MenuFlagString | (_mouseGesturesEnabled ? MenuFlagChecked : 0),
+                    MenuCmdToggleMouseGestures,
+                    "右ドラッグ ジェスチャーを有効化");
+                _ = AppendMenuW(gestureMenu, MenuFlagSeparator, 0, string.Empty);
+
+                var rightWheelMenu = CreatePopupMenu();
+                if (rightWheelMenu != 0)
+                {
+                    var rightWheelOptions = LibMpvMouseGestureCatalog.RightWheelOptions;
+                    for (var i = 0; i < rightWheelOptions.Count; i++)
+                    {
+                        var option = rightWheelOptions[i];
+                        var flags = MenuFlagString | (_rightWheelAction == option ? MenuFlagChecked : 0);
+                        _ = AppendMenuW(
+                            rightWheelMenu,
+                            flags,
+                            MenuCmdRightWheelBase + (uint)i,
+                            LibMpvMouseGestureCatalog.GetRightWheelLabel(option));
+                    }
+
+                    _ = AppendMenuW(gestureMenu, MenuFlagPopup, (nuint)rightWheelMenu, "右クリック + ホイール");
+                }
+
+                var middleClickMenu = CreatePopupMenu();
+                if (middleClickMenu != 0)
+                {
+                    var middleOptions = LibMpvMouseGestureCatalog.MiddleClickOptions;
+                    for (var i = 0; i < middleOptions.Count; i++)
+                    {
+                        var option = middleOptions[i];
+                        var flags = MenuFlagString | (_middleClickAction == option ? MenuFlagChecked : 0);
+                        _ = AppendMenuW(
+                            middleClickMenu,
+                            flags,
+                            MenuCmdMiddleClickBase + (uint)i,
+                            LibMpvMouseGestureCatalog.GetActionLabel(option));
+                    }
+
+                    _ = AppendMenuW(gestureMenu, MenuFlagPopup, (nuint)middleClickMenu, "ミドルクリック");
+                }
+
+                _ = AppendMenuW(gestureMenu, MenuFlagSeparator, 0, string.Empty);
+                _ = AppendMenuW(gestureMenu, MenuFlagString, MenuCmdShowGestureGuide, "ジェスチャー一覧を表示…");
+                _ = AppendMenuW(menu, MenuFlagPopup, (nuint)gestureMenu, "マウスジェスチャー");
+            }
+
             var contactUrl = _options.BbsSession?.Snapshot.Target.ThreadUrl
                 ?? _options.BbsSession?.Snapshot.Target.BoardUrl
                 ?? _options.ContactUrl;
@@ -2323,8 +2479,42 @@ internal sealed class LibMpvPlaybackWindowHost : IAsyncDisposable
                 return;
             }
 
+            if (selected >= MenuCmdRightWheelBase &&
+                selected < MenuCmdRightWheelBase + (uint)LibMpvMouseGestureCatalog.RightWheelOptions.Count)
+            {
+                _rightWheelAction = LibMpvMouseGestureCatalog.RightWheelOptions[(int)(selected - MenuCmdRightWheelBase)];
+                UpdateSavedWindowState(s => s with { RightWheelAction = _rightWheelAction });
+                OsdMessageRequested?.Invoke($"右クリック+ホイール: {LibMpvMouseGestureCatalog.GetRightWheelLabel(_rightWheelAction)}", 1500);
+                return;
+            }
+
+            if (selected >= MenuCmdMiddleClickBase &&
+                selected < MenuCmdMiddleClickBase + (uint)LibMpvMouseGestureCatalog.MiddleClickOptions.Count)
+            {
+                _middleClickAction = LibMpvMouseGestureCatalog.MiddleClickOptions[(int)(selected - MenuCmdMiddleClickBase)];
+                UpdateSavedWindowState(s => s with { MiddleClickAction = _middleClickAction });
+                OsdMessageRequested?.Invoke($"ミドルクリック: {LibMpvMouseGestureCatalog.GetActionLabel(_middleClickAction)}", 1500);
+                return;
+            }
+
             switch (selected)
             {
+                case MenuCmdToggleMouseGestures:
+                    _mouseGesturesEnabled = !_mouseGesturesEnabled;
+                    UpdateSavedWindowState(s => s with { MouseGesturesEnabled = _mouseGesturesEnabled });
+                    OsdMessageRequested?.Invoke(_mouseGesturesEnabled ? "マウスジェスチャー: 有効" : "マウスジェスチャー: 無効", 1500);
+                    break;
+                case MenuCmdShowGestureGuide:
+                    _ = MessageBoxW(
+                        window,
+                        LibMpvMouseGestureCatalog.FormatHelpText(
+                            _mouseGesturesEnabled,
+                            _rightWheelAction,
+                            _middleClickAction,
+                            _mouseGestureBindings),
+                        "マウスジェスチャー一覧",
+                        0x40);
+                    break;
                 case MenuCmdTogglePause:
                     TogglePause();
                     break;
@@ -2445,6 +2635,157 @@ internal sealed class LibMpvPlaybackWindowHost : IAsyncDisposable
         var (width, height) = LibMpvPlaybackWindowState.ScaleVideoSize(nativeW, nativeH, scalePercent);
         _userResized = true;
         ResizeVideoArea(window, width, height);
+    }
+
+    private void ExecuteGestureSequence(nint window, string sequence)
+    {
+        var action = LibMpvMouseGestureCatalog.ResolveAction(sequence, _mouseGestureBindings);
+        if (action == LibMpvMouseGestureAction.None)
+        {
+            var arrows = LibMpvMouseGestureCatalog.FormatArrows(sequence);
+            if (!string.IsNullOrEmpty(arrows))
+            {
+                OsdMessageRequested?.Invoke($"未割り当てジェスチャー: {arrows}", 1200);
+            }
+
+            return;
+        }
+
+        ExecuteMouseGestureAction(window, action);
+    }
+
+    private void ExecuteMouseGestureAction(nint window, LibMpvMouseGestureAction action)
+    {
+        switch (action)
+        {
+            case LibMpvMouseGestureAction.VolumeUp:
+                if (_audio.AdjustVolume(LibMpvPlaybackAudioState.VolumeStep * 2))
+                {
+                    SyncControls();
+                }
+
+                OsdMessageRequested?.Invoke($"音量: {_audio.Current.FormatVolumeLabel()}", 1200);
+                break;
+
+            case LibMpvMouseGestureAction.VolumeDown:
+                if (_audio.AdjustVolume(-(LibMpvPlaybackAudioState.VolumeStep * 2)))
+                {
+                    SyncControls();
+                }
+
+                OsdMessageRequested?.Invoke($"音量: {_audio.Current.FormatVolumeLabel()}", 1200);
+                break;
+
+            case LibMpvMouseGestureAction.ToggleMute:
+                if (_audio.ToggleMute())
+                {
+                    SyncControls();
+                }
+
+                OsdMessageRequested?.Invoke(_audio.Current.Muted ? "ミュート: ON" : $"ミュート: OFF ({_audio.Current.Volume}%)", 1200);
+                break;
+
+            case LibMpvMouseGestureAction.SeekBack5:
+                SeekRequested?.Invoke(-5.0);
+                break;
+
+            case LibMpvMouseGestureAction.SeekForward5:
+                SeekRequested?.Invoke(5.0);
+                break;
+
+            case LibMpvMouseGestureAction.TogglePause:
+                TogglePause();
+                break;
+
+            case LibMpvMouseGestureAction.Reload:
+                RequestReload();
+                break;
+
+            case LibMpvMouseGestureAction.ToggleFullscreen:
+                ToggleFullscreen(window);
+                OsdMessageRequested?.Invoke(_fullscreen ? "フルスクリーン: ON" : "フルスクリーン: OFF", 1200);
+                break;
+
+            case LibMpvMouseGestureAction.ToggleBorderless:
+                ToggleBorderless(window);
+                OsdMessageRequested?.Invoke(_borderless ? "枠なし表示: ON" : "枠なし表示: OFF", 1200);
+                break;
+
+            case LibMpvMouseGestureAction.ToggleAlwaysOnTop:
+                ToggleAlwaysOnTop(window);
+                OsdMessageRequested?.Invoke(_alwaysOnTop ? "最前面に固定: ON" : "最前面に固定: OFF", 1200);
+                break;
+
+            case LibMpvMouseGestureAction.Screenshot:
+                ScreenshotRequested?.Invoke();
+                break;
+
+            case LibMpvMouseGestureAction.Scale100:
+                ApplyVideoScale(window, 100);
+                OsdMessageRequested?.Invoke("倍率: 100%", 1200);
+                break;
+
+            case LibMpvMouseGestureAction.Minimize:
+                HideCaptionOverlay();
+                HideBbsPopup();
+                _ = ShowWindow(window, ShowWindowMinimize);
+                break;
+
+            case LibMpvMouseGestureAction.Close:
+                HideCaptionOverlay();
+                _ = PostMessageW(window, WindowMessageClose, 0, 0);
+                break;
+
+            case LibMpvMouseGestureAction.FocusBbsInput:
+                if (HasBbs && _bbsInputEdit != 0)
+                {
+                    _ = SetFocus(_bbsInputEdit);
+                    OsdMessageRequested?.Invoke("BBS 書き込み欄", 1000);
+                }
+
+                break;
+        }
+    }
+
+    private void HandleRightWheel(nint window, short wheelDelta)
+    {
+        var notches = wheelDelta / 120;
+        if (notches == 0)
+        {
+            notches = wheelDelta > 0 ? 1 : -1;
+        }
+
+        switch (_rightWheelAction)
+        {
+            case LibMpvRightWheelAction.WindowScale:
+                if (_fullscreen || _borderlessMaximized || !GetClientRect(window, out var client))
+                {
+                    return;
+                }
+
+                var currentW = client.Right - client.Left;
+                var currentH = Math.Max(LibMpvPlaybackWindowState.MinVideoHeight, (client.Bottom - client.Top) - BottomBarsHeight);
+                var nativeW = Volatile.Read(ref _nativeVideoWidth);
+                var nativeH = Volatile.Read(ref _nativeVideoHeight);
+                var (nextW, nextH) = LibMpvPlaybackWindowState.StepVideoSize(currentW, currentH, nativeW, nativeH, notches);
+                _userResized = true;
+                ResizeVideoArea(window, nextW, nextH);
+                OsdMessageRequested?.Invoke($"ウィンドウサイズ: {nextW}×{nextH}", 1000);
+                break;
+
+            case LibMpvRightWheelAction.Seek:
+                SeekRequested?.Invoke(notches * 5.0);
+                break;
+
+            case LibMpvRightWheelAction.Volume:
+                if (_audio.ApplyWheelDelta(wheelDelta))
+                {
+                    SyncControls();
+                }
+
+                OsdMessageRequested?.Invoke($"音量: {_audio.Current.FormatVolumeLabel()}", 1000);
+                break;
+        }
     }
 
     private void TryApplyInitialAutoScale(nint window)

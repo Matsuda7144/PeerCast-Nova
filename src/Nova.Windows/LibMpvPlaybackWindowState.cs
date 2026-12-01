@@ -10,7 +10,11 @@ internal sealed record LibMpvPlaybackWindowState(
     bool AlwaysOnTop = false,
     bool Borderless = false,
     bool BbsUseSage = true,
-    bool AutoResizeTo100PercentOnStart = false)
+    bool AutoResizeTo100PercentOnStart = false,
+    bool MouseGesturesEnabled = true,
+    LibMpvRightWheelAction RightWheelAction = LibMpvRightWheelAction.WindowScale,
+    LibMpvMouseGestureAction MiddleClickAction = LibMpvMouseGestureAction.ToggleMute,
+    Dictionary<string, string>? MouseGestureBindings = null)
 {
     public const int MinVideoWidth = 160;
     public const int MinVideoHeight = 90;
@@ -29,7 +33,120 @@ internal sealed record LibMpvPlaybackWindowState(
         VideoWidth = Math.Clamp(VideoWidth, MinVideoWidth, MaxVideoWidth),
         VideoHeight = Math.Clamp(VideoHeight, MinVideoHeight, MaxVideoHeight),
         Volume = LibMpvPlaybackAudioState.ClampVolume(Volume),
+        RightWheelAction = Enum.IsDefined(RightWheelAction)
+            ? RightWheelAction
+            : LibMpvRightWheelAction.WindowScale,
+        MiddleClickAction = Enum.IsDefined(MiddleClickAction)
+            ? MiddleClickAction
+            : LibMpvMouseGestureAction.ToggleMute,
+        MouseGestureBindings = LibMpvMouseGestureCatalog.NormalizeOverrides(MouseGestureBindings),
     };
+
+    public bool Equals(LibMpvPlaybackWindowState? other)
+    {
+        if (other is null)
+        {
+            return false;
+        }
+
+        if (ReferenceEquals(this, other))
+        {
+            return true;
+        }
+
+        return Left == other.Left &&
+               Top == other.Top &&
+               VideoWidth == other.VideoWidth &&
+               VideoHeight == other.VideoHeight &&
+               Volume == other.Volume &&
+               Muted == other.Muted &&
+               AlwaysOnTop == other.AlwaysOnTop &&
+               Borderless == other.Borderless &&
+               BbsUseSage == other.BbsUseSage &&
+               AutoResizeTo100PercentOnStart == other.AutoResizeTo100PercentOnStart &&
+               MouseGesturesEnabled == other.MouseGesturesEnabled &&
+               RightWheelAction == other.RightWheelAction &&
+               MiddleClickAction == other.MiddleClickAction &&
+               AreBindingsEqual(MouseGestureBindings, other.MouseGestureBindings);
+    }
+
+    public override int GetHashCode()
+    {
+        var hash = new HashCode();
+        hash.Add(Left);
+        hash.Add(Top);
+        hash.Add(VideoWidth);
+        hash.Add(VideoHeight);
+        hash.Add(Volume);
+        hash.Add(Muted);
+        hash.Add(AlwaysOnTop);
+        hash.Add(Borderless);
+        hash.Add(BbsUseSage);
+        hash.Add(AutoResizeTo100PercentOnStart);
+        hash.Add(MouseGesturesEnabled);
+        hash.Add(RightWheelAction);
+        hash.Add(MiddleClickAction);
+        if (MouseGestureBindings is not null)
+        {
+            foreach (var pair in MouseGestureBindings.OrderBy(static entry => entry.Key, StringComparer.Ordinal))
+            {
+                hash.Add(pair.Key, StringComparer.Ordinal);
+                hash.Add(pair.Value, StringComparer.Ordinal);
+            }
+        }
+
+        return hash.ToHashCode();
+    }
+
+    private static bool AreBindingsEqual(
+        Dictionary<string, string>? left,
+        Dictionary<string, string>? right)
+    {
+        if (ReferenceEquals(left, right))
+        {
+            return true;
+        }
+
+        if (left is null || right is null || left.Count != right.Count)
+        {
+            return false;
+        }
+
+        foreach (var (key, value) in left)
+        {
+            if (!right.TryGetValue(key, out var otherValue) ||
+                !string.Equals(value, otherValue, StringComparison.Ordinal))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    public static (int Width, int Height) StepVideoSize(
+        int currentWidth,
+        int currentHeight,
+        int nativeWidth,
+        int nativeHeight,
+        int stepNotches,
+        int stepPercent = 10)
+    {
+        var baseWidth = Math.Clamp(currentWidth > 0 ? currentWidth : 960, MinVideoWidth, MaxVideoWidth);
+        var baseHeight = Math.Clamp(currentHeight > 0 ? currentHeight : 540, MinVideoHeight, MaxVideoHeight);
+        if (stepNotches == 0)
+        {
+            return (baseWidth, baseHeight);
+        }
+
+        var ratio = nativeWidth > 0 && nativeHeight > 0
+            ? (double)nativeWidth / nativeHeight
+            : (double)baseWidth / baseHeight;
+        var factor = Math.Pow(1.0 + (Math.Clamp(stepPercent, 1, 50) / 100.0), stepNotches);
+        var nextWidth = Math.Clamp((int)Math.Round(baseWidth * factor), MinVideoWidth, MaxVideoWidth);
+        var nextHeight = Math.Clamp((int)Math.Round(nextWidth / ratio), MinVideoHeight, MaxVideoHeight);
+        return (nextWidth, nextHeight);
+    }
 
     public static (int Width, int Height) ScaleVideoSize(int nativeWidth, int nativeHeight, int scalePercent)
     {
