@@ -356,7 +356,11 @@ internal sealed class GenesisRelayTreeTabController
             void UpsertNode(GenesisRelayTreeNode node, nint explicitParentHandle)
             {
                 var key = GenesisRelayTreeSelection.Key(snapshot, node);
-                var text = GenesisRelayTreeNodePresentation.Row(_treeSnapshot, node, _maskTreeAddresses);
+                int? publicWanPort = _host.ViewModel.PublicChannels?.PublicSnapshot is
+                { State: GenesisSharedPublicRelayState.Listening, Port: >= 1 and <= 65535 and var wanPort }
+                    ? wanPort
+                    : null;
+                var text = GenesisRelayTreeNodePresentation.Row(_treeSnapshot, node, _maskTreeAddresses, publicWanPort);
                 var effectiveParent = EffectiveParent(node);
                 nint handle;
                 if (!_treeItems.TryGetValue(key, out var old))
@@ -712,8 +716,12 @@ internal sealed class GenesisRelayTreeTabController
             PcpDownstreamDisconnectOutcome outcome;
             try
             {
-                var receipt = _host.ViewModel.RelayActivation?.RequestDisconnect(target)
-                    ?? new(PcpDownstreamDisconnectOutcome.NotOwnedDownstream);
+                var receipt = _host.ViewModel.RelayActivation?.RequestDisconnect(target);
+                if (receipt is null || receipt.Outcome == PcpDownstreamDisconnectOutcome.NotOwnedDownstream)
+                {
+                    receipt = _host.ViewModel.PublicChannels?.Registry.RequestDisconnect(target)
+                        ?? new(PcpDownstreamDisconnectOutcome.NotOwnedDownstream);
+                }
                 Volatile.Write(ref _treeDisconnectStatus, new(key, receipt.Outcome));
                 outcome = receipt.Completion is { } completion
                     ? await completion.ConfigureAwait(false)

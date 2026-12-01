@@ -35,6 +35,11 @@ public sealed class PcpPeerDirectoryTests
         Assert.Equal(PcpPeerSourceKind.UpstreamStream, entry.Source.Kind);
         directory.RecordConnectionResult(host.GlobalEndpoint!, true);
         Assert.True(Assert.Single(directory.Snapshot()).HasSucceeded);
+        directory.RecordMediaProgress(host.GlobalEndpoint!);
+        Assert.NotNull(Assert.Single(directory.Snapshot()).LastMediaReceived);
+        directory.RecordConnectionResult(host.GlobalEndpoint!, false);
+        clock.Advance(TimeSpan.FromSeconds(30));
+        Assert.Null(Assert.Single(directory.Snapshot()).LastMediaReceived);
     }
 
     [Fact]

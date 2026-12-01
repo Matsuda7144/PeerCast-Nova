@@ -89,6 +89,17 @@ internal sealed class NovaApplicationNetworkOwner : INovaApplicationNetworkOwner
         }
     }
 
+    public void ClearPortCheckIfPortChanged(int currentPort)
+    {
+        lock (gate)
+        {
+            if (portCheck is not null && portCheck.CheckedPort != currentPort)
+            {
+                portCheck = null;
+            }
+        }
+    }
+
     public GenesisSharedPublicRelay GetSharedRelay(GenesisGuiNextConnectionPreferences settings,
         Func<PeerCast.Nova.Core.Channels.ChannelId, PeerCast.Nova.Network.Pcp.PcpRelayFanout,
             PeerCast.Nova.Network.Pcp.PcpRelayCoordinator?> resolveOwner)

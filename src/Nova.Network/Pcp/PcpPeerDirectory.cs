@@ -97,6 +97,7 @@ internal sealed partial class PcpPeerDirectory : IDisposable
                     FailureCount = succeeded ? entry.FailureCount : Math.Min(64, entry.FailureCount + 1),
                     HasSucceeded = entry.HasSucceeded || succeeded,
                     LastFailure = succeeded ? null : _clock.GetTimestamp(),
+                    LastMediaReceived = succeeded ? entry.LastMediaReceived : null,
                 };
             }
         }

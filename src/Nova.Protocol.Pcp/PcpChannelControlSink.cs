@@ -350,7 +350,7 @@ public sealed class PcpChannelControlSink : IPcpAtomSink
                 $"PCP text field '{atom.Header.Name}' exceeds {_limits.MaxTextBytes} bytes.");
         }
 
-        return PcpWireValueCodec.DecodeNullTerminatedUtf8(
+        return PcpWireValueCodec.DecodeNullTerminatedMetadataText(
             atom.CopyPayload());
     }
 

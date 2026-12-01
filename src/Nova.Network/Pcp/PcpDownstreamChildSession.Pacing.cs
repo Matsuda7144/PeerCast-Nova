@@ -47,8 +47,17 @@ public sealed partial class PcpDownstreamChildSession : IPcpRelayPacingBackpress
         {
             while (!bytes.IsEmpty)
             {
-                var chunk = bytes[..Math.Min(bytes.Length, pacing.BurstBytes)];
-                await pacing.AcquireMediaAsync(chunk.Length, _pacingWait, wait.Token).ConfigureAwait(false);
+                var burstLimit = pacing.BurstBytes;
+                var chunk = bytes[..Math.Min(bytes.Length, burstLimit)];
+                try
+                {
+                    await pacing.AcquireMediaAsync(chunk.Length, _pacingWait, wait.Token).ConfigureAwait(false);
+                }
+                catch (PcpPacingLimitException) when (pacing.MediaKbps is not 0 && chunk.Length > pacing.BurstBytes)
+                {
+                    // 送信待機中に帯域上限が引き下げられた場合は、縮小後の BurstBytes で再分割して継続する。
+                    continue;
+                }
                 // Granted credit is conservative: cancellation before the write
                 // discards it; failed/unknown partial writes never refund it.
                 operation.Token.ThrowIfCancellationRequested();

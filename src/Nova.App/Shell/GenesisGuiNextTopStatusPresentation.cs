@@ -41,7 +41,8 @@ internal static class GenesisGuiNextTopStatusPresentation
         $"接続 {UnknownValue} | P2Pノード数 {UnknownValue} | 上り {UnknownValue} | 下り {UnknownValue} | ポート開放 {UnknownValue}";
 
     internal static GenesisGuiNextTopStatusValues Create(GenesisRelayActivationSnapshot? relay, NovaApplicationNetworkSnapshot? network,
-        GenesisGuiNextTrafficValues? traffic = null) => new(Connection(relay), Port(network)) { Traffic = traffic ?? GenesisGuiNextTrafficValues.Unknown };
+        GenesisGuiNextTrafficValues? traffic = null, bool hasActiveViewingRelay = false) =>
+        new(Connection(relay, hasActiveViewingRelay), Port(network)) { Traffic = traffic ?? GenesisGuiNextTrafficValues.Unknown };
 
     private static GenesisGuiNextTopStatusValue Value(string text, string compact, bool failure = false, bool confirmed = false) =>
         new(text, compact, failure ? GenesisGuiNextDesign.Warning : confirmed ? GenesisGuiNextDesign.Success : GenesisGuiNextDesign.SecondaryText);
@@ -95,9 +96,13 @@ internal static class GenesisGuiNextTopStatusPresentation
         return 7144;
     }
 
-    private static GenesisGuiNextTopStatusValue Connection(GenesisRelayActivationSnapshot? relay)
+    private static GenesisGuiNextTopStatusValue Connection(GenesisRelayActivationSnapshot? relay, bool hasActiveViewingRelay)
     {
-        if (relay is null) return Unknown;
+        if (relay is null)
+        {
+            return hasActiveViewingRelay ? Value("接続中", "接続", confirmed: true) : Unknown;
+        }
+
         if (!relay.CleanupConfirmed && relay.State is GenesisRelayActivationState.Stopped or GenesisRelayActivationState.Failed)
             return Value("解除未確認", "異常", failure: true);
         if (relay.State == GenesisRelayActivationState.Failed)
@@ -107,6 +112,7 @@ internal static class GenesisGuiNextTopStatusPresentation
             GenesisRelayActivationState.Running when relay.ListenerBound && relay.UpstreamReady && relay.ReceivingReady => Value("接続中", "接続", confirmed: true),
             GenesisRelayActivationState.Preparing or GenesisRelayActivationState.Starting => Value("準備中", "準備"),
             GenesisRelayActivationState.Stopping => Value("停止中", "停止"),
+            GenesisRelayActivationState.Stopped when hasActiveViewingRelay => Value("接続中", "接続", confirmed: true),
             GenesisRelayActivationState.Stopped when relay.CleanupConfirmed && !relay.ListenerBound => Value("未接続", "未接"),
             _ => Unknown,
         };

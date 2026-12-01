@@ -84,7 +84,9 @@ public sealed partial class PcpChannelSession
                     .OrderByDescending(e => e.LastMediaReceived)
                     .ThenByDescending(e => e.Host.Receiving == true)
                     .ThenByDescending(e => e.Host.RelayAvailable == true)
-                    .ThenByDescending(e => e.HasSucceeded).ThenByDescending(e => e.ObservedAt)
+                    .ThenByDescending(e => e.HasSucceeded)
+                    .ThenBy(e => e.FailureCount)
+                    .ThenByDescending(e => e.ObservedAt)
                     .ThenBy(e => e.Host.Hops ?? byte.MaxValue)
                     .FirstOrDefault(e => e.Host.GlobalEndpoint is { } ep && !visited.Contains(ep))?.Host.GlobalEndpoint;
                 // Initial bootstrap is explicit input; HOST candidates always passed directory/policy validation.
@@ -118,6 +120,7 @@ public sealed partial class PcpChannelSession
                 using var attemptCancellation = CancellationTokenSource.CreateLinkedTokenSource(token, budget.Token);
                 var budgetToken = attemptCancellation.Token;
                 var acquired = false;
+                var attemptedConnection = false;
                 void ReleaseSlot() { if (acquired) { acquired = false; PcpSmartRelayAttemptLimit.Slots.Release(); } }
                 AttemptResult? attempt = null;
                 try
@@ -129,6 +132,7 @@ public sealed partial class PcpChannelSession
                     { RequestStop(); token.ThrowIfCancellationRequested(); }
                     SmartState(PcpSmartRelayState.Connecting);
                     _smartMedia.BeginAttempt();
+                    attemptedConnection = true;
                     attempt = await RunAttemptAsync(target.Host, target.Port, target.RedirectEndpoint,
                         initialPosition, consumer, progress, token, budgetToken, endpoint =>
                         {
@@ -139,6 +143,11 @@ public sealed partial class PcpChannelSession
                 catch (OperationCanceledException) when (budget.IsCancellationRequested && !token.IsCancellationRequested)
                 { /* The same wave budget includes waiting, connect and HELO. */ }
                 finally { ReleaseSlot(); }
+                if (!attemptedConnection)
+                {
+                    // スロット待機中のタイムアウトは未接続のため、候補を失敗扱いにしない。
+                    continue;
+                }
                 current = target.RedirectEndpoint is { } directed ? new(directed.Address, directed.Port) : attempt?.ConnectedEndpoint;
                 if (current is not null)
                 {
