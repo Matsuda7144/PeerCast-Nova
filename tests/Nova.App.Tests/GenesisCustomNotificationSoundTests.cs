@@ -109,82 +109,120 @@ public sealed class GenesisCustomNotificationSoundTests : IDisposable
     }
 
     [Fact]
-    public async Task PlayCoreRoutesSystemWavFallbackAndMciCorrectly()
+    public async Task PlayCoreRoutesSystemWavMediaFoundationAndMciCorrectly()
     {
         var wavPath = Path.Combine(_root, "chime.wav");
         var mp3Path = Path.Combine(_root, "chime.mp3");
+        var m4aPath = Path.Combine(_root, "chime.m4a");
         File.WriteAllBytes(wavPath, []);
         File.WriteAllBytes(mp3Path, []);
+        File.WriteAllBytes(m4aPath, []);
 
         var playCalls = new List<(string? Sound, uint Flags)>();
+        var mfCalls = new List<string>();
         var mciCalls = new List<string>();
+        var mfStops = 0;
 
-        // 1. null -> 既定システム音
+        // 1. null -> MF/MCI 停止＋既定システム音
         await SystemGenesisSystemNotificationSoundPlayer.PlayCoreAsync(
             null,
             (s, f) => { playCalls.Add((s, f)); return true; },
+            p => { mfCalls.Add(p); return true; },
+            () => mfStops++,
             cmd => { mciCalls.Add(cmd); return 0; },
             p => p,
             File.Exists,
             Directory.Exists);
         Assert.Equal("SystemAsterisk", Assert.Single(playCalls).Sound);
+        Assert.Equal(1, mfStops);
         Assert.Contains("close peercast_nova_notify", mciCalls);
 
         // 2. .wav 成功 -> PlaySoundW のみで再生
         playCalls.Clear();
+        mfCalls.Clear();
         mciCalls.Clear();
         await SystemGenesisSystemNotificationSoundPlayer.PlayCoreAsync(
             wavPath,
             (s, f) => { playCalls.Add((s, f)); return true; },
+            p => { mfCalls.Add(p); return true; },
+            () => mfStops++,
             cmd => { mciCalls.Add(cmd); return 0; },
             p => p,
             File.Exists,
             Directory.Exists);
         Assert.Equal(wavPath, Assert.Single(playCalls).Sound);
+        Assert.Empty(mfCalls);
         Assert.DoesNotContain(mciCalls, c => c.StartsWith("play ", StringComparison.Ordinal));
 
-        // 3. .wav で PlaySoundW 失敗 -> MCI フォールバック
+        // 3. .wav で PlaySoundW 失敗 -> Media Foundation 成功なら MF で再生完了
         playCalls.Clear();
+        mfCalls.Clear();
         mciCalls.Clear();
         await SystemGenesisSystemNotificationSoundPlayer.PlayCoreAsync(
             wavPath,
             (s, f) => { playCalls.Add((s, f)); return false; },
+            p => { mfCalls.Add(p); return true; },
+            () => mfStops++,
             cmd => { mciCalls.Add(cmd); return 0; },
             p => p,
             File.Exists,
             Directory.Exists);
-        Assert.Contains(mciCalls, c => c == $"open \"{wavPath}\" type mpegvideo alias peercast_nova_notify");
-        Assert.Contains(mciCalls, c => c == "play peercast_nova_notify from 0");
+        Assert.Equal(wavPath, Assert.Single(mfCalls));
+        Assert.DoesNotContain(mciCalls, c => c.StartsWith("play ", StringComparison.Ordinal));
 
-        // 4. .mp3 -> WAV 停止後に MCI 再生
+        // 4. .mp3 / .m4a -> WAV/MCI 停止後に Media Foundation で再生
         playCalls.Clear();
+        mfCalls.Clear();
         mciCalls.Clear();
         await SystemGenesisSystemNotificationSoundPlayer.PlayCoreAsync(
-            mp3Path,
+            m4aPath,
             (s, f) => { playCalls.Add((s, f)); return true; },
+            p => { mfCalls.Add(p); return true; },
+            () => mfStops++,
             cmd => { mciCalls.Add(cmd); return 0; },
             p => p,
             File.Exists,
             Directory.Exists);
         Assert.Null(Assert.Single(playCalls).Sound);
+        Assert.Equal(m4aPath, Assert.Single(mfCalls));
+        Assert.DoesNotContain(mciCalls, c => c.StartsWith("play ", StringComparison.Ordinal));
+
+        // 5. Media Foundation 失敗時のみ MCI へフォールバック
+        playCalls.Clear();
+        mfCalls.Clear();
+        mciCalls.Clear();
+        await SystemGenesisSystemNotificationSoundPlayer.PlayCoreAsync(
+            mp3Path,
+            (s, f) => { playCalls.Add((s, f)); return true; },
+            p => { mfCalls.Add(p); return false; },
+            () => mfStops++,
+            cmd => { mciCalls.Add(cmd); return 0; },
+            p => p,
+            File.Exists,
+            Directory.Exists);
+        Assert.Equal(mp3Path, Assert.Single(mfCalls));
         Assert.Contains(mciCalls, c => c == $"open \"{mp3Path}\" type mpegvideo alias peercast_nova_notify");
         Assert.Contains(mciCalls, c => c == "play peercast_nova_notify from 0");
 
-        // 5. MCI エラー時は InvalidOperationException
+        // 6. Media Foundation / MCI 双方失敗時は InvalidOperationException
         await Assert.ThrowsAsync<InvalidOperationException>(async () =>
             await SystemGenesisSystemNotificationSoundPlayer.PlayCoreAsync(
                 mp3Path,
                 (_, _) => true,
+                _ => false,
+                () => { },
                 cmd => cmd.StartsWith("open ", StringComparison.Ordinal) ? 277u : 0u,
                 p => p,
                 File.Exists,
                 Directory.Exists));
 
-        // 6. 存在しないファイルは InvalidOperationException
+        // 7. 存在しないファイルは InvalidOperationException
         await Assert.ThrowsAsync<InvalidOperationException>(async () =>
             await SystemGenesisSystemNotificationSoundPlayer.PlayCoreAsync(
                 Path.Combine(_root, "absent.mp3"),
                 (_, _) => true,
+                _ => true,
+                () => { },
                 _ => 0u,
                 p => p,
                 File.Exists,
@@ -212,6 +250,8 @@ public sealed class GenesisCustomNotificationSoundTests : IDisposable
         Assert.False(okResult.Failed);
         Assert.Equal(chosen, okResult.SelectedPath);
         Assert.Contains("*.wav;*.mp3", observedFilter, StringComparison.Ordinal);
+        Assert.Contains("*.m4a", observedFilter, StringComparison.Ordinal);
+        Assert.Contains("*.flac", observedFilter, StringComparison.Ordinal);
 
         var cancelResult = GenesisGuiNextPlaybackSettingsWindow.BrowseForNotificationSoundFile(
             0,
