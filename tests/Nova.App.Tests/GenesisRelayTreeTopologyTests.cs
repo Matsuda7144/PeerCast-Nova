@@ -316,6 +316,42 @@ public sealed class GenesisRelayTreeTopologyTests
         Assert.Contains("WAN公開 (Port 7144)", GenesisRelayTreeNodePresentation.Row(tree, nova, mask: false, publicWanPort: 7144), StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void ActiveUpstreamMediaKeepsAgedReportAttachedWithHonestAgeAndClearsAfterDisconnect()
+    {
+        var clock = new TopologyClock();
+        using var directory = Directory(clock);
+        var upstreamSid = Guid.NewGuid();
+        var publicIp = "203.0.113.10";
+        var publicEp = new PcpLocalRelayEndpoint(0xCB00710Au, 7144);
+        var endpoint = new PcpRelayHostEndpoint(IPAddress.Parse(publicIp), 7144);
+        RelayTreeHostTestPackets.Receive(directory, RelayTreeHostTestPackets.Host(_channel.Value, upstreamSid, 7144, ip: publicIp));
+
+        var step = TimeSpan.FromMinutes(4);
+        for (var i = 0; i < 5; i++)
+        {
+            clock.Advance(step);
+            directory.RecordMediaProgress(endpoint, upstreamSid);
+        }
+
+        var basis = Tree(new GenesisRelayTreeNode("up-9", null, GenesisRelayTreeNodeKind.Upstream,
+            PcpRelayConnectionPhase.Connected, ConnectionId: 9));
+        basis = basis with { Nodes = basis.Nodes.Select(n => n.Kind == GenesisRelayTreeNodeKind.LocalNova ? n with { ParentId = "up-9" } : n).ToArray() };
+        var connections = new[] { new PcpLocalPeerConnection(9, new(upstreamSid, publicEp)) };
+
+        var tree = GenesisRelayTreeTopology.Apply(basis, directory.ObserveLocalTree() with { Connections = connections });
+        var upstream = tree.Nodes.Single(n => n.Id == "up-9");
+        Assert.NotNull(upstream.Details?.Report);
+        Assert.True(upstream.Details!.MediaActive);
+        Assert.Equal(TimeSpan.FromMinutes(20), upstream.Details.Age);
+        Assert.Contains("最終観測: 1200 秒前（メディア受信で維持）", GenesisRelayTreeNodePresentation.Details(tree, upstream, mask: false), StringComparison.Ordinal);
+
+        directory.ClearReportMediaProgress(endpoint, upstreamSid);
+        var clearedTree = GenesisRelayTreeTopology.Apply(basis, directory.ObserveLocalTree() with { Connections = connections });
+        var clearedUpstream = clearedTree.Nodes.Single(n => n.Id == "up-9");
+        Assert.Null(clearedUpstream.Details?.Report);
+    }
+
     private sealed class TopologyClock : TimeProvider
     {
         private long _ticks;

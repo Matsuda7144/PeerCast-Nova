@@ -15,6 +15,7 @@ namespace PeerCast.Nova.Network.Pcp;
 /// </summary>
 public sealed partial class PcpChannelSession : IAsyncDisposable
 {
+    private const uint DataPacketType = 0x61746164;
     private readonly object _gate = new();
     private readonly IPcpChannelTransportConnector _connector;
     private readonly ChannelStatusTracker _statusTracker;
@@ -258,7 +259,15 @@ public sealed partial class PcpChannelSession : IAsyncDisposable
                 _stopSource.Token);
         var token = linkedSource.Token;
         var progress = new SessionProgress();
-        var countingConsumer = new CountingPacketConsumer(_packetConsumer);
+        PcpRelayHostEndpoint? current = null;
+        Guid? currentSessionId = null;
+        var countingConsumer = new CountingPacketConsumer(_packetConsumer, packet =>
+        {
+            if (packet.Type == DataPacketType && !packet.Payload.IsEmpty && current is not null)
+            {
+                _peers?.RecordMediaProgress(current, currentSessionId);
+            }
+        });
         var attemptCount = 0;
         var reconnectCount = 0;
         var redirectAttemptCount = 0;
@@ -285,13 +294,24 @@ public sealed partial class PcpChannelSession : IAsyncDisposable
                     initialStreamPosition,
                     countingConsumer,
                     progress,
-                    token).ConfigureAwait(false);
+                    token,
+                    accepted: (endpoint, sessionId) =>
+                    {
+                        current = attemptTarget.RedirectEndpoint is { } logical
+                            ? new(logical.Address, logical.Port)
+                            : endpoint;
+                        currentSessionId = sessionId;
+                    }).ConfigureAwait(false);
 
                 var observedEndpoint = attemptTarget.RedirectEndpoint is { } redirected
                     ? new PcpRelayHostEndpoint(redirected.Address, redirected.Port) : attempt.ConnectedEndpoint;
+                var observedSessionId = attempt.Handshake?.RemotePeer?.SessionId ?? currentSessionId;
+                current = null;
+                currentSessionId = null;
                 if (observedEndpoint is not null)
                     _peers?.RecordConnectionResult(observedEndpoint,
-                        attempt.RetryableFailure is null && attempt.Handshake?.Outcome == PcpCompatibilityOutcome.Accepted);
+                        attempt.RetryableFailure is null && attempt.Handshake?.Outcome == PcpCompatibilityOutcome.Accepted,
+                        observedSessionId);
 
                 if (attempt.ReachedAccepted)
                 {
@@ -521,7 +541,7 @@ public sealed partial class PcpChannelSession : IAsyncDisposable
         SessionProgress progress,
         CancellationToken cancellationToken,
         CancellationToken? negotiationCancellation = null,
-        Action<PcpRelayHostEndpoint>? accepted = null)
+        Action<PcpRelayHostEndpoint, Guid?>? accepted = null)
     {
         TcpTransportConnection connection;
         // Admission cannot reuse a previous upstream attempt's declaration.
@@ -584,6 +604,8 @@ public sealed partial class PcpChannelSession : IAsyncDisposable
                     minimumReadSize: _options.StreamPipeMinimumReadSize,
                     leaveOpen: true));
             Exception? failure = null;
+            PcpRelayHostEndpoint? acceptedEndpoint = null;
+            Guid? acceptedSessionId = null;
 
             try
             {
@@ -637,9 +659,12 @@ public sealed partial class PcpChannelSession : IAsyncDisposable
                 }
 
                 cancellationToken.ThrowIfCancellationRequested();
-                accepted?.Invoke(connectedEndpoint);
-                _peers?.RecordConnectionResult(redirectEndpoint is null ? connectedEndpoint :
-                    new(redirectEndpoint.Address, redirectEndpoint.Port), succeeded: true);
+                acceptedEndpoint = redirectEndpoint is null
+                    ? connectedEndpoint
+                    : new(redirectEndpoint.Address, redirectEndpoint.Port);
+                acceptedSessionId = handshake.RemotePeer?.SessionId;
+                accepted?.Invoke(connectedEndpoint, acceptedSessionId);
+                _peers?.RecordConnectionResult(acceptedEndpoint, succeeded: true, acceptedSessionId);
                 using var trafficObservation = connection.ObservePcpSession();
                 ObserveConnection(connection.ConnectionId, PcpRelayConnectionPhase.Connected);
                 Volatile.Write(ref _observedLocalConnection, new(connection.ConnectionId,
@@ -723,6 +748,10 @@ public sealed partial class PcpChannelSession : IAsyncDisposable
             }
             finally
             {
+                if (acceptedEndpoint is not null)
+                {
+                    _peers?.ClearReportMediaProgress(acceptedEndpoint, acceptedSessionId);
+                }
                 ObserveConnection(connection.ConnectionId, PcpRelayConnectionPhase.Closing);
                 try
                 {
@@ -1052,9 +1081,11 @@ public sealed partial class PcpChannelSession : IAsyncDisposable
     private sealed class CountingPacketConsumer : IPcpChannelPacketConsumer
     {
         private readonly IPcpChannelPacketConsumer _inner;
-        public CountingPacketConsumer(IPcpChannelPacketConsumer inner)
+        private readonly Action<PcpChannelPacket>? _onConsumed;
+        public CountingPacketConsumer(IPcpChannelPacketConsumer inner, Action<PcpChannelPacket>? onConsumed = null)
         {
             _inner = inner;
+            _onConsumed = onConsumed;
         }
 
         public long PacketCount { get; private set; }
@@ -1072,6 +1103,7 @@ public sealed partial class PcpChannelSession : IAsyncDisposable
             PacketCount = checked(PacketCount + 1);
             PayloadByteCount = checked(
                 PayloadByteCount + packet.Payload.Length);
+            _onConsumed?.Invoke(packet);
         }
     }
 

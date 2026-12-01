@@ -43,10 +43,11 @@ public sealed partial class PcpChannelSession
         var shortStep = 0;
         var longStep = 0;
         PcpRelayHostEndpoint? current = null;
+        Guid? currentSessionId = null;
         _smartMedia = new(_packetConsumer, clock, RecoveryReset, RecoveryResume, () =>
         {
             _firstSmartMediaProgress.TrySetResult();
-            if (current is not null) _peers?.RecordMediaProgress(current);
+            if (current is not null) _peers?.RecordMediaProgress(current, currentSessionId);
             if (_smartMedia!.Stable)
             {
                 outage = null; shortStep = 0; longStep = 0;
@@ -134,9 +135,10 @@ public sealed partial class PcpChannelSession
                     _smartMedia.BeginAttempt();
                     attemptedConnection = true;
                     attempt = await RunAttemptAsync(target.Host, target.Port, target.RedirectEndpoint,
-                        initialPosition, consumer, progress, token, budgetToken, endpoint =>
+                        initialPosition, consumer, progress, token, budgetToken, (endpoint, sessionId) =>
                         {
                             current = target.RedirectEndpoint is { } logical ? new(logical.Address, logical.Port) : endpoint;
+                            currentSessionId = sessionId;
                             budget.CancelAfter(Timeout.InfiniteTimeSpan); ReleaseSlot();
                         }).ConfigureAwait(false);
                 }
@@ -149,12 +151,13 @@ public sealed partial class PcpChannelSession
                     continue;
                 }
                 current = target.RedirectEndpoint is { } directed ? new(directed.Address, directed.Port) : attempt?.ConnectedEndpoint;
+                var failedSessionId = attempt?.Handshake?.RemotePeer?.SessionId ?? currentSessionId;
                 if (current is not null)
                 {
                     visited.Add(current);
                     if (attempt?.RetryableFailure is not PcpSmartRelayDiscontinuityException)
                     {
-                        _peers?.RecordConnectionResult(current, succeeded: false);
+                        _peers?.RecordConnectionResult(current, succeeded: false, failedSessionId);
                     }
                 }
                 if (attempt?.Handshake is { } handshake && handshake.Outcome != PcpCompatibilityOutcome.Accepted &&
@@ -180,6 +183,7 @@ public sealed partial class PcpChannelSession
                 { waveStart = clock.GetTimestamp(); waveAttempts = 0; bootstrapTried = false; visited.Clear(); }
                 outage ??= clock.GetTimestamp();
                 current = null;
+                currentSessionId = null;
                 Volatile.Write(ref _smartSnapshot, SmartRelaySnapshot with { ConsecutiveFailures = Math.Min(int.MaxValue - 1, SmartRelaySnapshot.ConsecutiveFailures) + 1 });
                 SmartState(PcpSmartRelayState.Recovering);
                 await _smartMedia.SuspendAsync(token).ConfigureAwait(false);
