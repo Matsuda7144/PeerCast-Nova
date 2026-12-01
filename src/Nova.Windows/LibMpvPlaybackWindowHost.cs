@@ -226,6 +226,7 @@ internal sealed class LibMpvPlaybackWindowHost : IAsyncDisposable
     private bool _bbsPosting;
     private bool _bbsHoverTimerActive;
     private string? _bbsPostError;
+    private string? _lastBbsThreadBarText;
     private bool _alwaysOnTop;
     private bool _borderless;
     private bool _borderlessMaximized;
@@ -1465,8 +1466,13 @@ internal sealed class LibMpvPlaybackWindowHost : IAsyncDisposable
         _bbsPopup?.UpdatePosts(snapshot.Posts, snapshot.StatusMessage);
         if (_bbsThreadBar != 0)
         {
-            _ = SetWindowTextW(_bbsThreadBar, FormatThreadBarDisplayText(snapshot));
-            _ = InvalidateRect(_bbsThreadBar, 0, true);
+            var displayText = FormatThreadBarDisplayText(snapshot);
+            if (!string.Equals(_lastBbsThreadBarText, displayText, StringComparison.Ordinal))
+            {
+                _lastBbsThreadBarText = displayText;
+                _ = SetWindowTextW(_bbsThreadBar, displayText);
+                _ = InvalidateRect(_bbsThreadBar, 0, false);
+            }
         }
     }
 
@@ -1569,6 +1575,7 @@ internal sealed class LibMpvPlaybackWindowHost : IAsyncDisposable
             return;
         }
 
+        var wasVisible = _bbsPopup.IsVisible;
         var videoHeight = Math.Max(180, videoRect.Bottom - videoRect.Top);
         _bbsPopup.ShowAbove(barRect.Left, barRect.Top, Math.Max(320, barRect.Right - barRect.Left), videoHeight);
         if (!_bbsHoverTimerActive && _window != 0)
@@ -1577,7 +1584,10 @@ internal sealed class LibMpvPlaybackWindowHost : IAsyncDisposable
             _bbsHoverTimerActive = true;
         }
 
-        _ = InvalidateRect(_bbsThreadBar, 0, true);
+        if (!wasVisible)
+        {
+            _ = InvalidateRect(_bbsThreadBar, 0, false);
+        }
     }
 
     private void HideBbsPopup()
@@ -1593,7 +1603,7 @@ internal sealed class LibMpvPlaybackWindowHost : IAsyncDisposable
             _bbsPopup.Hide();
             if (_bbsThreadBar != 0 && IsWindow(_bbsThreadBar))
             {
-                _ = InvalidateRect(_bbsThreadBar, 0, true);
+                _ = InvalidateRect(_bbsThreadBar, 0, false);
             }
         }
     }
@@ -1622,15 +1632,22 @@ internal sealed class LibMpvPlaybackWindowHost : IAsyncDisposable
             return false;
         }
 
-        if (_bbsPopup is { IsVisible: true } && _bbsPopup.ContainsScreenPoint(point.X, point.Y))
-        {
-            _bbsPopup.ScrollByNotches(wheelDelta / 120);
-            return true;
-        }
-
         if (_bbsInputEdit != 0 && IsScreenPointInWindow(_bbsInputEdit, point.X, point.Y))
         {
             passToControl = true;
+            return true;
+        }
+
+        var overPopup = _bbsPopup is { IsVisible: true } && _bbsPopup.ContainsScreenPoint(point.X, point.Y);
+        var overThreadBar = _bbsThreadBar != 0 && IsScreenPointInWindow(_bbsThreadBar, point.X, point.Y);
+        if (overPopup || overThreadBar)
+        {
+            if (_bbsPopup is not { IsVisible: true })
+            {
+                ShowBbsPopup();
+            }
+
+            _bbsPopup?.ScrollByWheelDelta(wheelDelta);
             return true;
         }
 
@@ -1667,6 +1684,7 @@ internal sealed class LibMpvPlaybackWindowHost : IAsyncDisposable
 
         _bbsPosting = true;
         _bbsPostError = null;
+        _lastBbsThreadBarText = null;
         if (_bbsSendButton != 0)
         {
             _ = EnableWindow(_bbsSendButton, false);
@@ -1675,7 +1693,7 @@ internal sealed class LibMpvPlaybackWindowHost : IAsyncDisposable
 
         if (_bbsThreadBar != 0)
         {
-            _ = InvalidateRect(_bbsThreadBar, 0, true);
+            _ = InvalidateRect(_bbsThreadBar, 0, false);
         }
 
         var bbs = _options.BbsSession!;
@@ -1704,6 +1722,7 @@ internal sealed class LibMpvPlaybackWindowHost : IAsyncDisposable
     private void CompleteBbsPostOnUiThread(bool succeeded)
     {
         _bbsPosting = false;
+        _lastBbsThreadBarText = null;
         if (succeeded)
         {
             _bbsPostError = null;
@@ -1721,7 +1740,7 @@ internal sealed class LibMpvPlaybackWindowHost : IAsyncDisposable
 
         if (_bbsThreadBar != 0)
         {
-            _ = InvalidateRect(_bbsThreadBar, 0, true);
+            _ = InvalidateRect(_bbsThreadBar, 0, false);
         }
     }
 

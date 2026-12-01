@@ -635,6 +635,60 @@ public sealed class LibMpvPlaybackPlayerLauncherTests
     }
 
     [Fact]
+    public void BbsPopupScrollAndBoundsHelpersComputeOffsetsAndSkipRedundantUpdates()
+    {
+        // ホイールスクロール計算（通常ノッチ・連続回転・高精細±60・上下限クランプ・無変更）
+        Assert.Equal(2, LibMpvPlaybackBbsPopup.ComputeNextScrollOffset(0, 10, 120));
+        Assert.Equal(4, LibMpvPlaybackBbsPopup.ComputeNextScrollOffset(2, 10, 120));
+        Assert.Equal(2, LibMpvPlaybackBbsPopup.ComputeNextScrollOffset(4, 10, -120));
+        Assert.Equal(2, LibMpvPlaybackBbsPopup.ComputeNextScrollOffset(0, 10, 60));
+        Assert.Equal(0, LibMpvPlaybackBbsPopup.ComputeNextScrollOffset(2, 10, -60));
+        Assert.Equal(9, LibMpvPlaybackBbsPopup.ComputeNextScrollOffset(8, 10, 120));
+        Assert.Equal(0, LibMpvPlaybackBbsPopup.ComputeNextScrollOffset(1, 10, -120));
+        Assert.Equal(0, LibMpvPlaybackBbsPopup.ComputeNextScrollOffset(0, 1, 120));
+        Assert.Equal(3, LibMpvPlaybackBbsPopup.ComputeNextScrollOffset(3, 10, 0));
+
+        // レス追記時のスクロール位置維持
+        Assert.Equal(0, LibMpvPlaybackBbsPopup.AdjustScrollOffsetForPostUpdate(0, 10, 13));
+        Assert.Equal(7, LibMpvPlaybackBbsPopup.AdjustScrollOffsetForPostUpdate(4, 10, 13));
+        Assert.Equal(9, LibMpvPlaybackBbsPopup.AdjustScrollOffsetForPostUpdate(8, 9, 10));
+
+        // ウィンドウ位置・サイズ変更判定（初回のみ true、同値ホバーは false）
+        Assert.True(LibMpvPlaybackBbsPopup.HasBoundsChanged(false, 0, 0, 0, 0, 100, 200, 400, 300));
+        Assert.False(LibMpvPlaybackBbsPopup.HasBoundsChanged(true, 100, 200, 400, 300, 100, 200, 400, 300));
+        Assert.True(LibMpvPlaybackBbsPopup.HasBoundsChanged(true, 100, 200, 400, 300, 101, 200, 400, 300));
+        Assert.True(LibMpvPlaybackBbsPopup.HasBoundsChanged(true, 100, 200, 400, 300, 100, 200, 401, 300));
+
+        // 投稿一覧の差分判定（同一内容なら再描画スキップ）
+        var posts1 = new[]
+        {
+            new BbsPost(1, "名無し", "sage", "2026/12/01", "abc", "hello"),
+            new BbsPost(2, "名無し", "sage", "2026/12/01", "def", "world"),
+        };
+        var postsSame = new[]
+        {
+            new BbsPost(1, "名無し", "sage", "2026/12/01", "abc", "hello"),
+            new BbsPost(2, "名無し", "sage", "2026/12/01", "def", "world"),
+        };
+        var postsAdded = new[]
+        {
+            posts1[0],
+            posts1[1],
+            new BbsPost(3, "名無し", "sage", "2026/12/01", "ghi", "new"),
+        };
+        var postsEdited = new[]
+        {
+            posts1[0],
+            new BbsPost(2, "名無し", "sage", "2026/12/01", "def", "edited"),
+        };
+
+        Assert.False(LibMpvPlaybackBbsPopup.HasPostsChanged(posts1, null, postsSame, null));
+        Assert.True(LibMpvPlaybackBbsPopup.HasPostsChanged(posts1, null, postsAdded, null));
+        Assert.True(LibMpvPlaybackBbsPopup.HasPostsChanged(posts1, null, postsEdited, null));
+        Assert.True(LibMpvPlaybackBbsPopup.HasPostsChanged([], "読込中...", [], "エラー"));
+    }
+
+    [Fact]
     public async Task WindowOsdMessageRequestedForwardsToClientShowOsdText()
     {
         using var dll = new TestLibrary();
