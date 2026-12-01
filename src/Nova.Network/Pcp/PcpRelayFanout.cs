@@ -200,6 +200,7 @@ public sealed class PcpRelayFanout : IPcpChannelPacketConsumer, IAsyncDisposable
 
                 if (payload is not null)
                 {
+                    // 新規参加子へリプレイする初期 HEAD はストリーム途中の不連続ではないため Discontinuity を引き継がない。
                     var retainedPacket = new PcpChannelPacket(
                         packet.ChannelId,
                         packet.SessionId,
@@ -208,7 +209,7 @@ public sealed class PcpRelayFanout : IPcpChannelPacketConsumer, IAsyncDisposable
                         packet.WirePosition,
                         packet.StreamPosition,
                         payload.Memory,
-                        packet.Discontinuity,
+                        discontinuity: null,
                         packet.Continuation);
                     payload.AddReference();
                     replacedHead = _retainedHead;

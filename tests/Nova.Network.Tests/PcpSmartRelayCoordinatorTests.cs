@@ -1,5 +1,7 @@
 using System.IO.Pipelines;
 using System.Net;
+using PeerCast.Nova.Core.Channels;
+using PeerCast.Nova.Core.Recording;
 using PeerCast.Nova.Network.Pcp;
 using PeerCast.Nova.Network.Transport;
 using PeerCast.Nova.Protocol.Pcp;
@@ -143,6 +145,259 @@ public sealed partial class PcpRelayCoordinatorTests
         await run;
         await first;
         await second;
+    }
+
+    [Fact]
+    public async Task SmartRecovery_RecordingCanStartBeforeFirstUpstreamPacketAndReceivesMedia()
+    {
+        using var clock = new AnnounceManualTimeProvider();
+        using var timeout = new CancellationTokenSource(TestTimeout);
+        var transport = CreateTransportOptions();
+        await using var upstream = new TcpTransportListener(new(IPAddress.Loopback, 0), transport);
+        upstream.Start();
+        var options = CreateCoordinatorOptions(transport, 0);
+        options = options with
+        {
+            UpstreamSession = options.UpstreamSession with
+            {
+                SmartRelay = new() { TimeProvider = clock, JitterSample = () => .5 },
+                Stream = new() { ReadIdleTimeout = TestTimeout },
+            },
+        };
+        var tracker = CreateTracker();
+        await using var coordinator = new PcpRelayCoordinator(
+            new TcpTransportConnector(transport),
+            tracker,
+            new(IPAddress.Loopback, 0),
+            options);
+        var allowMedia = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var endParent = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var parentTask = Task.Run(async () =>
+        {
+            await using var connection = await upstream.AcceptAsync(timeout.Token);
+            var pipe = PipeReader.Create(connection.TransportStream, new StreamPipeReaderOptions(leaveOpen: true));
+            try
+            {
+                await ReadAndAssertUpstreamRequestAsync(pipe, 0, timeout.Token);
+                await WriteHttpResponseAsync(connection, timeout.Token);
+                await ReadAndAssertHeloAsync(pipe, timeout.Token);
+                await WriteAtomsAsync(connection, [CreateOlehAtom(), PcpAtom.Leaf(PcpKnownAtomNames.Okay, PcpWireValueCodec.EncodeUInt32(1))], timeout.Token);
+                await allowMedia.Task.WaitAsync(timeout.Token);
+                await WriteAtomsAsync(connection, [CreatePacketAtom(0, [0x42, 0x43], 0x64616568), CreatePacketAtom(100, [1, 2, 3], 0x61746164)], timeout.Token);
+                await endParent.Task.WaitAsync(timeout.Token);
+            }
+            finally { await pipe.CompleteAsync(); }
+        }, timeout.Token);
+
+        var run = coordinator.RunAsync(upstream.LocalEndPoint.Address.ToString(), upstream.LocalEndPoint.Port, cancellationToken: timeout.Token);
+        try
+        {
+            Assert.Equal(PcpRelayCoordinatorReadinessOutcome.Ready, await coordinator.WaitForReadinessAsync(timeout.Token));
+            var lease = await coordinator.RecordingStreamSourceLeaseFactory.AcquireAsync(
+                CreateRecordingRequest(),
+                timeout.Token);
+            Assert.NotNull(lease);
+            await using (lease)
+            {
+                allowMedia.TrySetResult();
+                var buffer = new byte[5];
+                await lease.ReadStream.ReadExactlyAsync(buffer, timeout.Token);
+                Assert.Equal([0x42, 0x43, 1, 2, 3], buffer);
+            }
+        }
+        finally
+        {
+            allowMedia.TrySetResult();
+            endParent.TrySetResult();
+            await coordinator.StopAsync(timeout.Token);
+        }
+
+        var result = await run;
+        await parentTask;
+        Assert.True(result.ShutdownCompleted);
+    }
+
+    [Fact]
+    public async Task SmartRecovery_ActiveRecordingFinalizesCleanEofInsteadOfFaultingOnUpstreamSwitch()
+    {
+        using var clock = new AnnounceManualTimeProvider();
+        using var timeout = new CancellationTokenSource(TestTimeout);
+        var transport = CreateTransportOptions();
+        await using var upstream = new TcpTransportListener(new(IPAddress.Loopback, 0), transport);
+        upstream.Start();
+        var options = CreateCoordinatorOptions(transport, 0);
+        options = options with
+        {
+            UpstreamSession = options.UpstreamSession with
+            {
+                SmartRelay = new() { TimeProvider = clock, JitterSample = () => .5 },
+                Stream = new() { ReadIdleTimeout = TestTimeout },
+            },
+        };
+        var tracker = CreateTracker();
+        await using var coordinator = new PcpRelayCoordinator(
+            new TcpTransportConnector(transport),
+            tracker,
+            new(IPAddress.Loopback, 0),
+            options);
+        var loseParent = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var endParent = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var first = SmartParent(upstream, 0, 100, 0x42, [1, 2, 3], loseParent.Task, unavailable: false, timeout.Token);
+        var second = NextParent();
+        async Task NextParent()
+        {
+            await first;
+            await SmartParent(upstream, 103, 500, 0x42, [4, 5], endParent.Task, unavailable: false, timeout.Token);
+        }
+
+        var run = coordinator.RunAsync(upstream.LocalEndPoint.Address.ToString(), upstream.LocalEndPoint.Port, cancellationToken: timeout.Token);
+        try
+        {
+            await PcpSmartRelayRecoveryTests.Until(() => coordinator.SmartRelaySnapshot.ResumePosition == 103 || run.IsCompleted || first.IsFaulted);
+            Assert.False(run.IsCompleted);
+            var lease = await coordinator.RecordingStreamSourceLeaseFactory.AcquireAsync(
+                CreateRecordingRequest(),
+                timeout.Token);
+            Assert.NotNull(lease);
+            await using (lease)
+            {
+                var headByte = new byte[1];
+                await lease.ReadStream.ReadExactlyAsync(headByte, timeout.Token);
+                Assert.Equal([0x42], headByte);
+
+                loseParent.TrySetResult();
+                await PcpSmartRelayRecoveryTests.Until(() => coordinator.SmartRelaySnapshot.State == PcpSmartRelayState.Backoff && clock.ActiveTimerCount > 0);
+                clock.Advance(TimeSpan.FromSeconds(1));
+                await PcpSmartRelayRecoveryTests.Until(() => coordinator.SmartRelaySnapshot.ResumePosition == 502 || run.IsCompleted || second.IsFaulted);
+                Assert.False(run.IsCompleted);
+
+                using var recorded = new MemoryStream();
+                await lease.ReadStream.CopyToAsync(recorded, timeout.Token);
+                Assert.Empty(recorded.ToArray());
+            }
+        }
+        finally
+        {
+            loseParent.TrySetResult();
+            endParent.TrySetResult();
+            await coordinator.StopAsync(timeout.Token);
+        }
+
+        await run;
+        await first;
+        await second;
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SmartRecovery_RecordingStartedAfterOrDuringRecoveryReceivesMedia(bool startDuringBackoff)
+    {
+        using var clock = new AnnounceManualTimeProvider();
+        using var timeout = new CancellationTokenSource(TestTimeout);
+        var transport = CreateTransportOptions();
+        await using var upstream = new TcpTransportListener(new(IPAddress.Loopback, 0), transport);
+        upstream.Start();
+        var options = CreateCoordinatorOptions(transport, 0);
+        options = options with
+        {
+            UpstreamSession = options.UpstreamSession with
+            {
+                SmartRelay = new() { TimeProvider = clock, JitterSample = () => .5 },
+                Stream = new() { ReadIdleTimeout = TestTimeout },
+            },
+        };
+        var tracker = CreateTracker();
+        await using var coordinator = new PcpRelayCoordinator(
+            new TcpTransportConnector(transport),
+            tracker,
+            new(IPAddress.Loopback, 0),
+            options);
+        var loseParent = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var sendSecondFollowUp = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var endParent = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var first = SmartParent(upstream, 0, 100, 0x42, [1, 2, 3], loseParent.Task, unavailable: false, timeout.Token);
+        var second = NextParent();
+        async Task NextParent()
+        {
+            await first;
+            await using var connection = await upstream.AcceptAsync(timeout.Token);
+            var pipe = PipeReader.Create(connection.TransportStream, new StreamPipeReaderOptions(leaveOpen: true));
+            try
+            {
+                await ReadAndAssertUpstreamRequestAsync(pipe, 103, timeout.Token);
+                await WriteHttpResponseAsync(connection, timeout.Token);
+                await ReadAndAssertHeloAsync(pipe, timeout.Token);
+                await WriteAtomsAsync(connection, [CreateOlehAtom(), PcpAtom.Leaf(PcpKnownAtomNames.Okay, PcpWireValueCodec.EncodeUInt32(1))], timeout.Token);
+                await WriteAtomsAsync(connection, [CreatePacketAtom(0, [0x42], 0x64616568), CreatePacketAtom(500, [4, 5], 0x61746164)], timeout.Token);
+                await sendSecondFollowUp.Task.WaitAsync(timeout.Token);
+                await WriteAtomsAsync(connection, [CreatePacketAtom(502, [6, 7], 0x61746164)], timeout.Token);
+                await endParent.Task.WaitAsync(timeout.Token);
+            }
+            finally { await pipe.CompleteAsync(); }
+        }
+
+        var run = coordinator.RunAsync(upstream.LocalEndPoint.Address.ToString(), upstream.LocalEndPoint.Port, cancellationToken: timeout.Token);
+        try
+        {
+            await PcpSmartRelayRecoveryTests.Until(() => coordinator.SmartRelaySnapshot.ResumePosition == 103 || run.IsCompleted || first.IsFaulted);
+            loseParent.TrySetResult();
+            await PcpSmartRelayRecoveryTests.Until(() => coordinator.SmartRelaySnapshot.State == PcpSmartRelayState.Backoff && clock.ActiveTimerCount > 0);
+
+            IRecordingStreamSourceLease? lease = null;
+            if (startDuringBackoff)
+            {
+                lease = await coordinator.RecordingStreamSourceLeaseFactory.AcquireAsync(
+                    CreateRecordingRequest(),
+                    timeout.Token);
+                Assert.NotNull(lease);
+            }
+
+            clock.Advance(TimeSpan.FromSeconds(1));
+            await PcpSmartRelayRecoveryTests.Until(() => coordinator.SmartRelaySnapshot.ResumePosition == 502 || run.IsCompleted || second.IsFaulted);
+            Assert.False(run.IsCompleted);
+
+            if (!startDuringBackoff)
+            {
+                lease = await coordinator.RecordingStreamSourceLeaseFactory.AcquireAsync(
+                    CreateRecordingRequest(),
+                    timeout.Token);
+                Assert.NotNull(lease);
+            }
+
+            sendSecondFollowUp.TrySetResult();
+
+            Assert.NotNull(lease);
+            await using (lease)
+            {
+                var expected = startDuringBackoff ? new byte[] { 0x42, 4, 5, 6, 7 } : new byte[] { 0x42, 6, 7 };
+                var buffer = new byte[expected.Length];
+                await lease.ReadStream.ReadExactlyAsync(buffer, timeout.Token);
+                Assert.Equal(expected, buffer);
+            }
+        }
+        finally
+        {
+            loseParent.TrySetResult();
+            sendSecondFollowUp.TrySetResult();
+            endParent.TrySetResult();
+            await coordinator.StopAsync(timeout.Token);
+        }
+
+        await run;
+        await first;
+        await second;
+    }
+
+    private static RecordingSinkStartRequest CreateRecordingRequest()
+    {
+        return new RecordingSinkStartRequest(
+            new RecordingCandidate(
+                new ChannelId(ChannelGuid),
+                new ChannelMetadataSnapshot(
+                    name: "Channel",
+                    streamExtension: "bin")),
+            Guid.ParseExact("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "N"));
     }
 
     private sealed class CaptureConsumer(List<PcpChannelPacket> packets) : IPcpChannelPacketConsumer
