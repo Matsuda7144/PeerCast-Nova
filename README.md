@@ -95,7 +95,7 @@ dotnet publish src/Nova.App/Nova.App.csproj -p:PublishProfile=WindowsPortable -o
 dotnet publish src/Nova.App/Nova.App.csproj -p:PublishProfile=WindowsSelfContained -o artifacts/publish-self-contained
 ```
 
-`v*` タグのプッシュまたは手動トリガーにより、[release.yml](.github/workflows/release.yml) が Portable ZIP・Self-Contained ZIP・PDB シンボル ZIP・`SHA256SUMS.txt` を自動生成します。
+`v*` タグのプッシュまたは手動トリガーにより、[release.yml](.github/workflows/release.yml) が Portable ZIP・Self-Contained ZIP・PDB シンボル ZIP・Inno Setup インストーラー・`SHA256SUMS.txt` を自動生成します。
 
 ---
 
