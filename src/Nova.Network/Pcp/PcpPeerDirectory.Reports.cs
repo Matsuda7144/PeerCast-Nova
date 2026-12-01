@@ -63,6 +63,17 @@ internal sealed partial class PcpPeerDirectory
             if (!_retired) ObserveReportCore(host, source, true, _clock.GetTimestamp());
     }
 
+    private void RefreshReportForEndpointLocked(PcpRelayHostEndpoint endpoint, long now)
+    {
+        for (var i = 0; i < _reports.Count; i++)
+        {
+            var report = _reports[i];
+            if (_clock.GetElapsedTime(report.At, now) < TimeSpan.FromSeconds(1)) continue;
+            if (report.Host.GlobalEndpoint == endpoint)
+                _reports[i] = report with { At = now };
+        }
+    }
+
     private void ObserveReportCore(PcpRelayHostCandidate host, PcpPeerSource source, bool broadcast, long now)
     {
         if (_clock.GetElapsedTime(_reportWindow, now) >= TimeSpan.FromSeconds(1))

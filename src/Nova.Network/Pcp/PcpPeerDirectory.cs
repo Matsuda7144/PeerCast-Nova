@@ -13,7 +13,7 @@ internal sealed record PcpRelayPeerIdentity(Guid? SessionId, PcpRelayHostEndpoin
 internal sealed partial class PcpPeerDirectory : IDisposable
 {
     internal const int MaximumCandidates = 256;
-    internal static readonly TimeSpan Lifetime = TimeSpan.FromSeconds(120);
+    internal static readonly TimeSpan Lifetime = TimeSpan.FromMinutes(15);
     private readonly object _gate = new();
     private readonly TimeProvider _clock;
     private readonly List<PcpPeerObservation> _entries = [];
@@ -107,9 +107,11 @@ internal sealed partial class PcpPeerDirectory : IDisposable
         lock (_gate)
         {
             if (_retired) return;
+            var now = _clock.GetTimestamp();
             for (var i = 0; i < _entries.Count; i++)
                 if (_entries[i].Host.GlobalEndpoint == endpoint)
-                    _entries[i] = _entries[i] with { LastMediaReceived = _clock.GetTimestamp() };
+                    _entries[i] = _entries[i] with { ObservedAt = now, LastMediaReceived = now };
+            RefreshReportForEndpointLocked(endpoint, now);
         }
     }
 
