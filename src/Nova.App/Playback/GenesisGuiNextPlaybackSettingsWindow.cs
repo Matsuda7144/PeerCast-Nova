@@ -235,7 +235,7 @@ internal sealed class GenesisGuiNextPlaybackSettingsWindow : IAsyncDisposable
         BrowseForFile(
             owner,
             currentPath,
-            "音声ファイル (*.wav;*.mp3;*.wma;*.mid)\0*.wav;*.mp3;*.wma;*.mid\0WAV ファイル (*.wav)\0*.wav\0MP3 ファイル (*.mp3)\0*.mp3\0すべてのファイル (*.*)\0*.*\0\0",
+            "音声ファイル (*.wav;*.mp3;*.m4a;*.aac;*.wma;*.flac;*.ogg;*.mid)\0*.wav;*.mp3;*.m4a;*.aac;*.wma;*.flac;*.ogg;*.mid\0WAV ファイル (*.wav)\0*.wav\0MP3 ファイル (*.mp3)\0*.mp3\0すべてのファイル (*.*)\0*.*\0\0",
             "通知音の音声ファイルを選択",
             "wav",
             "Notification sound",

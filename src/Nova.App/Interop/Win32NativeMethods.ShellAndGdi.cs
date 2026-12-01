@@ -266,6 +266,55 @@ internal static partial class Win32NativeMethods
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     internal static extern uint GetShortPathNameW(string longPath, [Out] char[] shortPath, uint bufferLength);
 
+    [DllImport("mfplat.dll")]
+    internal static extern int MFStartup(uint version, uint flags);
+
+    [DllImport("mfplat.dll")]
+    internal static extern int MFShutdown();
+
+    [DllImport("mfplat.dll")]
+    internal static extern int MFCreateMediaType(out nint ppMFType);
+
+    [DllImport("mfplat.dll")]
+    internal static extern int MFCreateWaveFormatExFromMFMediaType(
+        nint pMFType,
+        out nint ppWF,
+        out uint pcbSize,
+        uint flags);
+
+    [DllImport("mfreadwrite.dll", CharSet = CharSet.Unicode)]
+    internal static extern int MFCreateSourceReaderFromURL(
+        string url,
+        nint attributes,
+        out nint reader);
+
+    [DllImport("ole32.dll")]
+    internal static extern void CoTaskMemFree(nint pv);
+
+    [DllImport("winmm.dll")]
+    internal static extern uint waveOutOpen(
+        out nint hWaveOut,
+        uint deviceId,
+        nint format,
+        nint callback,
+        nint instance,
+        uint flags);
+
+    [DllImport("winmm.dll")]
+    internal static extern uint waveOutPrepareHeader(nint hWaveOut, nint pwh, uint cbwh);
+
+    [DllImport("winmm.dll")]
+    internal static extern uint waveOutWrite(nint hWaveOut, nint pwh, uint cbwh);
+
+    [DllImport("winmm.dll")]
+    internal static extern uint waveOutUnprepareHeader(nint hWaveOut, nint pwh, uint cbwh);
+
+    [DllImport("winmm.dll")]
+    internal static extern uint waveOutReset(nint hWaveOut);
+
+    [DllImport("winmm.dll")]
+    internal static extern uint waveOutClose(nint hWaveOut);
+
     [DllImport("dwmapi.dll")]
     internal static extern int DwmGetWindowAttribute(nint window, int attribute, out int value, int size);
 

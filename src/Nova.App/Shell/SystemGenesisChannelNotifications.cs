@@ -285,6 +285,8 @@ internal sealed class SystemGenesisSystemNotificationSoundPlayer :
         return PlayCoreAsync(
             customSoundFilePath,
             static (sound, flags) => PlaySoundW(sound, 0, flags),
+            static path => WindowsMediaFoundationNotificationSoundPlayer.TryStartPlayback(path, out _),
+            WindowsMediaFoundationNotificationSoundPlayer.Stop,
             static command => MciRunner.Value.Send(command),
             ResolveMciPath,
             File.Exists,
@@ -295,6 +297,8 @@ internal sealed class SystemGenesisSystemNotificationSoundPlayer :
     internal static ValueTask PlayCoreAsync(
         string? customSoundFilePath,
         Func<string?, uint, bool> playSound,
+        Func<string, bool> tryPlayMediaFoundation,
+        Action stopMediaFoundation,
         Func<string, uint> sendMciCommand,
         Func<string, string> resolveMciPath,
         Func<string, bool> fileExists,
@@ -313,6 +317,7 @@ internal sealed class SystemGenesisSystemNotificationSoundPlayer :
 
         if (normalizedPath is null)
         {
+            stopMediaFoundation();
             _ = sendMciCommand($"close {MciAlias}");
             if (!playSound("SystemAsterisk", SoundAlias | SoundAsync | SoundSystem))
             {
@@ -325,6 +330,7 @@ internal sealed class SystemGenesisSystemNotificationSoundPlayer :
 
         if (string.Equals(Path.GetExtension(normalizedPath), ".wav", StringComparison.OrdinalIgnoreCase))
         {
+            stopMediaFoundation();
             _ = sendMciCommand($"close {MciAlias}");
             if (playSound(normalizedPath, SoundFilename | SoundAsync | SoundNoDefault))
             {
@@ -334,6 +340,12 @@ internal sealed class SystemGenesisSystemNotificationSoundPlayer :
 
         _ = playSound(null, 0);
         _ = sendMciCommand($"close {MciAlias}");
+        if (tryPlayMediaFoundation(normalizedPath))
+        {
+            return ValueTask.CompletedTask;
+        }
+
+        stopMediaFoundation();
         var mciPath = resolveMciPath(normalizedPath).Replace("\"", string.Empty, StringComparison.Ordinal);
         var openError = sendMciCommand($"open \"{mciPath}\" type mpegvideo alias {MciAlias}");
         if (openError != 0)
