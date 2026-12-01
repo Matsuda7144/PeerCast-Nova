@@ -13,6 +13,7 @@ internal sealed partial class GenesisIntegratedSettingsController
     private nint _yellowPagesCategory;
     private nint _connectionIpv6;
     private nint _connectionWan;
+    private nint _connectionSmartRelay;
     private nint _connectionPortCheck;
     private nint _connectionPortCheckStatus;
     private nint _connectionAutoMapping;
@@ -71,6 +72,8 @@ internal sealed partial class GenesisIntegratedSettingsController
         _connectionIpv6 = Check("IPv6を使う（未対応）", ConnectionIpv6Id);
         _connectionWan = Check("WAN Relayを公開", ConnectionWanId);
         _ = SetParent(_connectionWan, _connectionBody);
+        _connectionSmartRelay = Check("スマートリレー自動復旧（切断時に代替親へ切替）", ConnectionSmartRelayId);
+        _ = SetParent(_connectionSmartRelay, _connectionBody);
         _connectionPortCheck = _host.CreateOwnerDrawButton("ポート開放テスト", _connectionBody, ConnectionPortCheckId, 0, instance);
         _connectionPortCheckStatus = Control("STATIC", string.Empty, 0, 0);
         _ = SetParent(_connectionPortCheckStatus, _connectionBody);
@@ -164,6 +167,7 @@ internal sealed partial class GenesisIntegratedSettingsController
 
         Show(_connectionIpv6, ConnectionCategory);
         Show(_connectionWan, ConnectionCategory);
+        Show(_connectionSmartRelay, ConnectionCategory);
         Show(_connectionPortCheck, ConnectionCategory);
         Show(_connectionPortCheckStatus, ConnectionCategory);
         Show(_connectionAutoMapping, ConnectionCategory);
@@ -218,7 +222,8 @@ internal sealed partial class GenesisIntegratedSettingsController
                     v[3],
                     v[4],
                     v[5],
-                    SendMessageW(_connectionWan, 0xF0, 0, 0) == 1));
+                    SendMessageW(_connectionWan, 0xF0, 0, 0) == 1,
+                    SendMessageW(_connectionSmartRelay, 0xF0, 0, 0) == 1));
             }
             else if (YellowPagesCategory)
             {
@@ -291,7 +296,7 @@ internal sealed partial class GenesisIntegratedSettingsController
         {
             StartNetworkPortCheck();
         }
-        else if (control == _connectionIpv6 || control == _connectionWan || control == _ypEnabled)
+        else if (control == _connectionIpv6 || control == _connectionWan || control == _connectionSmartRelay || control == _ypEnabled)
         {
             ReadNetworkDraft();
         }
@@ -500,6 +505,8 @@ internal sealed partial class GenesisIntegratedSettingsController
                 _ = EnableWindow(_connectionIpv6, false);
                 _ = SendMessageW(_connectionWan, 0xF1, v.WanRelayEnabled ? 1u : 0u, 0);
                 _ = EnableWindow(_connectionWan, !page.IsSaving);
+                _ = SendMessageW(_connectionSmartRelay, 0xF1, v.SmartRelayRecoveryEnabled ? 1u : 0u, 0);
+                _ = EnableWindow(_connectionSmartRelay, !page.IsSaving);
                 var nat = _natSettingsPage?.Refresh();
                 _natSettingsError = nat?.Failure == NovaApplicationNetworkFailure.PersistenceFailed;
                 _ = EnableWindow(_connectionAutoMapping, nat?.CanEdit == true);

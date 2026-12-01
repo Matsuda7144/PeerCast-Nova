@@ -15,6 +15,7 @@ internal sealed class PcpSmartRelayMediaConsumer(IPcpChannelPacketConsumer inner
     private long _lastDataAt;
     private bool _needsHead;
     private bool _pendingDiscontinuity;
+    private bool _awaitingFirstDataAfterRecoveryHead;
     private long? _firstProgress;
     internal long? Cursor { get; private set; }
     internal long LastProgress { get; private set; } = clock.GetTimestamp();
@@ -26,7 +27,8 @@ internal sealed class PcpSmartRelayMediaConsumer(IPcpChannelPacketConsumer inner
 
     internal async Task SuspendAsync(CancellationToken token)
     {
-        _needsHead = Generation != 0 || _headHash is not null;
+        _needsHead = _headHash is not null;
+        _awaitingFirstDataAfterRecoveryHead = _headHash is null && Generation != 0;
         _firstProgress = null;
         if (clock.GetElapsedTime(_lastDataAt) >= TimeSpan.FromSeconds(120)) ForgetDuplicateProof();
         _pendingDiscontinuity = Generation != 0;
@@ -37,6 +39,7 @@ internal sealed class PcpSmartRelayMediaConsumer(IPcpChannelPacketConsumer inner
     {
         if (packet.Type == Head)
         {
+            var wasNeedingHead = _needsHead;
             var hash = SHA256.HashData(packet.Payload.Span);
             if (_headHash is not null && !_headHash.AsSpan().SequenceEqual(hash) ||
                 _headHash is null && Cursor is not null)
@@ -44,6 +47,8 @@ internal sealed class PcpSmartRelayMediaConsumer(IPcpChannelPacketConsumer inner
                 await SuspendAsync(token).ConfigureAwait(false);
                 Cursor = null;
                 _lastData = null;
+                wasNeedingHead = true;
+                _needsHead = true;
             }
             if (_needsHead || Generation == 0)
             {
@@ -52,6 +57,7 @@ internal sealed class PcpSmartRelayMediaConsumer(IPcpChannelPacketConsumer inner
             }
             _headHash = hash;
             _needsHead = false;
+            _awaitingFirstDataAfterRecoveryHead = wasNeedingHead;
             resume?.Invoke();
         }
         else if (packet.Type == Data)
@@ -64,9 +70,19 @@ internal sealed class PcpSmartRelayMediaConsumer(IPcpChannelPacketConsumer inner
                 if (packet.WirePosition == _lastDataPosition && _lastData is not null &&
                     clock.GetElapsedTime(_lastDataAt) < TimeSpan.FromSeconds(120) &&
                     packet.Payload.Span.SequenceEqual(_lastData)) return;
-                Cursor = null;
-                _lastData = null;
-                throw new PcpSmartRelayDiscontinuityException();
+                if (_awaitingFirstDataAfterRecoveryHead)
+                {
+                    // 上流切替直後の親はバッファ位置が異なるのが通常のため、切断せず新位置から継続する。
+                    Cursor = null;
+                    _lastData = null;
+                    _pendingDiscontinuity = true;
+                }
+                else
+                {
+                    Cursor = null;
+                    _lastData = null;
+                    throw new PcpSmartRelayDiscontinuityException();
+                }
             }
             if (Generation == 0) { Generation = 1; resume?.Invoke(); }
         }
@@ -77,6 +93,10 @@ internal sealed class PcpSmartRelayMediaConsumer(IPcpChannelPacketConsumer inner
         await inner.ConsumeAsync(new(packet.ChannelId, packet.SessionId, packet.Sequence, packet.Type,
             packet.WirePosition, start, packet.Payload, discontinuity, packet.Continuation), token).ConfigureAwait(false);
         _pendingDiscontinuity = false;
+        if (packet.Type == Data)
+        {
+            _awaitingFirstDataAfterRecoveryHead = false;
+        }
         if (packet.Type == Data && !packet.Payload.IsEmpty)
         {
             Cursor = checked((start ?? packet.WirePosition) + packet.Payload.Length);

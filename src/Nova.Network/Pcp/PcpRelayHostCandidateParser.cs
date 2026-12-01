@@ -32,6 +32,7 @@ internal static class PcpRelayHostCandidateParser
         uint? directCount = null, version = null, versionVp = null;
         IPAddress? upstreamAddress = null;
         int? upstreamPort = null;
+        var sawZeroUpstreamPort = false;
         var seen = new HashSet<string>();
         foreach (var field in atom.Children)
         {
@@ -63,7 +64,14 @@ internal static class PcpRelayHostCandidateParser
             }
             else if (name == "upip")
             {
-                if (!TryDecodeAddress(field.Content.Span, out upstreamAddress)) return null;
+                if (length == 16)
+                {
+                    // IPv6 upip は非対応のため無視し、host 本体の IPv4 候補を破棄しない。
+                    continue;
+                }
+
+                if (!TryDecodeAddress(field.Content.Span, out var decodedUpstream)) return null;
+                upstreamAddress = IPAddress.Any.Equals(decodedUpstream) ? null : decodedUpstream;
             }
             else
             {
@@ -72,17 +80,39 @@ internal static class PcpRelayHostCandidateParser
                 // Retain the previously accepted 16-bit form for compatibility.
                 if (length == sizeof(ushort))
                 {
-                    if (!TryDecodePort(field.Content.Span, out var port)) return null;
-                    upstreamPort = port;
+                    var port = PcpWireValueCodec.DecodeUInt16(field.Content.Span);
+                    if (port == 0)
+                    {
+                        sawZeroUpstreamPort = true;
+                    }
+                    else
+                    {
+                        upstreamPort = port;
+                    }
                 }
                 else if (length == sizeof(uint))
                 {
                     var port = PcpWireValueCodec.DecodeUInt32(field.Content.Span);
-                    if (port is 0 or > ushort.MaxValue) return null;
-                    upstreamPort = (int)port;
+                    if (port == 0)
+                    {
+                        sawZeroUpstreamPort = true;
+                    }
+                    else if (port > ushort.MaxValue)
+                    {
+                        return null;
+                    }
+                    else
+                    {
+                        upstreamPort = (int)port;
+                    }
                 }
                 else return null;
             }
+        }
+
+        if (sawZeroUpstreamPort && upstreamAddress is not null)
+        {
+            return null;
         }
 
         var addressSlots = new IPAddress?[MaximumEndpointsPerCandidate];

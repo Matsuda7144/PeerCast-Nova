@@ -66,7 +66,7 @@ internal static class PcpRelayHandshakeClient
 
         var helo = PcpHeloCodec.CreateHelo(
             settings.UserAgent,
-            localSessionId,
+            settings.AdvertisedSessionId ?? localSessionId,
             openPort: settings.AdvertisedListenPort,
             servantVersion: settings.ServantVersion);
         var encodedHelo = new ArrayBufferWriter<byte>();

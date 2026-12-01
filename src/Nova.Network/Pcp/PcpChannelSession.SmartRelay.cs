@@ -140,7 +140,14 @@ public sealed partial class PcpChannelSession
                 { /* The same wave budget includes waiting, connect and HELO. */ }
                 finally { ReleaseSlot(); }
                 current = target.RedirectEndpoint is { } directed ? new(directed.Address, directed.Port) : attempt?.ConnectedEndpoint;
-                if (current is not null) { visited.Add(current); _peers?.RecordConnectionResult(current, succeeded: false); }
+                if (current is not null)
+                {
+                    visited.Add(current);
+                    if (attempt?.RetryableFailure is not PcpSmartRelayDiscontinuityException)
+                    {
+                        _peers?.RecordConnectionResult(current, succeeded: false);
+                    }
+                }
                 if (attempt?.Handshake is { } handshake && handshake.Outcome != PcpCompatibilityOutcome.Accepted &&
                     handshake.Outcome != PcpCompatibilityOutcome.RelayFull &&
                     handshake.Quit?.Reason != PcpQuitReason.Unavailable && handshake.Quit?.Code is not (1008 or 1009))

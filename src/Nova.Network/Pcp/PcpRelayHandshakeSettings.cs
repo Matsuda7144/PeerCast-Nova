@@ -8,7 +8,8 @@ internal sealed record PcpRelayHandshakeSettings(
     int MaxAtomsBeforeTerminal,
     string UserAgent,
     uint ServantVersion,
-    ushort? AdvertisedListenPort = null)
+    ushort? AdvertisedListenPort = null,
+    Guid? AdvertisedSessionId = null)
 {
     public void Validate()
     {
@@ -34,6 +35,13 @@ internal sealed record PcpRelayHandshakeSettings(
         {
             throw new InvalidOperationException(
                 $"{nameof(AdvertisedListenPort)} must be positive.");
+        }
+
+        if (AdvertisedSessionId == Guid.Empty)
+        {
+            throw new ArgumentException(
+                $"{nameof(AdvertisedSessionId)} must be nonempty.",
+                nameof(AdvertisedSessionId));
         }
 
         ArgumentException.ThrowIfNullOrWhiteSpace(UserAgent);

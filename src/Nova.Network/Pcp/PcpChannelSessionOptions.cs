@@ -37,6 +37,8 @@ public sealed record PcpChannelSessionOptions
 
     public ushort? AdvertisedListenPort { get; init; }
 
+    public Guid? AdvertisedSessionId { get; init; }
+
     public void Validate()
     {
         if (HandshakeTimeout <= TimeSpan.Zero)
@@ -90,6 +92,7 @@ public sealed record PcpChannelSessionOptions
             MaxAtomsBeforeTerminal,
             UserAgent,
             ServantVersion,
-            AdvertisedListenPort);
+            AdvertisedListenPort,
+            AdvertisedSessionId);
     }
 }

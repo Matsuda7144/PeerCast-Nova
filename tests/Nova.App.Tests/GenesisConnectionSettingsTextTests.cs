@@ -44,4 +44,16 @@ public sealed class GenesisConnectionSettingsTextTests
             Assert.InRange(top - revealed, 0, page - 26);
         }
     }
+
+    [Fact]
+    public void SmartRelayRecoveryPreferenceDefaultsFalseAndRoundTripsThroughInput()
+    {
+        Assert.False(GenesisGuiNextConnectionPreferences.Default.SmartRelayRecoveryEnabled);
+        var input = GenesisGuiNextConnectionInput.From(GenesisGuiNextConnectionPreferences.Default);
+        Assert.False(input.SmartRelayRecoveryEnabled);
+        Assert.True((input with { SmartRelayRecoveryEnabled = true }).TryValidate(out var validated, out var error), error);
+        Assert.NotNull(validated);
+        Assert.True(validated.SmartRelayRecoveryEnabled);
+        Assert.Contains("自動復旧 ON", GenesisConnectionSettingsText.Summary(validated));
+    }
 }

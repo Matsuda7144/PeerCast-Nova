@@ -103,6 +103,42 @@ public sealed class PcpSmartRelayMediaTests
         Assert.True(media.Stable);
     }
 
+    [Fact]
+    public async Task RecoveryWithSameHeadAndDifferentParentPositionContinuesWithoutDiscontinuityError()
+    {
+        using var clock = new AnnounceManualTimeProvider();
+        var packets = new List<PcpChannelPacket>();
+        var media = Media(clock, packets);
+        await media.ConsumeAsync(Packet(Head, 0, [9, 8]), default);
+        await media.ConsumeAsync(Packet(Data, 100, [1, 2, 3]), default);
+
+        await media.SuspendAsync(default);
+        await media.ConsumeAsync(Packet(Head, 0, [9, 8]), default);
+        await media.ConsumeAsync(Packet(Data, 500, [4, 5]), default);
+
+        Assert.Equal(2, media.Generation);
+        Assert.Equal(1, media.Discontinuities);
+        Assert.Equal(502, media.Cursor);
+        Assert.Equal(4, packets.Count);
+        Assert.NotNull(packets[^2].Discontinuity);
+    }
+
+    [Fact]
+    public async Task HeaderlessStreamCanResumeWithoutHeadAfterSuspend()
+    {
+        using var clock = new AnnounceManualTimeProvider();
+        var packets = new List<PcpChannelPacket>();
+        var media = Media(clock, packets);
+        await media.ConsumeAsync(Packet(Data, 100, [1, 2]), default);
+
+        await media.SuspendAsync(default);
+        await media.ConsumeAsync(Packet(Data, 250, [3, 4]), default);
+
+        Assert.Equal(252, media.Cursor);
+        Assert.Equal(2, packets.Count);
+        Assert.NotNull(packets[^1].Discontinuity);
+    }
+
     private static PcpSmartRelayMediaConsumer Media(TimeProvider clock, List<PcpChannelPacket> packets, Func<CancellationToken, Task>? reset = null) =>
         new(new Sink(packets), clock, reset, null, () => { });
     private static PcpChannelPacket Packet(uint type, uint position, byte[] bytes) =>

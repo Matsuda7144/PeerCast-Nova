@@ -12,10 +12,49 @@ internal sealed partial class GenesisGuiNextPublicChannelComposition
     private GenesisGuiNextConnectionPreferences _publicSettings = GenesisGuiNextConnectionPreferences.Default;
     private INovaSharedPublicRelayProvider? _publicProvider;
     private GenesisSharedPublicRelay? _publicHost;
+    private PcpSmartRelayOptions? _environmentSmartRelayRecovery;
+
     internal ushort? AdvertisedPublicPort =>
         _publicSettings.WanRelayEnabled && !_publicSettings.UseIpv6 && _publicSettings.ListenPort is >= 1 and <= 65535
             ? (ushort)_publicSettings.ListenPort
             : null;
+
+    internal Guid? AdvertisedPublicSessionId
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return AdvertisedPublicPort is not null ? _publicHost?.PingSessionId : null;
+            }
+        }
+    }
+
+    internal PcpSmartRelayOptions? SmartRelayRecoveryOptions
+    {
+        get
+        {
+            lock (_gate)
+            {
+                if (_environmentSmartRelayRecovery is { } envPolicy)
+                {
+                    return envPolicy;
+                }
+
+                return _publicSettings.SmartRelayRecoveryEnabled
+                    ? new PcpSmartRelayOptions { Mode = PcpSmartRelayMode.Limited }
+                    : null;
+            }
+        }
+    }
+
+    internal void ConfigureSmartRelayEnvironment(PcpSmartRelayOptions? policy)
+    {
+        lock (_gate)
+        {
+            _environmentSmartRelayRecovery = policy;
+        }
+    }
     internal async Task<bool> StartPublicAsync()
     {
         lock (_gate)

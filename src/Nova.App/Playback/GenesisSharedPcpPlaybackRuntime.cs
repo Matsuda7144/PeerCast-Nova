@@ -503,10 +503,20 @@ internal sealed class GenesisSharedPcpPlaybackRuntime :
         }
 
         PcpRelayCoordinator? attachedCoordinator = null;
-        var coordinatorOptions = _publicChannels.AdvertisedPublicPort is { } advertisedPort
+        var advertisedPort = _publicChannels.AdvertisedPublicPort;
+        var advertisedSessionId = _publicChannels.AdvertisedPublicSessionId;
+        var smartRelay = _publicChannels.SmartRelayRecoveryOptions;
+        var coordinatorOptions = advertisedPort is not null ||
+            advertisedSessionId is not null ||
+            smartRelay is not null
             ? new PcpRelayCoordinatorOptions
             {
-                UpstreamSession = new() { AdvertisedListenPort = advertisedPort },
+                UpstreamSession = new()
+                {
+                    AdvertisedListenPort = advertisedPort,
+                    AdvertisedSessionId = advertisedSessionId,
+                    SmartRelay = smartRelay,
+                },
             }
             : null;
         var publicOwner = _publicChannels.AttachPlaybackViewing(

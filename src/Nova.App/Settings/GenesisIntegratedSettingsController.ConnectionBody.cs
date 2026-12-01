@@ -23,7 +23,7 @@ internal sealed partial class GenesisIntegratedSettingsController
     private bool _placingConnectionBody;
 
     private nint[] ConnectionBodyTexts => [_connectionNotice, _connectionRuntime, _connectionSaved, _connectionStatus];
-    private nint[] ConnectionBodyControls => [.. ConnectionBodyTexts, .. _connectionLabels, .. _connectionInputs, _connectionWan, _connectionPortCheck, _connectionPortCheckStatus, _natSettingsStatus];
+    private nint[] ConnectionBodyControls => [.. ConnectionBodyTexts, .. _connectionLabels, .. _connectionInputs, _connectionWan, _connectionSmartRelay, _connectionPortCheck, _connectionPortCheckStatus, _natSettingsStatus];
 
     internal static nint CreateConnectionBodyWindow(nint parent, nint instance, nint owner)
     {
@@ -165,6 +165,8 @@ internal sealed partial class GenesisIntegratedSettingsController
                 }
 
                 Add(_connectionWan, 188, top, Math.Max(140, width - 190), 26);
+                top += 34;
+                Add(_connectionSmartRelay, 188, top, Math.Max(140, width - 190), 26);
                 top += 34;
                 Add(_connectionPortCheck, 188, top, 168, 28);
                 top += 34;
