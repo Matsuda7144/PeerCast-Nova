@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using System.Xml.Linq;
 
 namespace PeerCast.Nova.Foundation.Tests;
 
@@ -42,11 +43,26 @@ public sealed partial class RepositoryDocumentationSynchronizationTests
         var root = FindRepositoryRoot();
         var issues = new List<string>();
         ValidateMarkdownLinks(root, "README.md", issues);
+        ValidateMarkdownLinks(root, "CONTRIBUTING.md", issues);
         ValidateMarkdownLinks(root, "NAVIGATION.md", issues);
         ValidateMarkdownLinks(root, "CHANGELOG.md", issues);
         ValidateRoadmapDocumentPaths(root, issues);
 
         Assert.True(issues.Count == 0, string.Join(Environment.NewLine, issues));
+    }
+
+    [Fact]
+    public void VersionNotations_MatchDirectoryBuildProps()
+    {
+        var root = FindRepositoryRoot();
+        var props = XDocument.Load(Path.Combine(root, "Directory.Build.props"));
+        var version = props.Descendants("VersionPrefix").Select(static e => e.Value.Trim()).FirstOrDefault(static v => !string.IsNullOrWhiteSpace(v));
+        Assert.False(string.IsNullOrWhiteSpace(version));
+
+        Assert.Contains($"v{version}", File.ReadAllText(Path.Combine(root, "README.md")), StringComparison.Ordinal);
+        Assert.Contains($"#define AppVersion \"{version}\"", File.ReadAllText(Path.Combine(root, "packaging", "PeerCast-Nova.iss")), StringComparison.Ordinal);
+        Assert.Contains($"version=\"{version}.0\"", File.ReadAllText(Path.Combine(root, "src", "Nova.App", "app.manifest")), StringComparison.Ordinal);
+        Assert.Contains($"## [{version}]", File.ReadAllText(Path.Combine(root, "CHANGELOG.md")), StringComparison.Ordinal);
     }
 
     private static void ValidateNumberedDocuments(

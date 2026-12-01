@@ -69,7 +69,7 @@ dotnet run --project src/Nova.App
 
 ### ソリューション構成とビルド・テスト
 
-デスクトップアプリ本体およびコアライブラリ・テストを含む構成は [PeerCast-Nova.sln](PeerCast-Nova.sln)（または同一構成の [PeerCast-Nova.App.sln](PeerCast-Nova.App.sln)）でビルド・検証できます。
+デスクトップアプリ本体およびコアライブラリ・テストを含む構成は [PeerCast-Nova.sln](PeerCast-Nova.sln) でビルド・検証できます。
 
 ```powershell
 dotnet restore PeerCast-Nova.sln
@@ -104,6 +104,8 @@ dotnet publish src/Nova.App/Nova.App.csproj -p:PublishProfile=WindowsSelfContain
 - [ナビゲーション (NAVIGATION.md)](NAVIGATION.md)
 - [ロードマップ (ROADMAP.md)](ROADMAP.md)
 - [変更履歴 (CHANGELOG.md)](CHANGELOG.md)
+- [プロジェクト憲章 (PROJECT_CHARTER.md)](docs/PROJECT_CHARTER.md)
+- [設立の想い (FOUNDING.md)](docs/FOUNDING.md)
 - [システムアーキテクチャ](docs/architecture/PCN-0004-SYSTEM-ARCHITECTURE.md)
 - [Solution と project 構成](docs/architecture/PCN-0005-SOLUTION-STRUCTURE.md)
 - [Control plane と data plane](docs/architecture/CONTROL-AND-DATA-PLANES.md)

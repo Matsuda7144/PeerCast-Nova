@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
+using System.Reflection;
 using System.Text;
 using System.Text.RegularExpressions;
 
@@ -15,7 +16,33 @@ public interface IPlaybackBbsClient : IDisposable
 
 public sealed partial class PlaybackBbsClient : IPlaybackBbsClient
 {
-    private const string DefaultUserAgent = "Monazilla/1.00 (PeerCastNova/1.0)";
+    private const string FallbackVersion = "0.2.0";
+    private static readonly string DefaultUserAgent = $"Monazilla/1.00 (PeerCastNova/{ResolveProductVersion()})";
+
+    private static string ResolveProductVersion()
+    {
+        var target = typeof(PlaybackBbsClient).Assembly;
+        var informational = target
+            .GetCustomAttribute<AssemblyInformationalVersionAttribute>()
+            ?.InformationalVersion;
+        if (!string.IsNullOrWhiteSpace(informational))
+        {
+            var plusIndex = informational.IndexOf('+');
+            var trimmed = (plusIndex >= 0 ? informational[..plusIndex] : informational).Trim();
+            if (!string.IsNullOrWhiteSpace(trimmed))
+            {
+                return trimmed;
+            }
+        }
+
+        var version = target.GetName().Version;
+        if (version is not null)
+        {
+            return $"{Math.Max(0, version.Major)}.{Math.Max(0, version.Minor)}.{Math.Max(0, version.Build)}";
+        }
+
+        return FallbackVersion;
+    }
     private readonly HttpClient _httpClient;
     private readonly bool _ownsHttpClient;
 

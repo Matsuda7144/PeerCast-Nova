@@ -49,10 +49,10 @@ jobs:
           Write-Host "Resolved release version: $rawVersion"
 
       - name: Restore app solution
-        run: dotnet restore PeerCast-Nova.App.sln
+        run: dotnet restore PeerCast-Nova.sln
 
       - name: Run app tests
-        run: dotnet test PeerCast-Nova.App.sln --configuration Release --no-restore -m:1 --logger "console;verbosity=normal"
+        run: dotnet test PeerCast-Nova.sln --configuration Release --no-restore -m:1 --logger "console;verbosity=normal"
 
       - name: Publish Portable and Self-Contained packages
         shell: pwsh

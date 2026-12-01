@@ -40,7 +40,7 @@ $repoRoot = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
 $cliAssembly = Join-Path $repoRoot 'src/Nova.Cli/bin/Release/net10.0/PeerCast.Nova.Cli.dll'
 
 if (-not (Test-Path -LiteralPath $cliAssembly -PathType Leaf)) {
-    throw 'Release CLI not found. Run build.ps1 before the relay diagnostic.'
+    throw 'Release CLI not found. Run scripts/build.ps1 before the relay diagnostic.'
 }
 
 $relayJob = $null

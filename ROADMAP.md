@@ -1,5 +1,15 @@
 # Roadmap
 
+## 現在のバージョン（v0.2.0）
+
+現在の開発・配布バージョンは `v0.2.0`（正本: `Directory.Build.props`、機能概要: [README.md](README.md)）です。`v0.1.0` の MVP 完了後に統合された主な機能・改善は次のとおりです。
+
+- Modern UI（高 DPI・スプリッター復元・詳細カード・日本語設定ダイアログ）とテーマ／レイアウト改善
+- 内蔵 `libmpv` プレイヤー（自動セットアップ・音声出力デバイス切替・低遅延再生・マウスジェスチャー）および外部プレイヤー連携
+- 手動／ルールベース自動録画・録画ライブラリ／履歴 UI・保存先設定
+- OBS RTMP 取り込みとローカル配信ホスト・YP アナウンス・NAT-PMP ポート自動開放・ポート開放確認
+- スマートリレー復旧・リレーツリー表示・チャンネル通知音カスタマイズ（任意音声ファイル対応）
+
 ## Smart Relay Phase W
 
 [ADR-0495](docs/adr/ADR-0495-shared-public-smart-relay-owner-and-nat-integration.md)
@@ -49,7 +59,7 @@ PEERCAST NOVA MVP IMPLEMENTATION: COMPLETE
 
 The accepted playback path hands PCP input through a loopback-only HTTP-FLV endpoint to a compatible external player, including PCRPlayer and DSPlayer. This path meets the MVP playback requirement. The bounded PCP Relay flow meets the relay requirement. Nova-managed playback, regular MP4 production playback through that additional route, Windows output expansion, productization, and post-MVP hardening are later work, not MVP blockers.
 
-The engineering milestones below record bounded implementation and validation slices, including additional post-MVP managed-playback work. A completed parser, decoder boundary, CI run, or controlled physical observation applies only to its stated scope. Read [PROJECT_CHARTER.md](PROJECT_CHARTER.md) for product principles and [README.md](README.md) for the current user-facing route.
+The engineering milestones below record bounded implementation and validation slices, including additional post-MVP managed-playback work. A completed parser, decoder boundary, CI run, or controlled physical observation applies only to its stated scope. Read [PROJECT_CHARTER.md](docs/PROJECT_CHARTER.md) for product principles and [README.md](README.md) for the current user-facing route.
 
 ## OBS broadcasting foundation — Managed library implementation
 

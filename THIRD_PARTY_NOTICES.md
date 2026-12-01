@@ -9,7 +9,7 @@
 
 PeerCast Nova uses `System.IO.Pipelines` from the .NET 10 shared framework.
 It does not declare or redistribute the standalone NuGet package directly.
-The license text is retained in `licenses/System.IO.Pipelines-LICENSE.txt` for
+The license text is retained in `THIRD-PARTY-LICENSES/System.IO.Pipelines-LICENSE.txt` for
 transparency.
 
 ## Interoperability references
