@@ -22,6 +22,7 @@ internal static class PeerCastIndexChannelCatalogParser
     private const int CommentField = 17;
     private const int MinimumFieldCount = 18;
     private const int ChannelIdCharacters = 32;
+    private const int DefaultPcpPort = 7144;
 
     public static GenesisChannelCatalogSnapshot Parse(
         string indexText,
@@ -148,6 +149,11 @@ internal static class PeerCastIndexChannelCatalogParser
             string.Equals(uri.Scheme, "pcp", StringComparison.OrdinalIgnoreCase) &&
             !string.IsNullOrWhiteSpace(uri.Host))
         {
+            if (uri.Port < 1)
+            {
+                uri = new UriBuilder(uri) { Port = DefaultPcpPort }.Uri;
+            }
+
             source = uri.AbsoluteUri;
             return true;
         }
