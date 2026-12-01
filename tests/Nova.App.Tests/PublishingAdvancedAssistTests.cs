@@ -227,4 +227,28 @@ public sealed class PublishingAdvancedAssistTests
             tempDir.Delete(recursive: true);
         }
     }
+
+    [Fact]
+    public void TryApplyExternalAddressSuggestionAvoidsSharedWanRelayPortConflict()
+    {
+        var input = PublishingSettingsInput.From(PublishingChannelPreferences.Default);
+        ObsPublishLanInterface[] interfaces =
+        [
+            new("eth0", "Ethernet", true, "192.168.10.25", "255.255.255.0", 24),
+        ];
+
+        var result = PublishingAdvancedAssist.TryApplyExternalAddressSuggestion(
+            input,
+            "198.41.0.4",
+            network: null,
+            interfaces,
+            fallbackListenPort: 7144,
+            reservedSharedRelayPort: 7144);
+
+        Assert.True(result.Applied);
+        Assert.Equal("7145", result.UpdatedInput.WanPort);
+        Assert.Equal("7145", result.UpdatedInput.AdvertisedPort);
+        Assert.Contains("7144", result.Message, StringComparison.Ordinal);
+        Assert.Contains("7145", result.Message, StringComparison.Ordinal);
+    }
 }

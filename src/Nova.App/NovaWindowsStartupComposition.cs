@@ -276,8 +276,26 @@ public sealed class NovaWindowsStartupComposition
         }
         finally
         {
-            // Close publishing command admission before other owners drain.
+            // Close publishing command admission and release publishing port leases before shutting down NAT runtime.
             publishing?.CloseAdmission();
+            if (publishing is not null)
+            {
+                try { await publishing.DisposeAsync().ConfigureAwait(false); }
+                catch (Exception exception)
+                {
+                    FileNovaLogger.Default.Log(LogLevel.Error, "Failed to dispose publishing composition.", exception);
+                    result = NovaWindowsStartupResult.Faulted;
+                }
+            }
+            if (publishingSettings is not null)
+            {
+                try { await publishingSettings.DisposeAsync().ConfigureAwait(false); }
+                catch (Exception exception)
+                {
+                    FileNovaLogger.Default.Log(LogLevel.Error, "Failed to dispose publishing settings.", exception);
+                    result = NovaWindowsStartupResult.Faulted;
+                }
+            }
             // Close network admission immediately on root shutdown, including
             // while the independent private playback/recording owner drains.
             Task? networkShutdown = null;
@@ -307,25 +325,6 @@ public sealed class NovaWindowsStartupComposition
                 catch (Exception exception)
                 {
                     FileNovaLogger.Default.Log(LogLevel.Error, "Failed to complete network owner shutdown.", exception);
-                    result = NovaWindowsStartupResult.Faulted;
-                }
-            }
-            // GUI and host teardown has completed before releasing this owner.
-            if (publishing is not null)
-            {
-                try { await publishing.DisposeAsync().ConfigureAwait(false); }
-                catch (Exception exception)
-                {
-                    FileNovaLogger.Default.Log(LogLevel.Error, "Failed to dispose publishing composition.", exception);
-                    result = NovaWindowsStartupResult.Faulted;
-                }
-            }
-            if (publishingSettings is not null)
-            {
-                try { await publishingSettings.DisposeAsync().ConfigureAwait(false); }
-                catch (Exception exception)
-                {
-                    FileNovaLogger.Default.Log(LogLevel.Error, "Failed to dispose publishing settings.", exception);
                     result = NovaWindowsStartupResult.Faulted;
                 }
             }

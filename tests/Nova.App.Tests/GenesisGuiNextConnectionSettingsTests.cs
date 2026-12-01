@@ -180,6 +180,18 @@ public sealed class GenesisGuiNextConnectionSettingsTests
         Assert.Equal(7144, settings.Startup.ListenPort);
     }
 
+    [Fact]
+    public async Task LiveApplyWarningSurfacesInSaveResultMessage()
+    {
+        var store = new MemoryStore();
+        await using var settings = new GenesisGuiNextConnectionSettings(store.Value, store);
+        settings.BindLiveApplyWithFeedback((_, _) => ValueTask.FromResult<string?>("設定を保存しましたが、TCP待受を開始できません。"));
+
+        var result = await settings.SaveAsync(ValidInput());
+        Assert.True(result.Saved);
+        Assert.Contains("TCP待受を開始できません", result.Message, StringComparison.Ordinal);
+    }
+
     [Theory]
     [InlineData("{")]
     [InlineData("null")]

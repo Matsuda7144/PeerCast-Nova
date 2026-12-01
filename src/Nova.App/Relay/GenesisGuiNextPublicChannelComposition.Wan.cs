@@ -167,7 +167,10 @@ internal sealed partial class GenesisGuiNextPublicChannelComposition
             var snapshot = _publicHost?.Snapshot;
             if (!_publicSettings.WanRelayEnabled) return "WAN Relay: OFF";
             if (snapshot is null) return "WAN Relay: 開始待ち";
-            return $"WAN Relay: {snapshot.ListenerText} / port {snapshot.Port} / {snapshot.MappingText} / {snapshot.Reachability}";
+            var baseText = $"WAN Relay: {snapshot.ListenerText} / port {snapshot.Port} / {snapshot.MappingText} / {snapshot.Reachability}";
+            return snapshot.State == GenesisSharedPublicRelayState.Failed && !string.IsNullOrWhiteSpace(snapshot.Error)
+                ? $"{baseText} ({snapshot.Error})"
+                : baseText;
         }
     }
     internal GenesisSharedPublicRelaySnapshot? PublicSnapshot => _publicHost?.Snapshot;
@@ -189,7 +192,7 @@ internal sealed partial class GenesisGuiNextPublicChannelComposition
             lock (_gate)
             {
                 if (_retired || _disposeTask is not null || _publicAcquisition is not null) return;
-                _publicAcquisition = AcquirePublicRouteAsync();
+                _publicAcquisition = AcquirePublicRouteAsync(_publicStop.Token);
             }
         }
 
@@ -217,7 +220,6 @@ internal sealed partial class GenesisGuiNextPublicChannelComposition
             if (previousStop is not null)
             {
                 await previousStop.CancelAsync().ConfigureAwait(false);
-                previousStop.Dispose();
             }
 
             if (route is not null)
@@ -235,32 +237,36 @@ internal sealed partial class GenesisGuiNextPublicChannelComposition
                 catch { }
             }
 
+            previousStop?.Dispose();
+
             if (lease is not null)
             {
                 try { await lease.DisposeAsync().ConfigureAwait(false); } catch { }
             }
         }
 
-        private async Task<GenesisSharedPublicRelay.Lease?> AcquirePublicRouteAsync()
+        private async Task<GenesisSharedPublicRelay.Lease?> AcquirePublicRouteAsync(CancellationToken stopToken)
         {
             try
             {
-                if (await ViewingRuntime!.WaitForReadinessAsync(_publicStop.Token).ConfigureAwait(false) !=
+                if (await ViewingRuntime!.WaitForReadinessAsync(stopToken).ConfigureAwait(false) !=
                     PcpRelayCoordinatorReadinessOutcome.Ready)
                 {
+                    ClearFailedAcquisition();
                     return null;
                 }
 
                 var lease = await _composition.GetPublicHost()
-                    .AcquireAsync(BindPublicRoute, _publicStop.Token).ConfigureAwait(false);
+                    .AcquireAsync(routes => BindPublicRoute(routes, stopToken), stopToken).ConfigureAwait(false);
                 lock (_gate)
                 {
-                    if (_retired)
+                    if (_retired || stopToken.IsCancellationRequested)
                     {
                         _publicReady.TrySetCanceled(CancellationToken.None);
                         return lease;
                     }
 
+                    _publicLease = lease;
                     _publicReady.TrySetResult();
                 }
 
@@ -269,21 +275,38 @@ internal sealed partial class GenesisGuiNextPublicChannelComposition
             catch (OperationCanceledException)
             {
                 _publicReady.TrySetCanceled(CancellationToken.None);
+                ClearFailedAcquisition();
                 return null;
             }
             catch (Exception)
             {
                 // WAN 公開に失敗してもローカルの視聴・録画自体は継続する。
                 _publicReady.TrySetCanceled(CancellationToken.None);
+                ClearFailedAcquisition();
                 return null;
             }
         }
 
-        private IAsyncDisposable BindPublicRoute(PcpSharedDownstreamRelayListener routes)
+        private void ClearFailedAcquisition()
         {
             lock (_gate)
             {
-                if (_retired || _registration?.IsCurrent != true) throw new OperationCanceledException();
+                if (_publicLease is null && _publicRoute is null)
+                {
+                    _publicAcquisition = null;
+                }
+            }
+        }
+
+        private IAsyncDisposable BindPublicRoute(PcpSharedDownstreamRelayListener routes, CancellationToken stopToken)
+        {
+            lock (_gate)
+            {
+                if (stopToken.IsCancellationRequested || _retired || _registration?.IsCurrent != true)
+                {
+                    throw new OperationCanceledException(stopToken);
+                }
+
                 return _publicRoute = routes.Register(ChannelId, Fanout);
             }
         }

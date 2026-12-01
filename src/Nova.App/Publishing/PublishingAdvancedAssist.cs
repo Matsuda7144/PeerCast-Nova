@@ -100,7 +100,8 @@ internal static class PublishingAdvancedAssist
         PublishingSettingsInput input,
         NovaApplicationNetworkSnapshot? network,
         IReadOnlyList<ObsPublishLanInterface> interfaces,
-        int fallbackListenPort) =>
+        int fallbackListenPort,
+        int? reservedSharedRelayPort = null) =>
         TryApplyExternalAddressSuggestion(
             input,
             network?.Nat?.ExternalAddress,
@@ -108,7 +109,8 @@ internal static class PublishingAdvancedAssist
             interfaces,
             fallbackListenPort,
             sourceLabel: "NAT情報",
-            failureMessage: "NATから公開IPv4を取得できていません。登録YPまたは手動で入力してください。");
+            failureMessage: "NATから公開IPv4を取得できていません。登録YPまたは手動で入力してください。",
+            reservedSharedRelayPort: reservedSharedRelayPort);
 
     internal static PublishingNatSuggestionResult TryApplyExternalAddressSuggestion(
         PublishingSettingsInput input,
@@ -117,7 +119,8 @@ internal static class PublishingAdvancedAssist
         IReadOnlyList<ObsPublishLanInterface> interfaces,
         int fallbackListenPort,
         string sourceLabel = "NAT情報",
-        string? failureMessage = null)
+        string? failureMessage = null,
+        int? reservedSharedRelayPort = null)
     {
         ArgumentNullException.ThrowIfNull(input);
         ArgumentNullException.ThrowIfNull(interfaces);
@@ -152,6 +155,21 @@ internal static class PublishingAdvancedAssist
                 parsedAdvPort is > 0 and <= 65535
                 ? parsedAdvPort
                 : internalPort;
+        }
+
+        string? portConflictNote = null;
+        if (reservedSharedRelayPort is > 0 and <= 65535 && internalPort == reservedSharedRelayPort.Value)
+        {
+            var previousInternalPort = internalPort;
+            internalPort = reservedSharedRelayPort.Value < 65535
+                ? reservedSharedRelayPort.Value + 1
+                : reservedSharedRelayPort.Value - 1;
+            if (externalPort == previousInternalPort)
+            {
+                externalPort = internalPort;
+            }
+
+            portConflictNote = $"（WAN Relay待受ポート {reservedSharedRelayPort.Value} との競合を避けるため {internalPort} を設定しました）";
         }
 
         var wanInterfaceId = input.WanInterfaceId;
@@ -189,6 +207,6 @@ internal static class PublishingAdvancedAssist
         return new(
             true,
             updated,
-            $"{sourceLabel}からWAN設定を自動入力しました（公開 {externalAddress}:{externalPort} / 内部ポート {internalPort}）。保存して反映してください。");
+            $"{sourceLabel}からWAN設定を自動入力しました（公開 {externalAddress}:{externalPort} / 内部ポート {internalPort}）。{portConflictNote}保存して反映してください。");
     }
 }

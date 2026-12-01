@@ -392,9 +392,10 @@ internal sealed partial class GenesisGuiNextPublicChannelComposition : IAsyncDis
                             publicLifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _publicStop.Token);
                             // Record the complete startup before invoking the provider:
                             // Stop must join even a delayed provider, not just route acquisition.
+                            var stopToken = publicLifetime.Token;
                             _publicAcquisition = Task.Run(
                                 async () => (GenesisSharedPublicRelay.Lease?)await _composition.GetPublicHost()
-                                    .AcquireAsync(BindPublicRoute, publicLifetime.Token).ConfigureAwait(false),
+                                    .AcquireAsync(routes => BindPublicRoute(routes, stopToken), stopToken).ConfigureAwait(false),
                                 CancellationToken.None);
                         }
                         using (publicLifetime) { _publicLease = await _publicAcquisition.ConfigureAwait(false); }

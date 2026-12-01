@@ -103,14 +103,17 @@ internal sealed class NovaApplicationNetworkOwner : INovaApplicationNetworkOwner
             if (sharedRelay is not null)
             {
                 var state = sharedRelay.Snapshot.State;
-                if (sharedRelaySettings != settings)
+                if (state == GenesisSharedPublicRelayState.Disposed)
                 {
-                    if (state is not (GenesisSharedPublicRelayState.Stopped or GenesisSharedPublicRelayState.Disposed))
+                    sharedRelay = null;
+                }
+                else if (sharedRelaySettings != settings)
+                {
+                    if (state != GenesisSharedPublicRelayState.Stopped)
                         throw new GenesisPublicRelayStartException();
                     var stale = sharedRelay;
                     sharedRelay = null;
-                    if (state != GenesisSharedPublicRelayState.Disposed)
-                        _ = stale.DisposeAsync().AsTask();
+                    _ = stale.DisposeAsync().AsTask();
                 }
                 else if (!Equals(sharedResolver, resolveOwner) && state != GenesisSharedPublicRelayState.Stopped)
                 {
