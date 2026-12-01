@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using PeerCast.Nova.Foundation.Logging;
 
 namespace PeerCast.Nova.App;
@@ -280,6 +281,11 @@ internal sealed class SystemGenesisInteractiveMainWindowSurfaceTarget :
             return null;
         }
 
+        if (GenesisMainWindowResizeGuard.TryGetSavedChannelSort((nint)windowToken) is { } savedChannelSort)
+        {
+            viewModel.ApplyChannelSort(savedChannelSort);
+        }
+
         GenesisGuiNextApplicationState? guiNextState;
         try
         {
@@ -465,7 +471,9 @@ internal sealed class SystemGenesisInteractiveMainWindowSurfaceTarget :
             notificationRuntime.Lifetime,
             guiNextState,
             resizeGuard,
-            viewModel, _ownsGuiNextState);
+            viewModel,
+            _ownsGuiNextState,
+            (nint)windowToken);
     }
 
     private static IAsyncDisposable? CreateNoopResizeGuard(long _) =>
@@ -686,6 +694,7 @@ internal sealed class SystemGenesisInteractiveMainWindowSurfaceTarget :
         private readonly bool _ownsGuiNextState;
         private readonly IAsyncDisposable _resizeGuard;
         private readonly GenesisMainViewModel _viewModel;
+        private readonly nint _windowHandle;
         private int _disposed;
 
         public CompositeLifetime(
@@ -696,7 +705,9 @@ internal sealed class SystemGenesisInteractiveMainWindowSurfaceTarget :
             IAsyncDisposable notificationLifetime,
             GenesisGuiNextApplicationState? guiNextState,
             IAsyncDisposable resizeGuard,
-            GenesisMainViewModel viewModel, bool ownsGuiNextState)
+            GenesisMainViewModel viewModel,
+            bool ownsGuiNextState,
+            nint windowHandle)
         {
             _surfaceLifetime = surfaceLifetime;
             _bridgeLifetime = bridgeLifetime;
@@ -707,6 +718,16 @@ internal sealed class SystemGenesisInteractiveMainWindowSurfaceTarget :
             _ownsGuiNextState = ownsGuiNextState;
             _resizeGuard = resizeGuard;
             _viewModel = viewModel;
+            _windowHandle = windowHandle;
+            _viewModel.PropertyChanged += OnViewModelPropertyChanged;
+        }
+
+        private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs args)
+        {
+            if (args.PropertyName == nameof(GenesisMainViewModel.ChannelSort))
+            {
+                GenesisMainWindowResizeGuard.SaveChannelSort(_windowHandle, _viewModel.ChannelSort);
+            }
         }
 
         public async ValueTask DisposeAsync()
@@ -715,6 +736,8 @@ internal sealed class SystemGenesisInteractiveMainWindowSurfaceTarget :
             {
                 return;
             }
+
+            _viewModel.PropertyChanged -= OnViewModelPropertyChanged;
 
             if (ReferenceEquals(_viewModel.PublicChannels, _guiNextState?.PublicChannels))
             {

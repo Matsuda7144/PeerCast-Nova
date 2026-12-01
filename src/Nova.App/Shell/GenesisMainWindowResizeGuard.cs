@@ -24,6 +24,7 @@ internal sealed class GenesisMainWindowResizeGuard : IAsyncDisposable
     private const nuint SubclassId = 0x4E52535A; // NRSZ; main surface only.
     private static readonly Win32SubclassProcedure Procedure = ProcessMessage;
     private static readonly ConcurrentDictionary<nint, GenesisMainWindowPlacementStore> PlacementStores = new();
+    private static readonly ConcurrentDictionary<nint, GenesisChannelSort?> CurrentChannelSorts = new();
     private static readonly ConcurrentDictionary<nint, int> PendingShowCommands = new();
     private static readonly GenesisMainWindowPlacementStore DefaultPlacementStore = new();
     private readonly nint _window;
@@ -97,6 +98,11 @@ internal sealed class GenesisMainWindowResizeGuard : IAsyncDisposable
             PlacementStores[window] = placementStore;
             if (placementStore.Load() is { } savedPlacement)
             {
+                if (savedPlacement.ChannelSort is { } savedSort)
+                {
+                    CurrentChannelSorts[window] = savedSort;
+                }
+
                 RestorePlacement(window, savedPlacement);
             }
 
@@ -119,6 +125,22 @@ internal sealed class GenesisMainWindowResizeGuard : IAsyncDisposable
         if (PlacementStores.TryGetValue(window, out var store))
         {
             SaveCurrentPlacement(window, store, detailsHeight);
+        }
+    }
+
+    internal static GenesisChannelSort? TryGetSavedChannelSort(nint window) =>
+        CurrentChannelSorts.TryGetValue(window, out var current)
+            ? current
+            : PlacementStores.TryGetValue(window, out var store)
+                ? store.Load()?.ChannelSort
+                : null;
+
+    internal static void SaveChannelSort(nint window, GenesisChannelSort? channelSort)
+    {
+        CurrentChannelSorts[window] = channelSort;
+        if (PlacementStores.TryGetValue(window, out var store))
+        {
+            SaveCurrentPlacement(window, store, explicitChannelSort: channelSort);
         }
     }
 
@@ -224,7 +246,11 @@ internal sealed class GenesisMainWindowResizeGuard : IAsyncDisposable
         }
     }
 
-    private static void SaveCurrentPlacement(nint window, GenesisMainWindowPlacementStore store, int? explicitDetailsHeight = null)
+    private static void SaveCurrentPlacement(
+        nint window,
+        GenesisMainWindowPlacementStore store,
+        int? explicitDetailsHeight = null,
+        GenesisChannelSort? explicitChannelSort = null)
     {
         var placement = new Win32WindowPlacement
         {
@@ -245,13 +271,18 @@ internal sealed class GenesisMainWindowResizeGuard : IAsyncDisposable
         var detailsHeight = explicitDetailsHeight ??
             GenesisGuiNextAppShellBridge.GetDetailsHeightForOwner(window) ??
             store.Load()?.DetailsHeight;
+        var channelSort = explicitChannelSort ??
+            (CurrentChannelSorts.TryGetValue(window, out var currentSort)
+                ? currentSort
+                : store.Load()?.ChannelSort);
         store.Save(new GenesisMainWindowPlacement(
             placement.NormalPosition.Left,
             placement.NormalPosition.Top,
             width,
             height,
             Maximized: placement.ShowCmd == SwShowMaximized,
-            DetailsHeight: detailsHeight));
+            DetailsHeight: detailsHeight,
+            ChannelSort: channelSort));
     }
 
     private static nint ProcessMessage(nint window, uint message, nuint wParam, nint lParam, nuint id, nuint data)
@@ -259,9 +290,13 @@ internal sealed class GenesisMainWindowResizeGuard : IAsyncDisposable
         if (message == WindowMessageDestroyOrNcDestroy) // WM_NCDESTROY
         {
             _ = PendingShowCommands.TryRemove(window, out _);
+            var hasChannelSort = CurrentChannelSorts.TryRemove(window, out var finalChannelSort);
             if (PlacementStores.TryRemove(window, out var store))
             {
-                SaveCurrentPlacement(window, store);
+                SaveCurrentPlacement(
+                    window,
+                    store,
+                    explicitChannelSort: hasChannelSort ? finalChannelSort : null);
             }
 
             _ = RemoveWindowSubclass(window, Procedure, id);
@@ -316,9 +351,13 @@ internal sealed class GenesisMainWindowResizeGuard : IAsyncDisposable
 
             if (_window != 0 && IsWindow(_window))
             {
+                var hasChannelSort = CurrentChannelSorts.TryRemove(_window, out var finalChannelSort);
                 if (PlacementStores.TryRemove(_window, out var store))
                 {
-                    SaveCurrentPlacement(_window, store);
+                    SaveCurrentPlacement(
+                        _window,
+                        store,
+                        explicitChannelSort: hasChannelSort ? finalChannelSort : null);
                 }
 
                 _ = RemoveWindowSubclass(_window, Procedure, SubclassId);
@@ -330,6 +369,7 @@ internal sealed class GenesisMainWindowResizeGuard : IAsyncDisposable
             }
             else if (_window != 0)
             {
+                _ = CurrentChannelSorts.TryRemove(_window, out _);
                 _ = PlacementStores.TryRemove(_window, out _);
             }
         }

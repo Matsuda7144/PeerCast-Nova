@@ -623,6 +623,24 @@ public sealed partial class GenesisMainViewModel : INotifyPropertyChanged
         SetChannels(_channels, _selectedChannel);
     }
 
+    internal void ApplyChannelSort(GenesisChannelSort? sort)
+    {
+        if (sort is not null &&
+            (!Enum.IsDefined(sort.Column) || !Enum.IsDefined(sort.Direction)))
+        {
+            return;
+        }
+
+        if (Equals(_channelSort, sort))
+        {
+            return;
+        }
+
+        _channelSort = sort;
+        OnPropertyChanged(nameof(ChannelSort));
+        SetChannels(_channels, _selectedChannel);
+    }
+
     internal void SetChannelCatalogRefreshState(bool isRefreshing, string? errorMessage)
     {
         var statusChanged = _channelCatalogRefreshing != isRefreshing ||
