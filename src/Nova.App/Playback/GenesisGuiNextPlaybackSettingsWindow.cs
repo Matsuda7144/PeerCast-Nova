@@ -208,7 +208,53 @@ internal sealed class GenesisGuiNextPlaybackSettingsWindow : IAsyncDisposable
         Func<uint> getExtendedError,
         Action<nint> releaseBuffer,
         Action<string> reportFailure,
-        bool library = false)
+        bool library = false) =>
+        BrowseForFile(
+            owner,
+            currentPath,
+            library ? "libmpv DLL (*.dll)\0*.dll\0\0" :
+                "Executable files (*.exe)\0*.exe\0All files (*.*)\0*.*\0\0",
+            library ? "内蔵プレイヤーの libmpv DLL を選択" : "外部プレイヤーの実行ファイルを選択",
+            library ? "dll" : "exe",
+            library ? "libmpv DLL" : "External player",
+            showDialog,
+            getExtendedError,
+            releaseBuffer,
+            reportFailure);
+
+    internal static BrowseResult BrowseForNotificationSoundFile(nint owner, string? currentPath) =>
+        BrowseForNotificationSoundFile(owner, currentPath, GetOpenFileNameW, CommDlgExtendedError, Marshal.FreeHGlobal, Console.Error.WriteLine);
+
+    internal static BrowseResult BrowseForNotificationSoundFile(
+        nint owner,
+        string? currentPath,
+        ShowOpenFileDialog showDialog,
+        Func<uint> getExtendedError,
+        Action<nint> releaseBuffer,
+        Action<string> reportFailure) =>
+        BrowseForFile(
+            owner,
+            currentPath,
+            "音声ファイル (*.wav;*.mp3;*.wma;*.mid)\0*.wav;*.mp3;*.wma;*.mid\0WAV ファイル (*.wav)\0*.wav\0MP3 ファイル (*.mp3)\0*.mp3\0すべてのファイル (*.*)\0*.*\0\0",
+            "通知音の音声ファイルを選択",
+            "wav",
+            "Notification sound",
+            showDialog,
+            getExtendedError,
+            releaseBuffer,
+            reportFailure);
+
+    private static BrowseResult BrowseForFile(
+        nint owner,
+        string? currentPath,
+        string filter,
+        string title,
+        string defaultExtension,
+        string failureSubject,
+        ShowOpenFileDialog showDialog,
+        Func<uint> getExtendedError,
+        Action<nint> releaseBuffer,
+        Action<string> reportFailure)
     {
         nint fileBuffer = 0;
         try
@@ -227,20 +273,19 @@ internal sealed class GenesisGuiNextPlaybackSettingsWindow : IAsyncDisposable
             {
                 StructSize = (uint)Marshal.SizeOf<OpenFileName>(),
                 Owner = owner,
-                Filter = library ? "libmpv DLL (*.dll)\0*.dll\0\0" :
-                    "Executable files (*.exe)\0*.exe\0All files (*.*)\0*.*\0\0",
+                Filter = filter,
                 File = fileBuffer,
                 MaximumFile = BrowseFileCapacity,
-                Title = library ? "内蔵プレイヤーの libmpv DLL を選択" : "外部プレイヤーの実行ファイルを選択",
+                Title = title,
                 Flags = FileMustExist | PathMustExist | NoChangeDirectory,
-                DefaultExtension = library ? "dll" : "exe",
+                DefaultExtension = defaultExtension,
             };
             if (!showDialog(ref dialog))
             {
                 // Read the common-dialog error before cleanup or another native call.
                 var error = getExtendedError();
                 if (error == 0) return default;
-                ReportBrowseFailure($"CommonDialogError=0x{error:X8}", reportFailure, library);
+                ReportBrowseFailure($"CommonDialogError=0x{error:X8}", reportFailure, failureSubject);
                 return new(null, true);
             }
 
@@ -250,7 +295,7 @@ internal sealed class GenesisGuiNextPlaybackSettingsWindow : IAsyncDisposable
             if (terminator <= 0 ||
                 !TryResolveBrowsePath(new string(characters, 0, terminator), out var selectedPath))
             {
-                ReportBrowseFailure("InvalidSelectionBuffer", reportFailure, library);
+                ReportBrowseFailure("InvalidSelectionBuffer", reportFailure, failureSubject);
                 return new(null, true);
             }
             return new(selectedPath, false);
@@ -259,7 +304,7 @@ internal sealed class GenesisGuiNextPlaybackSettingsWindow : IAsyncDisposable
             MarshalDirectiveException or TypeLoadException or NotSupportedException or
             System.ComponentModel.Win32Exception or COMException)
         {
-            ReportBrowseFailure(exception.GetType().Name, reportFailure, library);
+            ReportBrowseFailure(exception.GetType().Name, reportFailure, failureSubject);
             return new(null, true);
         }
         finally
@@ -268,12 +313,11 @@ internal sealed class GenesisGuiNextPlaybackSettingsWindow : IAsyncDisposable
         }
     }
 
-    private static void ReportBrowseFailure(string diagnostic, Action<string> reportFailure, bool library)
+    private static void ReportBrowseFailure(string diagnostic, Action<string> reportFailure, string failureSubject)
     {
         try
         {
-            var file = library ? "libmpv DLL" : "External player";
-            reportFailure($"{file} browse failed: {diagnostic}.");
+            reportFailure($"{failureSubject} browse failed: {diagnostic}.");
         }
         catch (Exception exception) when (exception is IOException or ObjectDisposedException)
         {

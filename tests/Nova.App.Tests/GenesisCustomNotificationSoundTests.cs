@@ -1,0 +1,259 @@
+using System.Runtime.InteropServices;
+
+namespace PeerCast.Nova.App.Tests;
+
+public sealed class GenesisCustomNotificationSoundTests : IDisposable
+{
+    private readonly string _root;
+
+    public GenesisCustomNotificationSoundTests()
+    {
+        _root = Path.Combine(Path.GetTempPath(), $"PeerCast-Nova-CustomSound-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(_root);
+    }
+
+    public void Dispose()
+    {
+        try
+        {
+            Directory.Delete(_root, recursive: true);
+        }
+        catch (DirectoryNotFoundException)
+        {
+        }
+    }
+
+    [Fact]
+    public void ValidateHandlesEmptyQuotedRelativeDirectoryMissingAndExistingPaths()
+    {
+        var (emptyPath, emptyError) = GenesisNotificationSoundPath.Validate("   ");
+        Assert.Null(emptyPath);
+        Assert.Null(emptyError);
+
+        var (illegalPath, illegalError) = GenesisNotificationSoundPath.Validate("C:\\temp\\bad\"name.wav");
+        Assert.Null(illegalPath);
+        Assert.NotNull(illegalError);
+
+        var (relativePath, relativeError) = GenesisNotificationSoundPath.Validate("sounds\\notify.wav");
+        Assert.Null(relativePath);
+        Assert.NotNull(relativeError);
+
+        var (dirPath, dirError) = GenesisNotificationSoundPath.Validate(_root);
+        Assert.Null(dirPath);
+        Assert.NotNull(dirError);
+
+        var missing = Path.Combine(_root, "missing.mp3");
+        var (missingPath, missingError) = GenesisNotificationSoundPath.Validate(missing);
+        Assert.Null(missingPath);
+        Assert.NotNull(missingError);
+
+        var existing = Path.Combine(_root, "notify.wav");
+        File.WriteAllBytes(existing, []);
+        var (validPath, validError) = GenesisNotificationSoundPath.Validate($"  \"{existing}\"  ");
+        Assert.Equal(existing, validPath);
+        Assert.Null(validError);
+    }
+
+    [Fact]
+    public async Task SettingsAndDispatcherPropagateCustomSoundFilePath()
+    {
+        var soundPath = Path.Combine(_root, "alert.mp3");
+        var player = new RecordingCustomSoundPlayer();
+        GenesisChannelNotificationPreferences? saved = null;
+        var settings = new GenesisChannelNotificationSettings(
+            GenesisChannelNotificationPreferences.Default,
+            player);
+        settings.BindPersistence(next =>
+        {
+            saved = next;
+            return true;
+        });
+
+        Assert.Equal(
+            GenesisChannelNotificationSettingsMutationResult.Changed,
+            settings.SetCustomSoundFilePath($"  \"{soundPath}\"  "));
+        Assert.Equal(soundPath, settings.Current.CustomSoundFilePath);
+        Assert.Equal(soundPath, saved?.CustomSoundFilePath);
+
+        await settings.TestSoundAsync();
+        Assert.Equal([soundPath], player.PlayedPaths);
+
+        var channel = new GenesisChannelItem("TestCh", "pcp://example/1", ChannelId: "0123456789ABCDEF0123456789ABCDEF");
+        var entry = new GenesisChannelPresenceEntry(
+            GenesisChannelIdentity.GetStableKey(channel),
+            channel,
+            GenesisChannelPresenceState.Active,
+            IsCurrentlyObserved: true,
+            IsNew: true,
+            ConsecutiveMissingSuccessfulRefreshes: 0,
+            KnownYellowPageIds: []);
+        var snapshot = new GenesisChannelPresenceSnapshot(
+            [entry],
+            [new GenesisChannelPresenceTransition(
+                GenesisChannelPresenceTransitionKind.BecameActive,
+                entry)]);
+        var notifications = GenesisChannelNotificationProjection.Create(snapshot, [], settings.Current);
+        var notification = Assert.Single(notifications);
+        Assert.Equal(soundPath, notification.CustomSoundFilePath);
+
+        var dispatcher = new GenesisChannelNotificationDispatcher(new NoopPresenter(), player);
+        await dispatcher.DispatchAsync(notification);
+        Assert.Equal([soundPath, soundPath], player.PlayedPaths);
+
+        Assert.Equal(
+            GenesisChannelNotificationSettingsMutationResult.Changed,
+            settings.SetCustomSoundFilePath(null));
+        Assert.Null(settings.Current.CustomSoundFilePath);
+        await settings.TestSoundAsync();
+        Assert.Equal([soundPath, soundPath, null], player.PlayedPaths);
+    }
+
+    [Fact]
+    public async Task PlayCoreRoutesSystemWavFallbackAndMciCorrectly()
+    {
+        var wavPath = Path.Combine(_root, "chime.wav");
+        var mp3Path = Path.Combine(_root, "chime.mp3");
+        File.WriteAllBytes(wavPath, []);
+        File.WriteAllBytes(mp3Path, []);
+
+        var playCalls = new List<(string? Sound, uint Flags)>();
+        var mciCalls = new List<string>();
+
+        // 1. null -> 既定システム音
+        await SystemGenesisSystemNotificationSoundPlayer.PlayCoreAsync(
+            null,
+            (s, f) => { playCalls.Add((s, f)); return true; },
+            cmd => { mciCalls.Add(cmd); return 0; },
+            p => p,
+            File.Exists,
+            Directory.Exists);
+        Assert.Equal("SystemAsterisk", Assert.Single(playCalls).Sound);
+        Assert.Contains("close peercast_nova_notify", mciCalls);
+
+        // 2. .wav 成功 -> PlaySoundW のみで再生
+        playCalls.Clear();
+        mciCalls.Clear();
+        await SystemGenesisSystemNotificationSoundPlayer.PlayCoreAsync(
+            wavPath,
+            (s, f) => { playCalls.Add((s, f)); return true; },
+            cmd => { mciCalls.Add(cmd); return 0; },
+            p => p,
+            File.Exists,
+            Directory.Exists);
+        Assert.Equal(wavPath, Assert.Single(playCalls).Sound);
+        Assert.DoesNotContain(mciCalls, c => c.StartsWith("play ", StringComparison.Ordinal));
+
+        // 3. .wav で PlaySoundW 失敗 -> MCI フォールバック
+        playCalls.Clear();
+        mciCalls.Clear();
+        await SystemGenesisSystemNotificationSoundPlayer.PlayCoreAsync(
+            wavPath,
+            (s, f) => { playCalls.Add((s, f)); return false; },
+            cmd => { mciCalls.Add(cmd); return 0; },
+            p => p,
+            File.Exists,
+            Directory.Exists);
+        Assert.Contains(mciCalls, c => c == $"open \"{wavPath}\" type mpegvideo alias peercast_nova_notify");
+        Assert.Contains(mciCalls, c => c == "play peercast_nova_notify from 0");
+
+        // 4. .mp3 -> WAV 停止後に MCI 再生
+        playCalls.Clear();
+        mciCalls.Clear();
+        await SystemGenesisSystemNotificationSoundPlayer.PlayCoreAsync(
+            mp3Path,
+            (s, f) => { playCalls.Add((s, f)); return true; },
+            cmd => { mciCalls.Add(cmd); return 0; },
+            p => p,
+            File.Exists,
+            Directory.Exists);
+        Assert.Null(Assert.Single(playCalls).Sound);
+        Assert.Contains(mciCalls, c => c == $"open \"{mp3Path}\" type mpegvideo alias peercast_nova_notify");
+        Assert.Contains(mciCalls, c => c == "play peercast_nova_notify from 0");
+
+        // 5. MCI エラー時は InvalidOperationException
+        await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+            await SystemGenesisSystemNotificationSoundPlayer.PlayCoreAsync(
+                mp3Path,
+                (_, _) => true,
+                cmd => cmd.StartsWith("open ", StringComparison.Ordinal) ? 277u : 0u,
+                p => p,
+                File.Exists,
+                Directory.Exists));
+
+        // 6. 存在しないファイルは InvalidOperationException
+        await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+            await SystemGenesisSystemNotificationSoundPlayer.PlayCoreAsync(
+                Path.Combine(_root, "absent.mp3"),
+                (_, _) => true,
+                _ => 0u,
+                p => p,
+                File.Exists,
+                Directory.Exists));
+    }
+
+    [Fact]
+    public void BrowseForNotificationSoundFileHandlesSelectionCancelAndErrors()
+    {
+        var chosen = Path.Combine(_root, "custom.mp3");
+        string? observedFilter = null;
+        var okResult = GenesisGuiNextPlaybackSettingsWindow.BrowseForNotificationSoundFile(
+            0,
+            null,
+            (ref GenesisGuiNextPlaybackSettingsWindow.OpenFileName dialog) =>
+            {
+                observedFilter = dialog.Filter;
+                var chars = (chosen + '\0').ToCharArray();
+                Marshal.Copy(chars, 0, dialog.File, chars.Length);
+                return true;
+            },
+            () => 0,
+            Marshal.FreeHGlobal,
+            _ => { });
+        Assert.False(okResult.Failed);
+        Assert.Equal(chosen, okResult.SelectedPath);
+        Assert.Contains("*.wav;*.mp3", observedFilter, StringComparison.Ordinal);
+
+        var cancelResult = GenesisGuiNextPlaybackSettingsWindow.BrowseForNotificationSoundFile(
+            0,
+            null,
+            (ref GenesisGuiNextPlaybackSettingsWindow.OpenFileName dialog) => false,
+            () => 0,
+            Marshal.FreeHGlobal,
+            _ => { });
+        Assert.False(cancelResult.Failed);
+        Assert.Null(cancelResult.SelectedPath);
+
+        string? logged = null;
+        var errorResult = GenesisGuiNextPlaybackSettingsWindow.BrowseForNotificationSoundFile(
+            0,
+            null,
+            (ref GenesisGuiNextPlaybackSettingsWindow.OpenFileName dialog) => false,
+            () => 0x3002,
+            Marshal.FreeHGlobal,
+            msg => logged = msg);
+        Assert.True(errorResult.Failed);
+        Assert.Null(errorResult.SelectedPath);
+        Assert.Contains("0x00003002", logged, StringComparison.Ordinal);
+    }
+
+    private sealed class RecordingCustomSoundPlayer : IGenesisSystemNotificationSoundPlayer
+    {
+        public List<string?> PlayedPaths { get; } = [];
+
+        public ValueTask PlayAsync(CancellationToken cancellationToken = default) =>
+            PlayAsync(null, cancellationToken);
+
+        public ValueTask PlayAsync(string? customSoundFilePath, CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            PlayedPaths.Add(customSoundFilePath);
+            return ValueTask.CompletedTask;
+        }
+    }
+
+    private sealed class NoopPresenter : IGenesisChannelNotificationPresenter
+    {
+        public ValueTask PresentAsync(GenesisChannelNotification notification, CancellationToken cancellationToken = default) =>
+            ValueTask.CompletedTask;
+    }
+}

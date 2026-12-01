@@ -64,6 +64,8 @@ public sealed class GenesisGuiNextSettingsLayoutTests
             if (category == (int)GenesisIntegratedSettingsCategory.Notifications)
             {
                 boxes.AddRange(Enumerable.Range(0, 3).Select(layout.NotificationCheck));
+                boxes.AddRange([GenesisGuiNextSettingsLayout.NotificationSoundLabel, layout.NotificationSoundPath,
+                    layout.NotificationSoundBrowse, layout.NotificationSoundReset]);
                 boxes.Add(layout.NotificationStatus); boxes.Add(layout.SoundTest);
                 Assert.True(layout.NotificationStatus.Bottom < layout.Card.Bottom);
             }

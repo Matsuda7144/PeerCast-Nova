@@ -25,6 +25,10 @@ internal sealed partial class GenesisIntegratedSettingsController
     private nint _notifyNew;
     private nint _notifyFavorite;
     private nint _notifySound;
+    private nint _notifySoundLabel;
+    private nint _notifySoundPath;
+    private nint _notifySoundBrowse;
+    private nint _notifySoundReset;
     private nint _testSound;
     private bool _updatingSettingsPath;
     private bool _notificationError;
@@ -41,6 +45,8 @@ internal sealed partial class GenesisIntegratedSettingsController
         _settingsBrowse,
         _settingsReset,
         _setupLibMpv,
+        _notifySoundBrowse,
+        _notifySoundReset,
         _testSound,
         .. NetworkSettingsButtons,
     ];
@@ -129,6 +135,23 @@ internal sealed partial class GenesisIntegratedSettingsController
         _ = SendMessageTextW(_externalPlayerArgs, 0x1501, 1, "{url} {title} {contact}（空欄で既定）");
         _settingsReset = Button("未設定に戻す", SettingsResetId);
         _setupLibMpv = Button("公式 libmpv を自動導入", SetupLibMpvId);
+        _notifySoundLabel = CreateWindowExW(0, "STATIC", "通知音ファイル", WindowStyleChild | WindowStyleVisible, 0, 0, 1, 1, _settingsPane, 0, instance, 0);
+        _notifySoundPath = CreateWindowExW(
+            0,
+            "EDIT",
+            string.Empty,
+            WindowStyleChild | WindowStyleVisible | WindowStyleTabStop | 0x0080 | 0x0800,
+            0,
+            0,
+            1,
+            1,
+            _settingsPane,
+            (nint)NotifySoundPathId,
+            instance,
+            0); // ES_AUTOHSCROLL | ES_READONLY
+        _ = Win32AccessibilityAnnotation.SetName(_notifySoundPath, "通知音の音声ファイルパス");
+        _notifySoundBrowse = Button("参照…", NotifySoundBrowseId);
+        _notifySoundReset = Button("既定音に戻す", NotifySoundResetId);
         _testSound = Button("通知音テスト", TestSoundId);
         _notifyNew = Check("新着チャンネル通知", NotifyNewId);
         _notifyFavorite = Check("お気に入りチャンネル通知", NotifyFavoriteId);
@@ -228,6 +251,10 @@ internal sealed partial class GenesisIntegratedSettingsController
         Show(_settingsBrowse, PathCategory);
         Show(_settingsReset, PathCategory && _pathSettings!.CanReset);
         Show(_setupLibMpv, PlaybackCategory && _pathSettings!.CanSetupLibMpv);
+        Show(_notifySoundLabel, notification);
+        Show(_notifySoundPath, notification);
+        Show(_notifySoundBrowse, notification);
+        Show(_notifySoundReset, notification);
         Show(_testSound, notification);
         foreach (var control in new[] { _notifyNew, _notifyFavorite, _notifySound })
         {
@@ -395,6 +422,48 @@ internal sealed partial class GenesisIntegratedSettingsController
                 _notificationMessage = "通知音テストを要求しました（自動通知音の設定は変更しません）。";
                 _notificationError = false;
             }
+            else if (id == NotifySoundBrowseId && control == _notifySoundBrowse)
+            {
+                var revision = _settingsCategoryRevision;
+                var selected = GenesisGuiNextPlaybackSettingsWindow.BrowseForNotificationSoundFile(
+                    _host.Owner,
+                    notifications.Current.CustomSoundFilePath);
+                if (IsOpen &&
+                    _settingsCategory == GenesisIntegratedSettingsCategory.Notifications &&
+                    revision == _settingsCategoryRevision)
+                {
+                    if (selected.SelectedPath is not null)
+                    {
+                        var (validatedPath, validationError) = GenesisNotificationSoundPath.Validate(selected.SelectedPath);
+                        if (validationError is not null)
+                        {
+                            _notificationError = true;
+                            _notificationMessage = validationError;
+                        }
+                        else
+                        {
+                            var result = notifications.SetCustomSoundFilePath(validatedPath);
+                            _notificationError = result == GenesisChannelNotificationSettingsMutationResult.PersistenceFailed;
+                            _notificationMessage = _notificationError
+                                ? "通知音設定を保存できませんでした。既存値を保持しています。"
+                                : "通知音の音声ファイルを保存・反映しました。";
+                        }
+                    }
+                    else if (selected.Failed)
+                    {
+                        _notificationError = true;
+                        _notificationMessage = "音声ファイルを選択できませんでした。";
+                    }
+                }
+            }
+            else if (id == NotifySoundResetId && control == _notifySoundReset)
+            {
+                var result = notifications.SetCustomSoundFilePath(null);
+                _notificationError = result == GenesisChannelNotificationSettingsMutationResult.PersistenceFailed;
+                _notificationMessage = _notificationError
+                    ? "通知音設定を保存できませんでした。既存値を保持しています。"
+                    : "通知音を既定のシステム音に戻しました。";
+            }
             else
             {
                 if (!((id == NotifyNewId && control == _notifyNew) ||
@@ -521,11 +590,14 @@ internal sealed partial class GenesisIntegratedSettingsController
         else if (_host.ViewModel.NotificationSettings is { } notifications)
         {
             _ = SetWindowTextW(_generalTitle, "通知設定");
-            _ = SetWindowTextW(_generalNotice, "変更は即時に保存・反映されます。このカテゴリに保存・キャンセル操作はありません。\r\n通知音テストは音の有効設定にかかわらず、明示的に要求した場合のみ実行します。");
+            _ = SetWindowTextW(_generalNotice, "変更は即時に保存・反映されます。このカテゴリに保存・キャンセル操作はありません。\r\n通知音ファイルは「参照…」から変更でき、未設定時は既定のシステム音を再生します。");
             var current = notifications.Current;
             _ = SendMessageW(_notifyNew, 0x00F1, current.NotifyNewChannels ? 1u : 0u, 0);
             _ = SendMessageW(_notifyFavorite, 0x00F1, current.NotifyFavoriteChannels ? 1u : 0u, 0);
             _ = SendMessageW(_notifySound, 0x00F1, current.PlaySound ? 1u : 0u, 0);
+            var hasCustomSound = !string.IsNullOrWhiteSpace(current.CustomSoundFilePath);
+            _ = SetWindowTextW(_notifySoundPath, hasCustomSound ? current.CustomSoundFilePath! : "既定のシステム音");
+            _ = EnableWindow(_notifySoundReset, hasCustomSound);
             _ = SetWindowTextW(_generalStatus, _notificationMessage);
         }
     }
@@ -561,6 +633,10 @@ internal sealed partial class GenesisIntegratedSettingsController
         else if (_settingsCategory == GenesisIntegratedSettingsCategory.Notifications)
         {
             MoveControl(_generalNotice, layout.PathNotice(playback: false));
+            MoveControl(_notifySoundLabel, GenesisGuiNextSettingsLayout.NotificationSoundLabel);
+            MoveControl(_notifySoundPath, layout.NotificationSoundPath);
+            MoveControl(_notifySoundBrowse, layout.NotificationSoundBrowse);
+            MoveControl(_notifySoundReset, layout.NotificationSoundReset);
             MoveControl(_generalStatus, layout.NotificationStatus);
         }
 
@@ -574,7 +650,7 @@ internal sealed partial class GenesisIntegratedSettingsController
 
     internal void RefreshPathFocus(nint window)
     {
-        if ((window == _settingsPath || window == _externalPlayerArgs || NetworkSettingsInputs.Contains(window)) && IsOpen)
+        if ((window == _settingsPath || window == _externalPlayerArgs || window == _notifySoundPath || NetworkSettingsInputs.Contains(window)) && IsOpen)
         {
             _ = RedrawWindow(_settingsPane, 0, 0, 0x0001 | 0x0004);
         }

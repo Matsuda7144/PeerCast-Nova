@@ -75,8 +75,17 @@ internal sealed class JsonGenesisChannelNotificationPreferenceStore :
                     SerializerOptions,
                     cancellationToken)
                 .ConfigureAwait(false);
-            return preferences ?? throw new InvalidDataException(
-                "Notification preference store did not contain an object.");
+            if (preferences is null)
+            {
+                throw new InvalidDataException(
+                    "Notification preference store did not contain an object.");
+            }
+
+            return preferences with
+            {
+                CustomSoundFilePath = GenesisNotificationSoundPath.Normalize(
+                    preferences.CustomSoundFilePath),
+            };
         }
     }
 

@@ -72,13 +72,26 @@ internal sealed class GenesisChannelNotificationSettings
     public GenesisChannelNotificationSettingsMutationResult SetPlaySound(bool value) =>
         Update(current => current with { PlaySound = value });
 
-    public async ValueTask TestSoundAsync(CancellationToken cancellationToken = default)
+    public GenesisChannelNotificationSettingsMutationResult SetCustomSoundFilePath(
+        string? value)
+    {
+        var normalized = GenesisNotificationSoundPath.Normalize(value);
+        return Update(current => current with { CustomSoundFilePath = normalized });
+    }
+
+    public async ValueTask TestSoundAsync(CancellationToken cancellationToken = default) =>
+        _ = await TestSoundWithResultAsync(cancellationToken).ConfigureAwait(false);
+
+    internal async ValueTask<GenesisChannelNotificationSettingsTestSoundResult> TestSoundWithResultAsync(
+        CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        var customSoundFilePath = Current.CustomSoundFilePath;
         GenesisChannelNotificationSettingsTestSoundResult result;
         try
         {
-            await _soundPlayer.PlayAsync(cancellationToken).ConfigureAwait(false);
+            await _soundPlayer.PlayAsync(customSoundFilePath, cancellationToken)
+                .ConfigureAwait(false);
             result = GenesisChannelNotificationSettingsTestSoundResult.Played;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -92,6 +105,7 @@ internal sealed class GenesisChannelNotificationSettings
         }
 
         PublishTestSoundFeedback(result);
+        return result;
     }
 
     internal void BindPersistence(
