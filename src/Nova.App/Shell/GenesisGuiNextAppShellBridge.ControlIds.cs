@@ -33,6 +33,9 @@ internal sealed partial class GenesisGuiNextAppShellBridge
     internal const int ConnectionCategoryId = 1200;
     internal const int YellowPagesCategoryId = 1201;
     internal const int ConnectionIpv6Id = 1202;
+    internal const int NotifySoundPathId = 1203;
+    internal const int NotifySoundBrowseId = 1204;
+    internal const int NotifySoundResetId = 1205;
     internal const int ConnectionInputId = 1210;
     internal const int ConnectionAutoMappingId = 1216;
     internal const int ConnectionWanId = 1217;

@@ -18,6 +18,11 @@ internal interface IGenesisChannelNotificationPresenter
 internal interface IGenesisSystemNotificationSoundPlayer
 {
     ValueTask PlayAsync(CancellationToken cancellationToken = default);
+
+    ValueTask PlayAsync(
+        string? customSoundFilePath,
+        CancellationToken cancellationToken = default) =>
+        PlayAsync(cancellationToken);
 }
 
 /// <summary>
@@ -53,13 +58,19 @@ internal sealed class GenesisChannelNotificationDispatcher
         }
 
         cancellationToken.ThrowIfCancellationRequested();
-        await _soundPlayer.PlayAsync(cancellationToken).ConfigureAwait(false);
+        await _soundPlayer.PlayAsync(notification.CustomSoundFilePath, cancellationToken)
+            .ConfigureAwait(false);
     }
 
-    public ValueTask TestSoundAsync(CancellationToken cancellationToken = default)
+    public ValueTask TestSoundAsync(CancellationToken cancellationToken = default) =>
+        TestSoundAsync(customSoundFilePath: null, cancellationToken);
+
+    public ValueTask TestSoundAsync(
+        string? customSoundFilePath,
+        CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        return _soundPlayer.PlayAsync(cancellationToken);
+        return _soundPlayer.PlayAsync(customSoundFilePath, cancellationToken);
     }
 }
 

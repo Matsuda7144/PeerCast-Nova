@@ -23,13 +23,36 @@ public sealed class JsonGenesisChannelNotificationPreferenceStoreTests
         var expected = new GenesisChannelNotificationPreferences(
             NotifyNewChannels: false,
             NotifyFavoriteChannels: true,
-            PlaySound: false);
+            PlaySound: false,
+            CustomSoundFilePath: Path.Combine(temporary.Path, "sounds", "notify.mp3"));
 
         await store.SaveAsync(expected);
         var loaded = await store.LoadAsync();
 
         Assert.True(File.Exists(path));
         Assert.Equal(expected, loaded);
+    }
+
+    [Fact]
+    public async Task LegacyJsonWithoutCustomSoundFilePathLoadsWithNullCustomSound()
+    {
+        using var temporary = new TemporaryDirectory();
+        var path = Path.Combine(temporary.Path, "notifications.json");
+        await File.WriteAllTextAsync(path, """
+            {
+              "NotifyNewChannels": true,
+              "NotifyFavoriteChannels": false,
+              "PlaySound": true
+            }
+            """);
+        var store = new JsonGenesisChannelNotificationPreferenceStore(path);
+
+        var loaded = await store.LoadAsync();
+
+        Assert.True(loaded.NotifyNewChannels);
+        Assert.False(loaded.NotifyFavoriteChannels);
+        Assert.True(loaded.PlaySound);
+        Assert.Null(loaded.CustomSoundFilePath);
     }
 
     [Fact]

@@ -254,8 +254,14 @@ internal sealed class SystemGenesisSystemNotificationSoundPlayer :
     IGenesisSystemNotificationSoundPlayer
 {
     private const uint SoundAsync = 0x00000001;
+    private const uint SoundNoDefault = 0x00000002;
     private const uint SoundAlias = 0x00010000;
+    private const uint SoundFilename = 0x00020000;
     private const uint SoundSystem = 0x00200000;
+    private const string MciAlias = "peercast_nova_notify";
+
+    private static readonly Lazy<MciNotificationSoundRunner> MciRunner =
+        new(static () => new MciNotificationSoundRunner(), LazyThreadSafetyMode.ExecutionAndPublication);
 
     public static SystemGenesisSystemNotificationSoundPlayer Instance { get; } = new();
 
@@ -263,7 +269,12 @@ internal sealed class SystemGenesisSystemNotificationSoundPlayer :
     {
     }
 
-    public ValueTask PlayAsync(CancellationToken cancellationToken = default)
+    public ValueTask PlayAsync(CancellationToken cancellationToken = default) =>
+        PlayAsync(customSoundFilePath: null, cancellationToken);
+
+    public ValueTask PlayAsync(
+        string? customSoundFilePath,
+        CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (!OperatingSystem.IsWindows())
@@ -271,15 +282,151 @@ internal sealed class SystemGenesisSystemNotificationSoundPlayer :
             return ValueTask.CompletedTask;
         }
 
-        if (!PlaySoundW(
-                "SystemAsterisk",
-                0,
-                SoundAlias | SoundAsync | SoundSystem))
+        return PlayCoreAsync(
+            customSoundFilePath,
+            static (sound, flags) => PlaySoundW(sound, 0, flags),
+            static command => MciRunner.Value.Send(command),
+            ResolveMciPath,
+            File.Exists,
+            Directory.Exists,
+            cancellationToken);
+    }
+
+    internal static ValueTask PlayCoreAsync(
+        string? customSoundFilePath,
+        Func<string?, uint, bool> playSound,
+        Func<string, uint> sendMciCommand,
+        Func<string, string> resolveMciPath,
+        Func<string, bool> fileExists,
+        Func<string, bool> directoryExists,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var (normalizedPath, errorMessage) = GenesisNotificationSoundPath.Validate(
+            customSoundFilePath,
+            fileExists,
+            directoryExists);
+        if (errorMessage is not null)
         {
+            throw new InvalidOperationException(errorMessage);
+        }
+
+        if (normalizedPath is null)
+        {
+            _ = sendMciCommand($"close {MciAlias}");
+            if (!playSound("SystemAsterisk", SoundAlias | SoundAsync | SoundSystem))
+            {
+                throw new InvalidOperationException(
+                    "Windows system notification sound could not be played.");
+            }
+
+            return ValueTask.CompletedTask;
+        }
+
+        if (string.Equals(Path.GetExtension(normalizedPath), ".wav", StringComparison.OrdinalIgnoreCase))
+        {
+            _ = sendMciCommand($"close {MciAlias}");
+            if (playSound(normalizedPath, SoundFilename | SoundAsync | SoundNoDefault))
+            {
+                return ValueTask.CompletedTask;
+            }
+        }
+
+        _ = playSound(null, 0);
+        _ = sendMciCommand($"close {MciAlias}");
+        var mciPath = resolveMciPath(normalizedPath).Replace("\"", string.Empty, StringComparison.Ordinal);
+        var openError = sendMciCommand($"open \"{mciPath}\" type mpegvideo alias {MciAlias}");
+        if (openError != 0)
+        {
+            openError = sendMciCommand($"open \"{mciPath}\" alias {MciAlias}");
+            if (openError != 0)
+            {
+                throw new InvalidOperationException(
+                    $"Notification audio file could not be opened (MCI error {openError}).");
+            }
+        }
+
+        var playError = sendMciCommand($"play {MciAlias} from 0");
+        if (playError != 0)
+        {
+            _ = sendMciCommand($"close {MciAlias}");
             throw new InvalidOperationException(
-                "Windows system notification sound could not be played.");
+                $"Notification audio file could not be played (MCI error {playError}).");
         }
 
         return ValueTask.CompletedTask;
+    }
+
+    private static string ResolveMciPath(string fullPath)
+    {
+        if (fullPath.Length < 120)
+        {
+            return fullPath;
+        }
+
+        var buffer = new char[260];
+        var length = GetShortPathNameW(fullPath, buffer, (uint)buffer.Length);
+        return length > 0 && length < buffer.Length
+            ? new string(buffer, 0, (int)length)
+            : fullPath;
+    }
+
+    // MCI エイリアスはオープンしたスレッドに紐づくため、専用バックグラウンドスレッドで直列実行する。
+    private sealed class MciNotificationSoundRunner
+    {
+        private readonly object _callGate = new();
+        private readonly object _workGate = new();
+        private readonly Thread _thread;
+        private string? _pendingCommand;
+        private uint _pendingResult;
+        private bool _hasWork;
+
+        public MciNotificationSoundRunner()
+        {
+            _thread = new Thread(RunLoop)
+            {
+                IsBackground = true,
+                Name = "PeerCastNova.MciNotificationSound",
+            };
+            _thread.Start();
+        }
+
+        public uint Send(string command)
+        {
+            lock (_callGate)
+            {
+                lock (_workGate)
+                {
+                    _pendingCommand = command;
+                    _hasWork = true;
+                    Monitor.Pulse(_workGate);
+                    while (_hasWork)
+                    {
+                        Monitor.Wait(_workGate);
+                    }
+
+                    return _pendingResult;
+                }
+            }
+        }
+
+        private void RunLoop()
+        {
+            lock (_workGate)
+            {
+                while (true)
+                {
+                    while (!_hasWork)
+                    {
+                        Monitor.Wait(_workGate);
+                    }
+
+                    _pendingResult = mciSendStringW(_pendingCommand!, 0, 0, 0);
+                    _pendingCommand = null;
+                    _hasWork = false;
+                    Monitor.Pulse(_workGate);
+                }
+            }
+        }
     }
 }

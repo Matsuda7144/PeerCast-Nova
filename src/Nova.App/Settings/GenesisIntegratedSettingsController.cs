@@ -67,6 +67,7 @@ internal sealed partial class GenesisIntegratedSettingsController
         _updateTitle,
         _updateStatus,
         _externalPlayerArgsLabel,
+        _notifySoundLabel,
     ];
 
     internal nint[] VisualControls => _settingsPane == 0 ? [] :
@@ -75,6 +76,7 @@ internal sealed partial class GenesisIntegratedSettingsController
         .. SettingsTexts,
         _settingsPath,
         _externalPlayerArgs,
+        _notifySoundPath,
         .. SettingsChecks,
         .. NetworkSettingsInputs,
         .. NetworkSettingsTexts,
@@ -461,9 +463,19 @@ internal sealed partial class GenesisIntegratedSettingsController
                 _ = GdiRectangle(dc, _host.Scale(argsInput.Left) - 1, _host.Scale(argsInput.Top) - 1, _host.Scale(argsInput.Right) + 1, _host.Scale(argsInput.Bottom) + 1);
             }
         }
+        else if (_settingsCategory == GenesisIntegratedSettingsCategory.Notifications)
+        {
+            var layout = new GenesisGuiNextSettingsLayout(_host.LogicalWidth(client.Right), _host.LogicalWidth(client.Bottom));
+            var soundInput = layout.NotificationSoundPath;
+            using var focus = new GenesisVisualPen(dc, _host.Scale(1), GetFocus() == _notifySoundPath ? GenesisGuiNextDesign.Accent : GenesisGuiNextDesign.Border);
+            _ = GdiRectangle(dc, _host.Scale(soundInput.Left) - 1, _host.Scale(soundInput.Top) - 1, _host.Scale(soundInput.Right) + 1, _host.Scale(soundInput.Bottom) + 1);
+        }
 
         return true;
     }
+
+    internal bool IsDarkReadOnlyControl(nint control) =>
+        control != 0 && control == _notifySoundPath;
 
     internal bool PaintText(nint control, uint message)
     {

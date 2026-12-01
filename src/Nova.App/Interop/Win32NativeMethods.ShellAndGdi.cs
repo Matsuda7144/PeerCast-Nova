@@ -258,7 +258,13 @@ internal static partial class Win32NativeMethods
 
     [DllImport("winmm.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
-    internal static extern bool PlaySoundW(string sound, nint module, uint flags);
+    internal static extern bool PlaySoundW(string? sound, nint module, uint flags);
+
+    [DllImport("winmm.dll", CharSet = CharSet.Unicode)]
+    internal static extern uint mciSendStringW(string command, nint returnString, uint returnLength, nint callbackWindow);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    internal static extern uint GetShortPathNameW(string longPath, [Out] char[] shortPath, uint bufferLength);
 
     [DllImport("dwmapi.dll")]
     internal static extern int DwmGetWindowAttribute(nint window, int attribute, out int value, int size);

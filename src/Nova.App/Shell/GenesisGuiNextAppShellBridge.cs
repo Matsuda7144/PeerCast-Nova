@@ -2073,9 +2073,11 @@ internal sealed partial class GenesisGuiNextAppShellBridge : IAsyncDisposable
         }
 
         internal bool IsReadOnlyDetailsEdit(nint pane, nint control) =>
-            pane == _detailsPane && control != 0 &&
-            ((UsesRecordingPanel && control == _recordingHistoryDetails) ||
-             _publishing.IsDarkReadOnlyControl(control));
+            control != 0 &&
+            ((pane == _detailsPane &&
+              ((UsesRecordingPanel && control == _recordingHistoryDetails) ||
+               _publishing.IsDarkReadOnlyControl(control))) ||
+             (_settings.IsPane(pane) && _settings.IsDarkReadOnlyControl(control)));
 
         public nint PrepareButtonControl(nuint deviceContext, nint pane)
         {

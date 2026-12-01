@@ -44,6 +44,10 @@ internal readonly record struct GenesisGuiNextSettingsLayout(int Width, int Heig
     internal GenesisGuiNextAppShellPlacement.WindowRectangle Reset => Box(Width - 440, Height - 44, 188, 30);
     internal GenesisGuiNextAppShellPlacement.WindowRectangle SetupLibMpv => Box(Width - 452, Height - 44, 200, 30);
     internal GenesisGuiNextAppShellPlacement.WindowRectangle SoundTest => Box(Width - 176, Height - 44, 160, 30);
-    internal GenesisGuiNextAppShellPlacement.WindowRectangle NotificationCheck(int index) => Box(32, 196 + index * 32, Width - 64, 26);
-    internal GenesisGuiNextAppShellPlacement.WindowRectangle NotificationStatus => Box(32, 292, Width - 64, 20);
+    internal GenesisGuiNextAppShellPlacement.WindowRectangle NotificationSoundReset => Box(Width - 320, Height - 44, 136, 30);
+    internal GenesisGuiNextAppShellPlacement.WindowRectangle NotificationCheck(int index) => Box(32, 192 + index * 24, Width - 64, 22);
+    internal static GenesisGuiNextAppShellPlacement.WindowRectangle NotificationSoundLabel => Box(32, 268, 104, 22);
+    internal GenesisGuiNextAppShellPlacement.WindowRectangle NotificationSoundPath => Box(140, 266, Width - 276, 26);
+    internal GenesisGuiNextAppShellPlacement.WindowRectangle NotificationSoundBrowse => Box(Width - 128, 266, 96, 26);
+    internal GenesisGuiNextAppShellPlacement.WindowRectangle NotificationStatus => Box(32, 296, Width - 64, 20);
 }

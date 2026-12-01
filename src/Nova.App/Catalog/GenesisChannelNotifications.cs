@@ -11,19 +11,75 @@ internal enum GenesisChannelNotificationReason
 internal sealed record GenesisChannelNotificationPreferences(
     bool NotifyNewChannels,
     bool NotifyFavoriteChannels,
-    bool PlaySound)
+    bool PlaySound,
+    string? CustomSoundFilePath = null)
 {
     public static GenesisChannelNotificationPreferences Default { get; } =
         new(
             NotifyNewChannels: true,
             NotifyFavoriteChannels: true,
-            PlaySound: true);
+            PlaySound: true,
+            CustomSoundFilePath: null);
 }
 
 internal sealed record GenesisChannelNotification(
     GenesisChannelItem Channel,
     GenesisChannelNotificationReason Reasons,
-    bool PlaySound);
+    bool PlaySound,
+    string? CustomSoundFilePath = null);
+
+internal static class GenesisNotificationSoundPath
+{
+    internal static string? Normalize(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return null;
+        }
+
+        var trimmed = value.Trim();
+        if (trimmed.Length >= 2 && trimmed[0] == '"' && trimmed[^1] == '"')
+        {
+            trimmed = trimmed[1..^1].Trim();
+        }
+
+        return string.IsNullOrWhiteSpace(trimmed) ? null : trimmed;
+    }
+
+    internal static (string? NormalizedPath, string? ErrorMessage) Validate(
+        string? rawPath,
+        Func<string, bool>? fileExists = null,
+        Func<string, bool>? directoryExists = null)
+    {
+        var normalized = Normalize(rawPath);
+        if (normalized is null)
+        {
+            return (null, null);
+        }
+
+        if (normalized.Any(static ch => ch < ' ' || ch is '"' or '<' or '>' or '|' or '?' or '*'))
+        {
+            return (null, "使用できない文字がパスに含まれています。");
+        }
+
+        if (!Path.IsPathFullyQualified(normalized))
+        {
+            return (null, "絶対パスを指定してください。");
+        }
+
+        if ((directoryExists ?? Directory.Exists)(normalized))
+        {
+            return (null, "フォルダーではなく音声ファイルを指定してください。");
+        }
+
+        if (!(fileExists ?? File.Exists)(normalized))
+        {
+            return (null, "指定した音声ファイルが見つかりません。");
+        }
+
+        return (normalized, null);
+    }
+}
 
 /// <summary>
 /// Projects presence transitions into one application-owned notification per
@@ -85,7 +141,8 @@ internal static class GenesisChannelNotificationProjection
             notifications.Add(new(
                 transition.Entry.Channel,
                 reasons,
-                preferences.PlaySound));
+                preferences.PlaySound,
+                GenesisNotificationSoundPath.Normalize(preferences.CustomSoundFilePath)));
         }
 
         return Array.AsReadOnly(notifications.ToArray());
