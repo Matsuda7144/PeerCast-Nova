@@ -15,6 +15,7 @@ public sealed class PcpRelayFanout : IPcpChannelPacketConsumer, IAsyncDisposable
     private readonly object _gate = new();
     private readonly HashSet<PcpRelayChildWorker> _activeChildren = [];
     private readonly HashSet<PcpRelayChildWorker> _knownChildren = [];
+    private readonly HashSet<PcpRelayChildWorker> _survivingChildren = [];
     private readonly PcpRelayFanoutOptions _options;
     private readonly bool _replayHeadForNewChildren;
     private Task<PcpRelayFanoutCleanupResult>? _stopTask;
@@ -106,7 +107,13 @@ public sealed class PcpRelayFanout : IPcpChannelPacketConsumer, IAsyncDisposable
     /// </summary>
     public bool TryAddChild(
         IPcpRelayChildSink sink,
-        [NotNullWhen(true)] out PcpRelayChildRegistration? registration)
+        [NotNullWhen(true)] out PcpRelayChildRegistration? registration) =>
+        TryAddChild(sink, out registration, surviveRecovery: false);
+
+    internal bool TryAddChild(
+        IPcpRelayChildSink sink,
+        [NotNullWhen(true)] out PcpRelayChildRegistration? registration,
+        bool surviveRecovery)
     {
         ArgumentNullException.ThrowIfNull(sink);
 
@@ -115,7 +122,7 @@ public sealed class PcpRelayFanout : IPcpChannelPacketConsumer, IAsyncDisposable
             ObjectDisposedException.ThrowIf(_stopping || _completing, this);
             RetireCompletedChildrenLocked();
 
-            if (_recovering || _knownChildren.Count >= _options.MaxChildren)
+            if ((!surviveRecovery && _recovering) || _knownChildren.Count >= _options.MaxChildren)
             {
                 registration = null;
                 return false;
@@ -140,6 +147,10 @@ public sealed class PcpRelayFanout : IPcpChannelPacketConsumer, IAsyncDisposable
 
             _activeChildren.Add(child);
             _knownChildren.Add(child);
+            if (surviveRecovery)
+            {
+                _survivingChildren.Add(child);
+            }
             _registeredChildren = checked(_registeredChildren + 1);
             registration = new PcpRelayChildRegistration(child);
             // Retire only after the actual task ends, including abnormal cleanup.
@@ -240,7 +251,7 @@ public sealed class PcpRelayFanout : IPcpChannelPacketConsumer, IAsyncDisposable
         {
             ObjectDisposedException.ThrowIf(_stopping || _completing, this);
             _recovering = true;
-            children = [.. _knownChildren];
+            children = _knownChildren.Where(c => !_survivingChildren.Contains(c)).ToArray();
             head = _retainedHead;
             _retainedHead = null;
         }
@@ -478,6 +489,7 @@ public sealed class PcpRelayFanout : IPcpChannelPacketConsumer, IAsyncDisposable
         lock (_gate)
         {
             _activeChildren.Remove(child);
+            _survivingChildren.Remove(child);
             if (_knownChildren.Remove(child))
             {
                 var snapshot = child.Snapshot;

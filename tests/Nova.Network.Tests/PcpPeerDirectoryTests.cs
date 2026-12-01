@@ -66,11 +66,35 @@ public sealed class PcpPeerDirectoryTests
         }
         Assert.Equal(256, directory.Count);
         Assert.DoesNotContain(directory.Snapshot(), e => e.Host.GlobalEndpoint!.Port == 10000);
-        clock.Advance(TimeSpan.FromSeconds(119));
+        clock.Advance(PcpPeerDirectory.Lifetime - TimeSpan.FromSeconds(1));
         Assert.NotEmpty(directory.Snapshot());
         clock.Advance(TimeSpan.FromSeconds(1));
         Assert.Empty(directory.Snapshot());
         Assert.Equal(0, clock.TimerCount);
+    }
+
+    [Fact]
+    public void RecordMediaProgressKeepsActiveUpstreamCandidateAndReportAliveAcrossLifetime()
+    {
+        using var clock = new AnnounceManualTimeProvider();
+        using var directory = new PcpPeerDirectory(Channel, Owner, clock);
+        var active = Host(7144);
+        var idle = Host(7145) with { GlobalEndpoint = new(IPAddress.Parse("8.8.4.4"), 7145) };
+        Assert.True(directory.Observe(active, Source));
+        Assert.True(directory.Observe(idle, Source));
+
+        var step = TimeSpan.FromMinutes(4);
+        for (var i = 0; i < 5; i++)
+        {
+            clock.Advance(step);
+            directory.RecordMediaProgress(active.GlobalEndpoint!);
+        }
+
+        // 20分経過しても受信中の上流は候補・リレーツリー双方に残る一方、無通信ノードは期限切れになる。
+        var remaining = Assert.Single(directory.Snapshot());
+        Assert.Equal(active.PeerSessionId, remaining.Host.PeerSessionId);
+        var report = Assert.Single(directory.ObserveLocalTree().Reports);
+        Assert.Equal(active.PeerSessionId, report.Host.PeerSessionId);
     }
 
     [Fact]

@@ -60,6 +60,7 @@ public sealed partial class SmartRelayWanTests
         Assert.True((await test.Base.State.Connection.SaveAsync(
             GenesisGuiNextConnectionInput.From(test.Base.State.Connection.Saved) with { WanRelayEnabled = true })).Saved);
         Assert.NotNull(test.Host);
+        Assert.Equal(test.Host.PingSessionId, test.Base.Channels.AdvertisedPublicSessionId);
         Assert.Equal(GenesisSharedPublicRelayState.Listening, test.Host.Snapshot.State);
         Assert.Equal(new[] { test.Port }, test.Manager.ReadState().RegisteredInternalPorts);
     }

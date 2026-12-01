@@ -255,8 +255,10 @@ internal sealed class GenesisGuiNextApplicationState : IAsyncDisposable
         DownstreamRelays = new GenesisDownstreamRelayOwnerRegistry(NetworkPolicies.Relays);
         PublicChannels = new GenesisGuiNextPublicChannelComposition(DownstreamRelays);
         PublicChannels.ConfigurePublic(connection.Startup);
-        RelayActivation = new GenesisGuiNextRelayActivation(PublicChannels,
-            GenesisGuiNextRelayActivation.RecoveryPolicy(Environment.GetEnvironmentVariable("NOVA_SMART_RELAY_RECOVERY")));
+        var envSmartRelay = GenesisGuiNextRelayActivation.RecoveryPolicy(
+            (readEnvironment ?? Environment.GetEnvironmentVariable)("NOVA_SMART_RELAY_RECOVERY"));
+        PublicChannels.ConfigureSmartRelayEnvironment(envSmartRelay);
+        RelayActivation = new GenesisGuiNextRelayActivation(PublicChannels, envSmartRelay);
         ArgumentNullException.ThrowIfNull(recordingRuleRepository);
         _recordingRuleRepository = recordingRuleRepository;
         Tabs = new(favorites, recordingRuleRepository);

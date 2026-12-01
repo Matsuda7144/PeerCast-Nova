@@ -83,6 +83,78 @@ public sealed partial class PcpRelayCoordinatorTests
         Assert.Equal(PcpRelayConnectionPhase.Disconnected, coordinator.ObserveRelayTree().Upstream!.Phase);
     }
 
+    [Fact]
+    public async Task SmartRecovery_AttachedPlaybackConsumerSurvivesUpstreamSwitchWithDiscontinuity()
+    {
+        using var clock = new AnnounceManualTimeProvider();
+        using var timeout = new CancellationTokenSource(TestTimeout);
+        var transport = CreateTransportOptions();
+        await using var upstream = new TcpTransportListener(new(IPAddress.Loopback, 0), transport);
+        upstream.Start();
+        var options = CreateCoordinatorOptions(transport, 0);
+        options = options with
+        {
+            UpstreamSession = options.UpstreamSession with
+            {
+                SmartRelay = new() { TimeProvider = clock, JitterSample = () => .5 },
+                Stream = new() { ReadIdleTimeout = TestTimeout },
+            },
+        };
+        var tracker = CreateTracker();
+        await using var coordinator = new PcpRelayCoordinator(
+            new TcpTransportConnector(transport),
+            tracker,
+            new(IPAddress.Loopback, 0),
+            options);
+        var loseParent = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var endParent = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var first = SmartParent(upstream, 0, 100, 0x42, [1, 2, 3], loseParent.Task, false, timeout.Token);
+        var second = NextParent();
+        async Task NextParent()
+        {
+            await first;
+            await SmartParent(upstream, 103, 500, 0x42, [4, 5], endParent.Task, false, timeout.Token);
+        }
+
+        var received = new List<PcpChannelPacket>();
+        await using var registration = await coordinator.AttachPlaybackConsumerAsync(new CaptureConsumer(received));
+        Assert.NotNull(registration);
+
+        var run = coordinator.RunAsync(upstream.LocalEndPoint.Address.ToString(), upstream.LocalEndPoint.Port, cancellationToken: timeout.Token);
+        try
+        {
+            await PcpSmartRelayRecoveryTests.Until(() => received.Count >= 2 || run.IsCompleted || first.IsFaulted || second.IsFaulted);
+            Assert.False(run.IsCompleted);
+            loseParent.TrySetResult();
+            await PcpSmartRelayRecoveryTests.Until(() => coordinator.SmartRelaySnapshot.State == PcpSmartRelayState.Backoff && clock.ActiveTimerCount > 0);
+            clock.Advance(TimeSpan.FromSeconds(1));
+            await PcpSmartRelayRecoveryTests.Until(() => received.Count >= 4 || run.IsCompleted || second.IsFaulted);
+            Assert.False(run.IsCompleted);
+            Assert.Contains(received.Skip(2), p => p.Discontinuity is not null);
+            Assert.Equal([4, 5], received[^1].Payload.ToArray());
+        }
+        finally
+        {
+            loseParent.TrySetResult();
+            endParent.TrySetResult();
+            await coordinator.StopAsync(timeout.Token);
+        }
+
+        await run;
+        await first;
+        await second;
+    }
+
+    private sealed class CaptureConsumer(List<PcpChannelPacket> packets) : IPcpChannelPacketConsumer
+    {
+        public ValueTask ConsumeAsync(PcpChannelPacket packet, CancellationToken cancellationToken)
+        {
+            packets.Add(new(packet.ChannelId, packet.SessionId, packet.Sequence, packet.Type,
+                packet.WirePosition, packet.StreamPosition, packet.Payload.ToArray(), packet.Discontinuity, packet.Continuation));
+            return ValueTask.CompletedTask;
+        }
+    }
+
     private static async Task SmartParent(TcpTransportListener listener, long requestPosition, uint dataPosition,
         byte head, byte[] data, Task release, bool unavailable, CancellationToken token, int? bitrateKbps = null)
     {

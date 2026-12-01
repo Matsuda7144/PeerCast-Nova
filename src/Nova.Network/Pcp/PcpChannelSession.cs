@@ -82,6 +82,10 @@ public sealed partial class PcpChannelSession : IAsyncDisposable
         _ownsPeers = peers is null && _options.SmartRelay is not null;
         _peers = peers ?? (_ownsPeers ? new PcpPeerDirectory(statusTracker.Snapshot.ChannelId.Value,
             statusTracker.Snapshot.SessionId.Value, _options.SmartRelay!.TimeProvider) : null);
+        if (_options.AdvertisedSessionId is { } advertised)
+        {
+            _peers?.SetAdvertisedSessionId(advertised);
+        }
     }
 
     /// <summary>
@@ -657,7 +661,15 @@ public sealed partial class PcpChannelSession : IAsyncDisposable
                     hostObserved: _peers is null ? null : host => _peers.Observe(host,
                         new(PcpPeerSourceKind.UpstreamStream, connection.ConnectionId)),
                     broadcastHosts: _peers is null ? null : new(_peers.ChannelId, _peers.LocalSessionId,
-                        host => _peers.ObserveReport(host, new(PcpPeerSourceKind.UpstreamStream, connection.ConnectionId))));
+                        host =>
+                        {
+                            var source = new PcpPeerSource(PcpPeerSourceKind.UpstreamStream, connection.ConnectionId);
+                            _peers.ObserveReport(host, source);
+                            if (_options.SmartRelay is not null)
+                            {
+                                _peers.Observe(host, source, recordReport: false);
+                            }
+                        }));
 
                 try
                 {

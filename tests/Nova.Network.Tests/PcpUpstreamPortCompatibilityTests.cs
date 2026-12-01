@@ -39,6 +39,29 @@ public sealed class PcpUpstreamPortCompatibilityTests
     public void MalformedUpstreamPortLengthDoesNotBecomeAReferral(int length) =>
         Assert.Null(PcpRelayHostCandidateParser.TryParse(Host(new byte[length])));
 
+    [Fact]
+    public void RootNodeZeroUpstreamPortAndIpv6UpipPreserveGlobalIpv4HostCandidate()
+    {
+        var rootHost = PcpAtom.Parent(PcpKnownAtomNames.Host,
+            PcpAtom.Leaf(PcpAtomName.FromAscii("ip"), PcpWireValueCodec.EncodeLegacyIpv4(IPAddress.Parse("8.8.8.8"))),
+            PcpAtom.Leaf(PcpKnownAtomNames.HeloPort, PcpWireValueCodec.EncodeUInt16(7144)),
+            PcpAtom.Leaf(PcpAtomName.FromAscii("upip"), PcpWireValueCodec.EncodeLegacyIpv4(IPAddress.Any)),
+            PcpAtom.Leaf(PcpAtomName.FromAscii("uppt"), PcpWireValueCodec.EncodeUInt32(0)));
+        var parsedRoot = PcpRelayHostCandidateParser.TryParse(rootHost);
+        Assert.NotNull(parsedRoot);
+        Assert.Equal(new PcpRelayHostEndpoint(IPAddress.Parse("8.8.8.8"), 7144), parsedRoot.GlobalEndpoint);
+        Assert.Null(parsedRoot.UpstreamEndpoint);
+
+        var ipv6UpipHost = PcpAtom.Parent(PcpKnownAtomNames.Host,
+            PcpAtom.Leaf(PcpAtomName.FromAscii("ip"), PcpWireValueCodec.EncodeLegacyIpv4(IPAddress.Parse("8.8.4.4"))),
+            PcpAtom.Leaf(PcpKnownAtomNames.HeloPort, PcpWireValueCodec.EncodeUInt16(7144)),
+            PcpAtom.Leaf(PcpAtomName.FromAscii("upip"), IPAddress.Parse("2001:db8::1").GetAddressBytes()),
+            PcpAtom.Leaf(PcpAtomName.FromAscii("uppt"), PcpWireValueCodec.EncodeUInt32(7144)));
+        var parsedIpv6Upip = PcpRelayHostCandidateParser.TryParse(ipv6UpipHost);
+        Assert.NotNull(parsedIpv6Upip);
+        Assert.Equal(new PcpRelayHostEndpoint(IPAddress.Parse("8.8.4.4"), 7144), parsedIpv6Upip.GlobalEndpoint);
+    }
+
     private static PcpAtom Host(byte[] upstreamPort) => PcpAtom.Parent(PcpKnownAtomNames.Host,
         PcpAtom.Leaf(PcpAtomName.FromAscii("ip"), PcpWireValueCodec.EncodeLegacyIpv4(IPAddress.Parse("8.8.8.8"))),
         PcpAtom.Leaf(PcpKnownAtomNames.HeloPort, PcpWireValueCodec.EncodeUInt16(7144)),

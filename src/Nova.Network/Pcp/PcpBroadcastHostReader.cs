@@ -51,9 +51,12 @@ internal static class PcpBroadcastHostReader
         Guid? Id(string name) => metadata.TryGetValue(name, out var field) && field.Content.Length == 16
             ? PcpWireValueCodec.DecodeGuid(field.Content.Span) : null;
         byte? Byte(string name) => metadata.TryGetValue(name, out var field) && field.Content.Length == 1 ? field.Content.Span[0] : null;
-        if (Id("cid") != channel || Id("from") is not { } from || from == Guid.Empty || from == local ||
+        var hasEnvelopeCid = metadata.ContainsKey("cid");
+        if ((hasEnvelopeCid ? Id("cid") != channel : hosts.Count == 0) ||
+            Id("from") is not { } from || from == Guid.Empty || from == local ||
             metadata.ContainsKey("dest") && Id("dest") != local || Byte("ttl") is not (> 0 and <= 32) ||
-            Byte("hops") is not (<= 31) || Byte("ttl") + Byte("hops") > 32 || Byte("grp") is not (> 0 and <= 7)) return [];
+            Byte("hops") is not (<= 31) || Byte("ttl") + Byte("hops") > 32 ||
+            Byte("grp") is not ((> 0 and <= 7) or 0xFF)) return [];
         return hosts.AsReadOnly();
     }
 

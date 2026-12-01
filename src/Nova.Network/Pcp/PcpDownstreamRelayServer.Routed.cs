@@ -27,7 +27,10 @@ public sealed partial class PcpDownstreamRelayServer
             _acceptedConnectionCount = checked(_acceptedConnectionCount + 1);
             _activeConnectionCount = checked(_activeConnectionCount + 1);
         }
-        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _stopSource.Token);
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(
+            cancellationToken,
+            _stopSource.Token,
+            entry.RecoveryStop.Token);
         PcpDownstreamChildSession? session = null;
         PcpDownstreamChildResult? result = null;
         var failed = false;
@@ -61,6 +64,7 @@ public sealed partial class PcpDownstreamRelayServer
                 finally
                 {
                     CompleteSessionEntry(entry, result, failed);
+                    entry.RecoveryStop.Dispose();
                     completion.TrySetResult();
                 }
             }

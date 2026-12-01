@@ -13,12 +13,13 @@ internal sealed record PcpRelayPeerIdentity(Guid? SessionId, PcpRelayHostEndpoin
 internal sealed partial class PcpPeerDirectory : IDisposable
 {
     internal const int MaximumCandidates = 256;
-    internal static readonly TimeSpan Lifetime = TimeSpan.FromSeconds(120);
+    internal static readonly TimeSpan Lifetime = TimeSpan.FromMinutes(15);
     private readonly object _gate = new();
     private readonly TimeProvider _clock;
     private readonly List<PcpPeerObservation> _entries = [];
     private readonly Dictionary<long, PcpRelayPeerIdentity> _downstreams = [];
     private PcpRelayHostEndpoint? _localEndpoint;
+    private Guid? _advertisedSessionId;
     private bool _retired;
     private long _window;
     private int _updates;
@@ -44,7 +45,12 @@ internal sealed partial class PcpPeerDirectory : IDisposable
         lock (_gate) { if (!_retired) _localEndpoint = endpoint; }
     }
 
-    internal bool Observe(PcpRelayHostCandidate host, PcpPeerSource source)
+    internal void SetAdvertisedSessionId(Guid? sessionId)
+    {
+        lock (_gate) { if (!_retired) _advertisedSessionId = sessionId == Guid.Empty ? null : sessionId; }
+    }
+
+    internal bool Observe(PcpRelayHostCandidate host, PcpPeerSource source, bool recordReport = true)
     {
         lock (_gate)
         {
@@ -55,7 +61,10 @@ internal sealed partial class PcpPeerDirectory : IDisposable
             // Bound work as well as retained state, including rejected observations.
             if (_updates++ >= 64) { _updates = 64; return false; }
             Prune(now);
-            ObserveReportCore(host, source, false, now);
+            if (recordReport)
+            {
+                ObserveReportCore(host, source, false, now);
+            }
             if (!Eligible(host) || Excluded(host, null)) return false;
             var matches = _entries.Where(e => e.Host.GlobalEndpoint == host.GlobalEndpoint ||
                 host.PeerSessionId is { } sid && e.Host.PeerSessionId == sid).ToArray();
@@ -98,9 +107,11 @@ internal sealed partial class PcpPeerDirectory : IDisposable
         lock (_gate)
         {
             if (_retired) return;
+            var now = _clock.GetTimestamp();
             for (var i = 0; i < _entries.Count; i++)
                 if (_entries[i].Host.GlobalEndpoint == endpoint)
-                    _entries[i] = _entries[i] with { LastMediaReceived = _clock.GetTimestamp() };
+                    _entries[i] = _entries[i] with { ObservedAt = now, LastMediaReceived = now };
+            RefreshReportForEndpointLocked(endpoint, now);
         }
     }
 
@@ -151,7 +162,9 @@ internal sealed partial class PcpPeerDirectory : IDisposable
             new(endpoint, PcpRelayRedirectEndpointRole.Global), 0).IsEligible;
 
     private bool Excluded(PcpRelayHostCandidate host, PcpRelayPeerIdentity? requester) =>
-        host.PeerSessionId == LocalSessionId || host.GlobalEndpoint == _localEndpoint ||
+        host.PeerSessionId == LocalSessionId ||
+        _advertisedSessionId is { } advertised && host.PeerSessionId == advertised ||
+        host.GlobalEndpoint == _localEndpoint ||
         _localEndpoint is not null && host.UpstreamEndpoint == _localEndpoint ||
         requester is not null && Matches(host, requester) ||
         _downstreams.Values.Any(peer => Matches(host, peer));

@@ -14,7 +14,7 @@ internal sealed class GenesisGuiNextConnectionSettingsWindow : IGenesisGuiNextCo
     internal static readonly string[] FieldLabels =
         ["ポート番号", "合計(IPv4) kbps", "合計(IPv6) kbps（未対応）", "合計リレー数", "チャンネル毎(配信時)", "チャンネル毎(視聴時)"];
     private const uint Command = 0x0111, Close = 0x0010, NcDestroy = 0x0082, DpiChanged = 0x02E0, SaveCompleted = 0x8001, CloseRequested = 0x8002;
-    private const int Ipv6Id = 1010, WanId = 1011, SaveId = 1020, CloseId = 1021, RuntimeId = 1022, StatusId = 1023, StartupId = 1024;
+    private const int Ipv6Id = 1010, WanId = 1011, SmartRelayId = 1012, SaveId = 1020, CloseId = 1021, RuntimeId = 1022, StatusId = 1023, StartupId = 1024;
     private const uint ChildVisible = 0x50000000, TabStop = 0x00010000;
     private static readonly ConcurrentDictionary<nint, WindowState> States = new();
     private static readonly Win32WindowProcedure Procedure = ProcessMessage;
@@ -178,6 +178,7 @@ internal sealed class GenesisGuiNextConnectionSettingsWindow : IGenesisGuiNextCo
                 !Add("EDIT", string.Empty, 1000, 250, 92, 140, 26, TabStop | 0x0080) ||
                 !Add("BUTTON", "IPv6を使う（未対応）", Ipv6Id, 420, 92, 180, 28, TabStop | 3) ||
                 !Add("BUTTON", "WAN Relayを公開", WanId, 420, 168, 210, 28, TabStop | 3) ||
+                !Add("BUTTON", "スマートリレー自動復旧", SmartRelayId, 420, 202, 210, 28, TabStop | 3) ||
                 !Add("STATIC", "最大上り帯域", 0, 16, 138, 652, 22)) return false;
             for (var index = 1; index < FieldLabels.Length; index++)
             {
@@ -202,6 +203,7 @@ internal sealed class GenesisGuiNextConnectionSettingsWindow : IGenesisGuiNextCo
             for (var i = 0; i < texts.Length; i++) SetText(1000 + i, texts[i]);
             _ = SendMessageW(GetDlgItem(window, Ipv6Id), 0x00f1, input.UseIpv6 ? 1u : 0u, 0);
             _ = SendMessageW(GetDlgItem(window, WanId), 0x00f1, input.WanRelayEnabled ? 1u : 0u, 0);
+            _ = SendMessageW(GetDlgItem(window, SmartRelayId), 0x00f1, input.SmartRelayRecoveryEnabled ? 1u : 0u, 0);
             SetText(StatusId, _editor.Status);
             RefreshStartupNotice();
             _ = EnableWindow(GetDlgItem(window, Ipv6Id), false);
@@ -220,7 +222,8 @@ internal sealed class GenesisGuiNextConnectionSettingsWindow : IGenesisGuiNextCo
             if (id != SaveId || _saving) return;
             _editor.Input = new(GetText(1000), SendMessageW(GetDlgItem(window, Ipv6Id), 0x00f0, 0, 0) == 1,
                 GetText(1001), GetText(1002), GetText(1003), GetText(1004), GetText(1005),
-                SendMessageW(GetDlgItem(window, WanId), 0x00f0, 0, 0) == 1);
+                SendMessageW(GetDlgItem(window, WanId), 0x00f0, 0, 0) == 1,
+                SendMessageW(GetDlgItem(window, SmartRelayId), 0x00f0, 0, 0) == 1);
             _saving = true;
             EnableInputs(false);
             SetText(StatusId, "保存しています...");
@@ -256,6 +259,7 @@ internal sealed class GenesisGuiNextConnectionSettingsWindow : IGenesisGuiNextCo
             for (var i = 0; i < FieldLabels.Length; i++) _ = EnableWindow(GetDlgItem(window, 1000 + i), i != 2 && enabled);
             _ = EnableWindow(GetDlgItem(window, Ipv6Id), false);
             _ = EnableWindow(GetDlgItem(window, WanId), enabled);
+            _ = EnableWindow(GetDlgItem(window, SmartRelayId), enabled);
             _ = EnableWindow(GetDlgItem(window, SaveId), enabled);
         }
 

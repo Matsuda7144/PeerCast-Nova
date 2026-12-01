@@ -85,13 +85,14 @@ public sealed partial class PcpDownstreamRelayServer : IAsyncDisposable
 
     internal async Task WaitForRecoveryCleanupAsync(TimeSpan timeout, TimeProvider clock, CancellationToken token)
     {
-        Task[] sessions;
-        lock (_gate) sessions = _sessions.Select(e => e.Task ?? Task.CompletedTask).ToArray();
+        SessionEntry[] entries;
+        lock (_gate) entries = [.. _sessions];
+        foreach (var entry in entries) CancelBestEffort(entry.RecoveryStop);
+        var sessions = entries.Select(e => e.Task ?? Task.CompletedTask).ToArray();
         await Task.WhenAll(sessions).WaitAsync(timeout, clock, token).ConfigureAwait(false);
         await WaitForAdmissionCleanupAsync(token).WaitAsync(timeout, clock, token).ConfigureAwait(false);
         var snapshot = Snapshot;
-        if (snapshot.CleanupIncompleteCount != 0 || snapshot.InternalFailureCount != 0 ||
-            snapshot.AdmissionCleanupFailedCount != 0)
+        if (snapshot.CleanupIncompleteCount != 0 || snapshot.AdmissionCleanupFailedCount != 0)
             throw new IOException("Downstream transport/admission cleanup could not be confirmed.");
     }
 
@@ -793,8 +794,11 @@ public sealed partial class PcpDownstreamRelayServer : IAsyncDisposable
                 traffic: TrafficScope,
                 isPushSession: entry.PushTarget is not null);
             lock (_gate) entry.Session = session;
+            using var sessionLifetime = CancellationTokenSource.CreateLinkedTokenSource(
+                cancellationToken,
+                entry.RecoveryStop.Token);
             result = await session.RunAsync(
-                cancellationToken).ConfigureAwait(false);
+                sessionLifetime.Token).ConfigureAwait(false);
         }
         catch (Exception)
         {
@@ -820,6 +824,7 @@ public sealed partial class PcpDownstreamRelayServer : IAsyncDisposable
             if (entry.WanLease is { } lease) TrackAdmissionCleanup(ReleaseWanAfterCleanupAsync(lease, entry.Connection.CleanupCompletion,
                 session?.AdmissionCleanupCompletion));
             CompleteSessionEntry(entry, result, internalFailure);
+            entry.RecoveryStop.Dispose();
         }
     }
 
@@ -983,6 +988,7 @@ public sealed partial class PcpDownstreamRelayServer : IAsyncDisposable
 
         public TcpTransportConnection Connection { get; }
         public Guid ChildInstanceId { get; } = Guid.NewGuid();
+        public CancellationTokenSource RecoveryStop { get; } = new();
         public PendingDisconnect? Disconnect { get; set; }
         public bool CleanupConfirmed { get; set; }
 

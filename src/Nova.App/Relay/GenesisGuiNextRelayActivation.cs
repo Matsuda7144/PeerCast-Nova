@@ -77,7 +77,16 @@ internal sealed class GenesisGuiNextRelayActivation : IAsyncDisposable
 
     public GenesisGuiNextRelayActivation(GenesisGuiNextPublicChannelComposition channels, PcpSmartRelayOptions? smartRelay = null)
         : this((channel, token) => channels.PrepareViewingAsync(channel, new(IPAddress.Loopback, 0),
-            new PcpRelayCoordinatorOptions { UpstreamSession = new() { MaxReconnectAttempts = 0, SmartRelay = smartRelay } }, token),
+            new PcpRelayCoordinatorOptions
+            {
+                UpstreamSession = new()
+                {
+                    MaxReconnectAttempts = 0,
+                    SmartRelay = smartRelay ?? channels.SmartRelayRecoveryOptions,
+                    AdvertisedListenPort = channels.AdvertisedPublicPort,
+                    AdvertisedSessionId = channels.AdvertisedPublicSessionId,
+                },
+            }, token),
             readinessTimeout: smartRelay is null ? null : Timeout.InfiniteTimeSpan)
     {
         _publicStatus = () => channels.PublicStatusText;

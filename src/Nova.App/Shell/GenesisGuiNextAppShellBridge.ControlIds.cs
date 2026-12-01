@@ -37,6 +37,7 @@ internal sealed partial class GenesisGuiNextAppShellBridge
     internal const int ConnectionAutoMappingId = 1216;
     internal const int ConnectionWanId = 1217;
     internal const int ConnectionPortCheckId = 1218;
+    internal const int ConnectionSmartRelayId = 1219;
     internal const int YpInputId = 1220;
     internal const int YpListId = 1230;
     internal const int YpEnabledId = 1231;

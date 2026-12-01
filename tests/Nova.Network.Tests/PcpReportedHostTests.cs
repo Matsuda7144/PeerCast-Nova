@@ -194,11 +194,13 @@ public sealed class PcpReportedHostTests
                     16,
                     "PeerCastNova/Test",
                     PcpHeloCodec.LegacyServantVersion,
-                    AdvertisedListenPort: 17144),
+                    AdvertisedListenPort: 17144,
+                    AdvertisedSessionId: new Guid("11111111-2222-3333-4444-555555555555")),
                 timeout.Token);
             Assert.Equal(200, result.HttpStatusCode);
             var helo = await heloReceived.Task.WaitAsync(timeout.Token);
             Assert.Equal((ushort)17144, helo.OpenPort);
+            Assert.Equal(new Guid("11111111-2222-3333-4444-555555555555"), helo.SessionId);
         }
         finally
         {
@@ -206,5 +208,28 @@ public sealed class PcpReportedHostTests
         }
 
         await serverTask.WaitAsync(timeout.Token);
+    }
+
+    [Fact]
+    public void BroadcastGroupAllAndHostScopedCidRemainAcceptedForRelayDiscovery()
+    {
+        var cid = PcpPeerDirectoryTests.Channel;
+        var owner = PcpPeerDirectoryTests.Owner;
+
+        // grp = 0xFF (PCP_BCST_GROUP_ALL)
+        var groupAllFields = Broadcast(cid, Host(cid)).Children.ToList();
+        groupAllFields.RemoveAll(f => f.Name.ToString() == "grp");
+        groupAllFields.Add(Field("grp", [0xFF]));
+        var groupAllAtom = PcpAtom.Parent(PcpBroadcastHostReader.Broadcast, groupAllFields);
+        var groupAllHost = Assert.Single(PcpBroadcastHostReader.Read(groupAllAtom, cid, owner));
+        Assert.Equal(cid, groupAllHost.ChannelId);
+
+        // bcst 直下の cid が省略され、host 子アトム側にのみ cid がある場合
+        var hostOnlyCidFields = Broadcast(cid, Host(cid)).Children
+            .Where(f => f.Name.ToString() != "cid")
+            .ToArray();
+        var hostOnlyCidAtom = PcpAtom.Parent(PcpBroadcastHostReader.Broadcast, hostOnlyCidFields);
+        var hostOnlyCid = Assert.Single(PcpBroadcastHostReader.Read(hostOnlyCidAtom, cid, owner));
+        Assert.Equal(cid, hostOnlyCid.ChannelId);
     }
 }

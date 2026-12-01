@@ -10,6 +10,7 @@ internal sealed record GenesisGuiNextConnectionPreferences
     public int ListenPort { get; init; } = new NovaOptions().ListenPort;
     public bool UseIpv6 { get; init; }
     public bool WanRelayEnabled { get; init; }
+    public bool SmartRelayRecoveryEnabled { get; init; }
     public int? TotalUpstreamIpv4Kbps { get; init; }
     public int? TotalUpstreamIpv6Kbps { get; init; }
     public int? MaxRelaysTotal { get; init; }
@@ -38,13 +39,14 @@ internal sealed record GenesisGuiNextConnectionInput(
     string MaxRelaysTotal,
     string MaxRelaysPerBroadcastChannel,
     string MaxRelaysPerViewingChannel,
-    bool WanRelayEnabled = false)
+    bool WanRelayEnabled = false,
+    bool SmartRelayRecoveryEnabled = false)
 {
     internal static GenesisGuiNextConnectionInput From(GenesisGuiNextConnectionPreferences value) => new(
         value.ListenPort.ToString(CultureInfo.InvariantCulture), value.UseIpv6,
         Format(value.TotalUpstreamIpv4Kbps), Format(value.TotalUpstreamIpv6Kbps),
         Format(value.MaxRelaysTotal), Format(value.MaxRelaysPerBroadcastChannel),
-        Format(value.MaxRelaysPerViewingChannel), value.WanRelayEnabled);
+        Format(value.MaxRelaysPerViewingChannel), value.WanRelayEnabled, value.SmartRelayRecoveryEnabled);
 
     private static string Format(int? value) => value?.ToString(CultureInfo.InvariantCulture) ?? string.Empty;
 
@@ -80,6 +82,7 @@ internal sealed record GenesisGuiNextConnectionInput(
             ListenPort = port,
             UseIpv6 = UseIpv6,
             WanRelayEnabled = WanRelayEnabled,
+            SmartRelayRecoveryEnabled = SmartRelayRecoveryEnabled,
             TotalUpstreamIpv4Kbps = limits[0],
             TotalUpstreamIpv6Kbps = limits[1],
             MaxRelaysTotal = limits[2],

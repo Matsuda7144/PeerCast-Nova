@@ -249,7 +249,7 @@ public sealed partial class PcpRelayCoordinator : IAsyncDisposable
                 identity.ChannelId,
                 identity.SessionId,
                 consumer);
-            if (!_fanout.TryAddChild(sink, out childRegistration) ||
+            if (!_fanout.TryAddChild(sink, out childRegistration, surviveRecovery: true) ||
                 childRegistration is null)
             {
                 return null;
