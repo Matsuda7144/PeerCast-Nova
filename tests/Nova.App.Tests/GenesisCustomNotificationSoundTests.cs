@@ -287,6 +287,52 @@ public sealed class GenesisCustomNotificationSoundTests : IDisposable
         }
     }
 
+    [Fact]
+    public async Task MediaFoundationPlayerStartsStreamsAndStopsOnSameThreadWithoutCrashing()
+    {
+        var emptyPath = Path.Combine(_root, "empty.mp3");
+        File.WriteAllBytes(emptyPath, []);
+        Assert.False(WindowsMediaFoundationNotificationSoundPlayer.TryStartPlayback(emptyPath, out _));
+
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        // 0.2 秒間の無音 16-bit PCM WAV (8000 Hz, mono) を生成して実スレッド再生・停止を検証する。
+        var wavPath = Path.Combine(_root, "silence.wav");
+        const int sampleRate = 8000;
+        const int dataBytes = sampleRate / 5 * 2;
+        using (var fs = File.Create(wavPath))
+        using (var bw = new BinaryWriter(fs))
+        {
+            bw.Write("RIFF"u8);
+            bw.Write(36 + dataBytes);
+            bw.Write("WAVE"u8);
+            bw.Write("fmt "u8);
+            bw.Write(16);
+            bw.Write((short)1);
+            bw.Write((short)1);
+            bw.Write(sampleRate);
+            bw.Write(sampleRate * 2);
+            bw.Write((short)2);
+            bw.Write((short)16);
+            bw.Write("data"u8);
+            bw.Write(dataBytes);
+            bw.Write(new byte[dataBytes]);
+        }
+
+        var started = WindowsMediaFoundationNotificationSoundPlayer.TryStartPlayback(wavPath, out var diagnostic);
+        if (!started && diagnostic is not null && diagnostic.StartsWith("waveOutOpen=", StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        Assert.True(started, $"Media Foundation playback failed: {diagnostic}");
+        await Task.Delay(100);
+        WindowsMediaFoundationNotificationSoundPlayer.Stop();
+    }
+
     private sealed class RecordingCustomSoundPlayer : IGenesisSystemNotificationSoundPlayer
     {
         public List<string?> PlayedPaths { get; } = [];

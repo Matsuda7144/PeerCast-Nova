@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
+using PeerCast.Nova.Foundation.Logging;
 
 using static PeerCast.Nova.App.Win32NativeMethods;
 
@@ -40,175 +41,248 @@ internal static class WindowsMediaFoundationNotificationSoundPlayer
 
         Stop();
 
-        var mfStarted = false;
-        nint readerPtr = 0;
-        IMFSourceReader? reader = null;
-        nint waveOut = 0;
-        ManualResetEvent? waveEvent = null;
-        CancellationTokenSource? cts = null;
-        var started = false;
-
-        try
+        using var initDone = new ManualResetEventSlim(false);
+        var initSucceeded = false;
+        string? initDiagnostic = null;
+        var cts = new CancellationTokenSource();
+        var waveEvent = new ManualResetEvent(false);
+        var session = new ActiveSession(() =>
         {
-            var hr = MFStartup(MfApiVersion, 0);
-            if (hr < 0)
+            try
             {
-                diagnostic = $"MFStartup=0x{hr:X8}";
-                return false;
+                cts.Cancel();
             }
-
-            mfStarted = true;
-            hr = MFCreateSourceReaderFromURL(fullPath, 0, out readerPtr);
-            if (hr < 0 || readerPtr == 0)
+            catch (ObjectDisposedException)
             {
-                diagnostic = $"MFCreateSourceReaderFromURL=0x{hr:X8}";
-                return false;
-            }
-
-            reader = (IMFSourceReader)Marshal.GetObjectForIUnknown(readerPtr);
-            _ = reader.SetStreamSelection(MfSourceReaderAllStreams, false);
-            hr = reader.SetStreamSelection(MfSourceReaderFirstAudioStream, true);
-            if (hr < 0)
-            {
-                diagnostic = $"SetStreamSelection=0x{hr:X8}";
-                return false;
-            }
-
-            hr = MFCreateMediaType(out var requestTypePtr);
-            if (hr < 0 || requestTypePtr == 0)
-            {
-                diagnostic = $"MFCreateMediaType=0x{hr:X8}";
-                return false;
             }
 
             try
             {
-                var attrs = (IMFAttributes)Marshal.GetObjectForIUnknown(requestTypePtr);
+                _ = waveEvent.Set();
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+        });
+
+        lock (SessionGate)
+        {
+            _currentSession?.Cancel();
+            _currentSession = session;
+        }
+
+        void CompleteInit(bool succeeded, string? error)
+        {
+            initSucceeded = succeeded;
+            initDiagnostic = error;
+            try
+            {
+                initDone.Set();
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+        }
+
+        var worker = new Thread(() =>
+        {
+            if (!OperatingSystem.IsWindows())
+            {
+                CompleteInit(false, "UnsupportedPlatform");
+                waveEvent.Dispose();
+                cts.Dispose();
+                return;
+            }
+
+            var mfStarted = false;
+            nint readerPtr = 0;
+            IMFSourceReader? reader = null;
+            nint waveOut = 0;
+            var signaledInit = false;
+
+            try
+            {
+                var hr = MFStartup(MfApiVersion, 0);
+                if (hr < 0)
+                {
+                    CompleteInit(false, $"MFStartup=0x{hr:X8}");
+                    signaledInit = true;
+                    return;
+                }
+
+                mfStarted = true;
+                hr = MFCreateSourceReaderFromURL(fullPath, 0, out readerPtr);
+                if (hr < 0 || readerPtr == 0)
+                {
+                    CompleteInit(false, $"MFCreateSourceReaderFromURL=0x{hr:X8}");
+                    signaledInit = true;
+                    return;
+                }
+
+                reader = (IMFSourceReader)Marshal.GetObjectForIUnknown(readerPtr);
+                _ = reader.SetStreamSelection(MfSourceReaderAllStreams, false);
+                hr = reader.SetStreamSelection(MfSourceReaderFirstAudioStream, true);
+                if (hr < 0)
+                {
+                    CompleteInit(false, $"SetStreamSelection=0x{hr:X8}");
+                    signaledInit = true;
+                    return;
+                }
+
+                hr = MFCreateMediaType(out var requestTypePtr);
+                if (hr < 0 || requestTypePtr == 0)
+                {
+                    CompleteInit(false, $"MFCreateMediaType=0x{hr:X8}");
+                    signaledInit = true;
+                    return;
+                }
+
                 try
                 {
-                    var majorKey = MfMtMajorType;
-                    var audioType = MfMediaTypeAudio;
-                    var subKey = MfMtSubtype;
-                    var pcmType = MfAudioFormatPcm;
-                    _ = attrs.SetGUID(ref majorKey, ref audioType);
-                    _ = attrs.SetGUID(ref subKey, ref pcmType);
+                    var attrs = (IMFAttributes)Marshal.GetObjectForIUnknown(requestTypePtr);
+                    try
+                    {
+                        var majorKey = MfMtMajorType;
+                        var audioType = MfMediaTypeAudio;
+                        var subKey = MfMtSubtype;
+                        var pcmType = MfAudioFormatPcm;
+                        _ = attrs.SetGUID(ref majorKey, ref audioType);
+                        _ = attrs.SetGUID(ref subKey, ref pcmType);
+                    }
+                    finally
+                    {
+                        if (Marshal.IsComObject(attrs))
+                        {
+                            _ = Marshal.FinalReleaseComObject(attrs);
+                        }
+                    }
+
+                    hr = reader.SetCurrentMediaType(MfSourceReaderFirstAudioStream, 0, requestTypePtr);
+                    if (hr < 0)
+                    {
+                        CompleteInit(false, $"SetCurrentMediaType=0x{hr:X8}");
+                        signaledInit = true;
+                        return;
+                    }
                 }
                 finally
                 {
-                    if (Marshal.IsComObject(attrs))
+                    _ = Marshal.Release(requestTypePtr);
+                }
+
+                hr = reader.GetCurrentMediaType(MfSourceReaderFirstAudioStream, out var actualTypePtr);
+                if (hr < 0 || actualTypePtr == 0)
+                {
+                    CompleteInit(false, $"GetCurrentMediaType=0x{hr:X8}");
+                    signaledInit = true;
+                    return;
+                }
+
+                nint wfPtr = 0;
+                try
+                {
+                    hr = MFCreateWaveFormatExFromMFMediaType(actualTypePtr, out wfPtr, out _, 0);
+                    if (hr < 0 || wfPtr == 0)
                     {
-                        _ = Marshal.FinalReleaseComObject(attrs);
+                        CompleteInit(false, $"MFCreateWaveFormatExFromMFMediaType=0x{hr:X8}");
+                        signaledInit = true;
+                        return;
+                    }
+                }
+                finally
+                {
+                    _ = Marshal.Release(actualTypePtr);
+                }
+
+                uint openResult;
+                try
+                {
+                    openResult = waveOutOpen(
+                        out waveOut,
+                        WaveMapper,
+                        wfPtr,
+                        waveEvent.SafeWaitHandle.DangerousGetHandle(),
+                        0,
+                        CallbackEvent);
+                }
+                finally
+                {
+                    CoTaskMemFree(wfPtr);
+                }
+
+                if (openResult != 0 || waveOut == 0)
+                {
+                    CompleteInit(false, $"waveOutOpen={openResult}");
+                    signaledInit = true;
+                    return;
+                }
+
+                CompleteInit(true, null);
+                signaledInit = true;
+
+                if (!cts.IsCancellationRequested)
+                {
+                    StreamLoop(session, reader, readerPtr, waveOut, waveEvent, cts);
+                    // StreamLoop 内の finally がすべてのリソースを解放する。
+                    reader = null;
+                    readerPtr = 0;
+                    waveOut = 0;
+                    mfStarted = false;
+                }
+            }
+            catch (Exception exception)
+            {
+                FileNovaLogger.Default.Log(LogLevel.Warning, "Media Foundation notification sound playback failed.", exception);
+                if (!signaledInit)
+                {
+                    CompleteInit(false, exception.GetType().Name);
+                }
+            }
+            finally
+            {
+                lock (SessionGate)
+                {
+                    if (ReferenceEquals(_currentSession, session))
+                    {
+                        _currentSession = null;
                     }
                 }
 
-                hr = reader.SetCurrentMediaType(MfSourceReaderFirstAudioStream, 0, requestTypePtr);
-                if (hr < 0)
+                if (mfStarted || reader is not null || readerPtr != 0 || waveOut != 0)
                 {
-                    diagnostic = $"SetCurrentMediaType=0x{hr:X8}";
-                    return false;
+                    CleanupPlaybackResources(waveOut, slots: null, reader, readerPtr, mfStarted, waveEvent, cts);
                 }
             }
-            finally
-            {
-                _ = Marshal.Release(requestTypePtr);
-            }
-
-            hr = reader.GetCurrentMediaType(MfSourceReaderFirstAudioStream, out var actualTypePtr);
-            if (hr < 0 || actualTypePtr == 0)
-            {
-                diagnostic = $"GetCurrentMediaType=0x{hr:X8}";
-                return false;
-            }
-
-            nint wfPtr = 0;
-            try
-            {
-                hr = MFCreateWaveFormatExFromMFMediaType(actualTypePtr, out wfPtr, out _, 0);
-                if (hr < 0 || wfPtr == 0)
-                {
-                    diagnostic = $"MFCreateWaveFormatExFromMFMediaType=0x{hr:X8}";
-                    return false;
-                }
-            }
-            finally
-            {
-                _ = Marshal.Release(actualTypePtr);
-            }
-
-            waveEvent = new ManualResetEvent(false);
-            cts = new CancellationTokenSource();
-            uint openResult;
-            try
-            {
-                openResult = waveOutOpen(
-                    out waveOut,
-                    WaveMapper,
-                    wfPtr,
-                    waveEvent.SafeWaitHandle.DangerousGetHandle(),
-                    0,
-                    CallbackEvent);
-            }
-            finally
-            {
-                CoTaskMemFree(wfPtr);
-            }
-
-            if (openResult != 0 || waveOut == 0)
-            {
-                diagnostic = $"waveOutOpen={openResult}";
-                return false;
-            }
-
-            var capturedCts = cts;
-            var capturedEvent = waveEvent;
-            var session = new ActiveSession(() =>
-            {
-                try
-                {
-                    capturedCts.Cancel();
-                }
-                catch (ObjectDisposedException)
-                {
-                }
-
-                try
-                {
-                    _ = capturedEvent.Set();
-                }
-                catch (ObjectDisposedException)
-                {
-                }
-            });
-
-            lock (SessionGate)
-            {
-                _currentSession?.Cancel();
-                _currentSession = session;
-            }
-
-            var worker = new Thread(() =>
-                StreamLoop(session, reader, readerPtr, waveOut, capturedEvent, capturedCts))
-            {
-                IsBackground = true,
-                Name = "PeerCastNova.MediaFoundationNotificationSound",
-            };
-            worker.SetApartmentState(ApartmentState.STA);
-            worker.Start();
-            started = true;
-            return true;
-        }
-        catch (Exception exception)
+        })
         {
-            diagnostic = exception.GetType().Name;
+            IsBackground = true,
+            Name = "PeerCastNova.MediaFoundationNotificationSound",
+        };
+        worker.SetApartmentState(ApartmentState.STA);
+        worker.Start();
+
+        if (!initDone.Wait(TimeSpan.FromSeconds(5)))
+        {
+            session.Cancel();
+            diagnostic = "InitializationTimeout";
             return false;
         }
-        finally
+
+        diagnostic = initDiagnostic;
+        if (!initSucceeded)
         {
-            if (!started)
+            lock (SessionGate)
             {
-                CleanupPlaybackResources(waveOut, slots: null, reader, readerPtr, mfStarted, waveEvent, cts);
+                if (ReferenceEquals(_currentSession, session))
+                {
+                    _currentSession = null;
+                }
             }
+
+            return false;
         }
+
+        return true;
     }
 
     internal static void Stop()
