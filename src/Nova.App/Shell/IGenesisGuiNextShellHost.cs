@@ -64,4 +64,5 @@ internal interface IGenesisGuiNextShellHost
     bool DrawYellowPageItem(Win32DrawItem draw);
     string ReadControlText(nint control);
     void PaintTopInputFrame(nint window);
+    void RequestCatalogRefresh();
 }

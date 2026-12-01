@@ -147,6 +147,33 @@ public sealed class PeerCastIndexChannelCatalogParserTests
     }
 
     [Fact]
+    public void TrackerWithoutPortDefaultsToPeerCastPort7144AndIsPlayable()
+    {
+        var rowTrackerWithoutPort = BuildRow(
+            name: "No Port Row",
+            channelId: "0123456789ABCDEF0123456789ABCDEF",
+            tracker: "203.0.113.10");
+        var fallbackWithoutPort = BuildRow(
+            name: "Fallback Without Port",
+            channelId: "ABCDEF0123456789ABCDEF0123456789",
+            tracker: string.Empty);
+
+        var snapshot = PeerCastIndexChannelCatalogParser.Parse(
+            $"{rowTrackerWithoutPort}\n{fallbackWithoutPort}\n",
+            new Uri("pcp://root.p-at.net/"));
+
+        Assert.Equal(2, snapshot.Channels.Count);
+        Assert.Equal(
+            "pcp://203.0.113.10:7144/channel/0123456789ABCDEF0123456789ABCDEF",
+            snapshot.Channels[0].Source);
+        Assert.Equal(
+            "pcp://root.p-at.net:7144/channel/ABCDEF0123456789ABCDEF0123456789",
+            snapshot.Channels[1].Source);
+        Assert.True(DailyPcpPlaybackSourceParser.TryParse(snapshot.Channels[0].Source, out _));
+        Assert.True(DailyPcpPlaybackSourceParser.TryParse(snapshot.Channels[1].Source, out _));
+    }
+
+    [Fact]
     public void InvalidFallbackTrackerIsRejectedBeforeParsing()
     {
         var invalidTracker = new Uri("http://bayonet.ddo.jp/sp/");

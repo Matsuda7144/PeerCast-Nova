@@ -325,7 +325,10 @@ internal sealed partial class GenesisIntegratedSettingsController
             }
             else
             {
-                _ = _ypPage!.Save();
+                if (_ypPage!.Save())
+                {
+                    _host.RequestCatalogRefresh();
+                }
             }
         }
         else if (YellowPagesCategory && id == YpNewId && control == _ypNew)
@@ -334,14 +337,18 @@ internal sealed partial class GenesisIntegratedSettingsController
         }
         else if (YellowPagesCategory && id == YpToggleId && control == _ypToggle)
         {
-            _ = _ypPage!.Toggle();
+            if (_ypPage!.Toggle())
+            {
+                _host.RequestCatalogRefresh();
+            }
         }
         else if (YellowPagesCategory && id == YpRemoveId && control == _ypRemove)
         {
             if (_ypPage!.DeletionTarget is { } target &&
-                MessageBoxW(_host.Owner, $"YP「{target.Name}」（ID: {target.Id}）を削除しますか？", "YP削除の確認", 0x24) == 6)
+                MessageBoxW(_host.Owner, $"YP「{target.Name}」（ID: {target.Id}）を削除しますか？", "YP削除の確認", 0x24) == 6 &&
+                _ypPage.Remove(target))
             {
-                _ = _ypPage.Remove(target);
+                _host.RequestCatalogRefresh();
             }
         }
         else

@@ -50,7 +50,7 @@ public sealed class SystemPeerCastIndexChannelCatalogIntegrationTests
 
             AssertProjectedChannel(snapshot, channelId);
             Assert.Contains(
-                "GET /sp/index.txt HTTP/1.0\r\n",
+                "GET /sp/index.txt HTTP/1.1\r\n",
                 request,
                 StringComparison.Ordinal);
         }

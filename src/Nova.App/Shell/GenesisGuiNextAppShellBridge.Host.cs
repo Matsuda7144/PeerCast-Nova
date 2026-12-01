@@ -93,5 +93,7 @@ internal sealed partial class GenesisGuiNextAppShellBridge
         bool IGenesisGuiNextShellHost.DrawYellowPageItem(Win32DrawItem draw) => DrawYellowPageItem(draw);
         string IGenesisGuiNextShellHost.ReadControlText(nint control) => ReadCardControlText(control);
         void IGenesisGuiNextShellHost.PaintTopInputFrame(nint window) => PaintTopInputFrame(window);
+        void IGenesisGuiNextShellHost.RequestCatalogRefresh() =>
+            _ = GenesisChannelRefreshButtonBridge.TryRefreshForOwner(_owner);
     }
 }

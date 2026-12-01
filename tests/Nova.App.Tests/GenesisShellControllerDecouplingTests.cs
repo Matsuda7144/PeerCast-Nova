@@ -201,5 +201,6 @@ public sealed class GenesisShellControllerDecouplingTests
         public bool DrawYellowPageItem(Win32DrawItem draw) => false;
         public string ReadControlText(nint control) => string.Empty;
         public void PaintTopInputFrame(nint window) { }
+        public void RequestCatalogRefresh() { }
     }
 }
