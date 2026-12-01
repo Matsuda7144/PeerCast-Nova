@@ -63,6 +63,15 @@ public sealed partial class SmartRelayWanTests
         Assert.Equal(test.Host.PingSessionId, test.Base.Channels.AdvertisedPublicSessionId);
         Assert.Equal(GenesisSharedPublicRelayState.Listening, test.Host.Snapshot.State);
         Assert.Equal(new[] { test.Port }, test.Manager.ReadState().RegisteredInternalPorts);
+
+        // WAN Relay を一度 OFF にしてから同じポートで再度 ON に戻しても再開できること。
+        Assert.True((await test.Base.State.Connection.SaveAsync(
+            GenesisGuiNextConnectionInput.From(test.Base.State.Connection.Saved) with { WanRelayEnabled = false })).Saved);
+        Assert.Equal(GenesisSharedPublicRelayState.Disposed, test.Host!.Snapshot.State);
+        Assert.True((await test.Base.State.Connection.SaveAsync(
+            GenesisGuiNextConnectionInput.From(test.Base.State.Connection.Saved) with { WanRelayEnabled = true })).Saved);
+        Assert.NotNull(test.Host);
+        Assert.Equal(GenesisSharedPublicRelayState.Listening, test.Host.Snapshot.State);
     }
 
     [Fact]

@@ -718,7 +718,11 @@ internal sealed class SystemGenesisInteractiveMainWindowSurfaceTarget :
 
             if (ReferenceEquals(_viewModel.PublicChannels, _guiNextState?.PublicChannels))
             {
-                if (_guiNextState is not null) await _guiNextState.RelayActivation.DisposeAsync().ConfigureAwait(false);
+                if (_ownsGuiNextState && _guiNextState is not null)
+                {
+                    await _guiNextState.RelayActivation.DisposeAsync().ConfigureAwait(false);
+                }
+
                 _viewModel.PublicChannels = null;
                 _viewModel.RelayActivation = null;
             }

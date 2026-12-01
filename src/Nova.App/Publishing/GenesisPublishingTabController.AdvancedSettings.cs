@@ -187,12 +187,17 @@ internal sealed partial class GenesisPublishingTabController
             {
                 _publishingAdvancedExpanded = _publishingEditAdvanced = true;
                 var interfaces = _publishingInterfaces.Count > 0 ? _publishingInterfaces : editor.InterfaceChoices();
-                var fallbackListenPort = _host.ViewModel.ConnectionSettings?.Active.ListenPort ?? 7144;
+                var activeConnection = _host.ViewModel.ConnectionSettings?.Active;
+                var fallbackListenPort = activeConnection?.ListenPort ?? 7144;
+                int? reservedSharedRelayPort = activeConnection is { WanRelayEnabled: true, ListenPort: > 0 and <= 65535 }
+                    ? activeConnection.ListenPort
+                    : null;
                 var suggestion = PublishingAdvancedAssist.TryApplyNatSuggestion(
                     editor.Input!,
                     _host.ViewModel.NetworkSettingsAdapter?.ReadSnapshot(),
                     interfaces,
-                    fallbackListenPort);
+                    fallbackListenPort,
+                    reservedSharedRelayPort);
                 if (suggestion.Applied && editor.EditAdvanced(suggestion.UpdatedInput))
                 {
                     InitializeAdvanced();
@@ -373,16 +378,21 @@ internal sealed partial class GenesisPublishingTabController
         var externalAddress = Volatile.Read(ref _pendingExternalProbeAddress);
         var failureMessage = Volatile.Read(ref _pendingExternalProbeMessage);
         var interfaces = _publishingInterfaces.Count > 0 ? _publishingInterfaces : editor.InterfaceChoices();
+        var activeConnection = _host.ViewModel.ConnectionSettings?.Active;
+        int? reservedSharedRelayPort = activeConnection is { WanRelayEnabled: true, ListenPort: > 0 and <= 65535 }
+            ? activeConnection.ListenPort
+            : null;
         var suggestion = PublishingAdvancedAssist.TryApplyExternalAddressSuggestion(
             input,
             externalAddress,
             _host.ViewModel.NetworkSettingsAdapter?.ReadSnapshot(),
             interfaces,
-            _host.ViewModel.ConnectionSettings?.Active.ListenPort ?? 7144,
+            activeConnection?.ListenPort ?? 7144,
             sourceLabel: "YP Tracker",
             failureMessage: string.IsNullOrWhiteSpace(failureMessage)
                 ? "NATおよびYP Trackerから公開IPv4を取得できませんでした。手動で入力してください。"
-                : $"公開IPv4を自動取得できませんでした（{failureMessage}）。");
+                : $"公開IPv4を自動取得できませんでした（{failureMessage}）。",
+            reservedSharedRelayPort: reservedSharedRelayPort);
         if (suggestion.Applied && editor.EditAdvanced(suggestion.UpdatedInput))
         {
             InitializeAdvanced();

@@ -271,10 +271,10 @@ internal sealed class GenesisGuiNextApplicationState : IAsyncDisposable
         Notifications.BindPersistence(TryPersistNotifications);
         YellowPages.BindPersistence(TryPersistYellowPages);
         Playback.BindPersistence(TryPersistPlaybackPreferences);
-        Connection.BindLiveApply(ApplyLiveConnectionSettingsAsync);
+        Connection.BindLiveApplyWithFeedback(ApplyLiveConnectionSettingsAsync);
     }
 
-    private async ValueTask ApplyLiveConnectionSettingsAsync(
+    private async ValueTask<string?> ApplyLiveConnectionSettingsAsync(
         GenesisGuiNextConnectionPreferences next,
         CancellationToken cancellationToken)
     {
@@ -282,7 +282,14 @@ internal sealed class GenesisGuiNextApplicationState : IAsyncDisposable
         Connection.MarkActive(next);
         try
         {
-            await PublicChannels.ApplyLivePublicSettingsAsync(next).ConfigureAwait(false);
+            var applied = await PublicChannels.ApplyLivePublicSettingsAsync(next).ConfigureAwait(false);
+            if (!applied && next.WanRelayEnabled)
+            {
+                return "設定を保存しましたが、" +
+                    (PublicChannels.PublicSnapshot?.Error ?? "WAN Relayの待受を開始できませんでした。ポート設定や他のアプリとの競合を確認してください。");
+            }
+
+            return null;
         }
         catch (Exception exception)
         {
@@ -290,6 +297,8 @@ internal sealed class GenesisGuiNextApplicationState : IAsyncDisposable
                 PeerCast.Nova.Foundation.Logging.LogLevel.Warning,
                 "Failed to apply live public relay settings.",
                 exception);
+            return "設定を保存しましたが、" +
+                (PublicChannels.PublicSnapshot?.Error ?? "WAN Relayの即時反映に失敗しました。ポート設定や他のアプリとの競合を確認してください。");
         }
     }
 

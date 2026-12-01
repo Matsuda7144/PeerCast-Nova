@@ -117,7 +117,7 @@ internal sealed class GenesisGuiNextConnectionSettings : IAsyncDisposable
     private int _loadFailed;
     private GenesisGuiNextConnectionPreferences _saved;
     private GenesisGuiNextConnectionPreferences _active;
-    private Func<GenesisGuiNextConnectionPreferences, CancellationToken, ValueTask>? _liveApply;
+    private Func<GenesisGuiNextConnectionPreferences, CancellationToken, ValueTask<string?>>? _liveApply;
 
     internal GenesisGuiNextConnectionSettings(GenesisGuiNextConnectionPreferences startup,
         IGenesisGuiNextConnectionPreferencesStore store, bool loadFailed = false)
@@ -139,6 +139,18 @@ internal sealed class GenesisGuiNextConnectionSettings : IAsyncDisposable
     public bool HasPendingRestart => Saved != Active;
 
     internal void BindLiveApply(Func<GenesisGuiNextConnectionPreferences, CancellationToken, ValueTask>? handler) =>
+        Volatile.Write(
+            ref _liveApply,
+            handler is null
+                ? null
+                : async (preferences, cancellationToken) =>
+                {
+                    await handler(preferences, cancellationToken).ConfigureAwait(false);
+                    return null;
+                });
+
+    internal void BindLiveApplyWithFeedback(
+        Func<GenesisGuiNextConnectionPreferences, CancellationToken, ValueTask<string?>>? handler) =>
         Volatile.Write(ref _liveApply, handler);
 
     internal void MarkActive(GenesisGuiNextConnectionPreferences preferences)
@@ -185,8 +197,10 @@ internal sealed class GenesisGuiNextConnectionSettings : IAsyncDisposable
             var liveApply = Volatile.Read(ref _liveApply);
             if (liveApply is not null)
             {
-                await liveApply(next!, cancellationToken).ConfigureAwait(false);
-                return new(true, "設定を保存し、即時に反映しました。");
+                var warning = await liveApply(next!, cancellationToken).ConfigureAwait(false);
+                return new(true, string.IsNullOrWhiteSpace(warning)
+                    ? "設定を保存し、即時に反映しました。"
+                    : warning);
             }
             return new(true, "設定を保存しました。次回起動時に読み込みます。");
         }
