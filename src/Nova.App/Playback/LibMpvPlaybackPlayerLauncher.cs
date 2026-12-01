@@ -194,7 +194,7 @@ internal sealed class LibMpvPlaybackPlayerLauncher : IDailyPlaybackPlayerLaunche
         {
             Title = title,
             StatusLabel = statusLabel,
-            ContactUrl = source.ContactUrl,
+            ContactUrl = GenesisContactUrl.Normalize(source.ContactUrl),
             VideoWidth = initialWindowState?.VideoWidth ?? 960,
             VideoHeight = initialWindowState?.VideoHeight ?? 540,
             InitialAudioState = initialWindowState?.AudioState ?? initialAudio,

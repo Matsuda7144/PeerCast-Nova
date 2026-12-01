@@ -1800,13 +1800,16 @@ internal sealed class LibMpvPlaybackWindowHost : IAsyncDisposable
             }
             else if (selected == MenuCmdOpenBrowser)
             {
-                var url = snapshot.Target.ThreadUrl ?? snapshot.Target.BoardUrl;
-                try
+                var safeUrl = NormalizeExternalWebUrl(snapshot.Target.ThreadUrl ?? snapshot.Target.BoardUrl);
+                if (safeUrl is not null)
                 {
-                    _ = Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
-                }
-                catch
-                {
+                    try
+                    {
+                        _ = Process.Start(new ProcessStartInfo(safeUrl) { UseShellExecute = true });
+                    }
+                    catch
+                    {
+                    }
                 }
             }
             else if (selected >= MenuCmdThreadBase)
@@ -2449,9 +2452,10 @@ internal sealed class LibMpvPlaybackWindowHost : IAsyncDisposable
                 _ = AppendMenuW(menu, MenuFlagPopup, (nuint)gestureMenu, "マウスジェスチャー");
             }
 
-            var contactUrl = _options.BbsSession?.Snapshot.Target.ThreadUrl
+            var contactUrl = NormalizeExternalWebUrl(
+                _options.BbsSession?.Snapshot.Target.ThreadUrl
                 ?? _options.BbsSession?.Snapshot.Target.BoardUrl
-                ?? _options.ContactUrl;
+                ?? _options.ContactUrl);
             if (!string.IsNullOrWhiteSpace(contactUrl))
             {
                 _ = AppendMenuW(menu, MenuFlagSeparator, 0, string.Empty);
@@ -2833,6 +2837,32 @@ internal sealed class LibMpvPlaybackWindowHost : IAsyncDisposable
             ? "映像調整をリセット"
             : $"{label}: 明るさ{_videoAdjustment.Brightness:+0;-0;0} / コントラスト{_videoAdjustment.Contrast:+0;-0;0} / 彩度{_videoAdjustment.Saturation:+0;-0;0} / ガンマ{_videoAdjustment.Gamma:+0;-0;0}";
         VideoAdjustmentChanged?.Invoke(_videoAdjustment, summary);
+    }
+
+    internal static string? NormalizeExternalWebUrl(string? value)
+    {
+        const int maximumCharacters = 2048;
+        if (string.IsNullOrWhiteSpace(value) ||
+            value.Length > maximumCharacters ||
+            value.Any(char.IsControl) ||
+            value.Contains('\\'))
+        {
+            return null;
+        }
+
+        var text = value.Trim();
+        if (text.Any(char.IsWhiteSpace) ||
+            !Uri.TryCreate(text, UriKind.Absolute, out var uri) ||
+            uri.Scheme is not ("http" or "https") ||
+            string.IsNullOrEmpty(uri.Host) ||
+            uri.UserInfo.Length != 0 ||
+            uri.AbsoluteUri.Length > maximumCharacters ||
+            Uri.UnescapeDataString(text).Any(char.IsControl))
+        {
+            return null;
+        }
+
+        return uri.AbsoluteUri;
     }
 
     private static void OpenScreenshotFolder()

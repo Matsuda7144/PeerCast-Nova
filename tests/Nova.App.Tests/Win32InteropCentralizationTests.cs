@@ -64,6 +64,24 @@ public sealed partial class Win32InteropCentralizationTests
             $"集約先の Interop ファイル以外に P/Invoke 宣言が残っています: {string.Join(", ", offendingFiles)}");
     }
 
+    [Fact]
+    public void NativeInteropAssembliesRestrictDllImportSearchPathsToSystem32()
+    {
+        var appAttribute = typeof(Win32NativeMethods).Assembly
+            .GetCustomAttributes(typeof(DefaultDllImportSearchPathsAttribute), inherit: false)
+            .OfType<DefaultDllImportSearchPathsAttribute>()
+            .FirstOrDefault();
+        var windowsAttribute = typeof(PeerCast.Nova.Windows.LibMpvRuntimeProvisioner).Assembly
+            .GetCustomAttributes(typeof(DefaultDllImportSearchPathsAttribute), inherit: false)
+            .OfType<DefaultDllImportSearchPathsAttribute>()
+            .FirstOrDefault();
+
+        Assert.NotNull(appAttribute);
+        Assert.Equal(DllImportSearchPath.System32, appAttribute.Paths);
+        Assert.NotNull(windowsAttribute);
+        Assert.Equal(DllImportSearchPath.System32, windowsAttribute.Paths);
+    }
+
     private static string ResolveRepositoryRoot()
     {
         var current = new DirectoryInfo(AppContext.BaseDirectory);

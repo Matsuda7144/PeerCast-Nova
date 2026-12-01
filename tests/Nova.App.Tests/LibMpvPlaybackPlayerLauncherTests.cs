@@ -1020,4 +1020,18 @@ public sealed class LibMpvPlaybackPlayerLauncherTests
             _directory.Delete();
         }
     }
+
+    [Theory]
+    [InlineData("https://example.com/path", "https://example.com/path")]
+    [InlineData("http://example.com", "http://example.com/")]
+    [InlineData("file:///C:/Windows/System32/calc.exe", null)]
+    [InlineData("\\\\attacker\\share\\evil.exe", null)]
+    [InlineData("javascript:alert(1)", null)]
+    [InlineData("ms-msdt:/id", null)]
+    [InlineData("https://user:pass@example.com", null)]
+    [InlineData("https://example.com/\r\nbad", null)]
+    public void NormalizeExternalWebUrl_OnlyAllowsSafeHttpAndHttpsUrls(string input, string? expected)
+    {
+        Assert.Equal(expected, PeerCast.Nova.Windows.LibMpvPlaybackWindowHost.NormalizeExternalWebUrl(input));
+    }
 }

@@ -275,6 +275,11 @@ internal sealed class LibMpvRuntimeProvisioner
 
     private static string? ExtractSafeRuntimeFiles(string zipPath, string stagingDirectory)
     {
+        var fullStagingRoot = Path.GetFullPath(stagingDirectory)
+            .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+        var pathComparison = OperatingSystem.IsWindows()
+            ? StringComparison.OrdinalIgnoreCase
+            : StringComparison.Ordinal;
         string? extractedLibrary = null;
         using var archive = ZipFile.OpenRead(zipPath);
         foreach (var entry in archive.Entries)
@@ -286,7 +291,9 @@ internal sealed class LibMpvRuntimeProvisioner
 
             // Reject path traversal entries and only extract DLLs or top-level license files.
             var normalizedFull = entry.FullName.Replace('\\', '/');
-            if (normalizedFull.Contains("..", StringComparison.Ordinal) || normalizedFull.StartsWith('/'))
+            if (normalizedFull.Contains("..", StringComparison.Ordinal) ||
+                normalizedFull.StartsWith('/') ||
+                entry.Name.IndexOfAny(['/', '\\']) >= 0)
             {
                 throw new InvalidDataException("アーカイブに不正なパスが含まれています。");
             }
@@ -300,7 +307,12 @@ internal sealed class LibMpvRuntimeProvisioner
                 continue;
             }
 
-            var destinationPath = Path.Combine(stagingDirectory, entry.Name);
+            var destinationPath = Path.GetFullPath(Path.Combine(stagingDirectory, entry.Name));
+            if (!destinationPath.StartsWith(fullStagingRoot, pathComparison))
+            {
+                throw new InvalidDataException("アーカイブの展開先パスが検証に失敗しました。");
+            }
+
             entry.ExtractToFile(destinationPath, overwrite: true);
             if (isTargetDll)
             {
