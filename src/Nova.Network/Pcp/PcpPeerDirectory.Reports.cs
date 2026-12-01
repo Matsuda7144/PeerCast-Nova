@@ -29,7 +29,7 @@ public sealed record PcpLocalHostInfo(Guid? ChannelId, Guid? PeerSessionId,
         PcpLocalRelayEndpoint.Copy(host.UpstreamEndpoint), host.Flags, host.DirectCount, host.RelayCount, host.Version, host.VersionVp);
 }
 public sealed record PcpLocalReportedHostObservation(long ReportId, PcpLocalHostInfo Host,
-    PcpLocalHostSource Source, bool ViaBroadcast, TimeSpan Age);
+    PcpLocalHostSource Source, bool ViaBroadcast, TimeSpan Age, bool MediaActive = false);
 public sealed record PcpLocalPeerIdentity(Guid? SessionId, PcpLocalRelayEndpoint? Endpoint, PcpLocalRelayEndpoint? ListeningEndpoint = null)
 {
     internal static PcpLocalPeerIdentity Copy(PcpRelayPeerIdentity peer) =>
@@ -52,7 +52,7 @@ public interface IPcpLocalRelayTreeSource
 
 internal sealed partial class PcpPeerDirectory
 {
-    private sealed record Report(long Id, PcpRelayHostCandidate Host, PcpPeerSource Source, bool Broadcast, long At);
+    private sealed record Report(long Id, PcpRelayHostCandidate Host, PcpPeerSource Source, bool Broadcast, long At, long? LastMediaAt = null);
     private readonly List<Report> _reports = [];
     private long _reportSequence, _reportWindow;
     private int _reportUpdates;
@@ -63,14 +63,45 @@ internal sealed partial class PcpPeerDirectory
             if (!_retired) ObserveReportCore(host, source, true, _clock.GetTimestamp());
     }
 
-    private void RefreshReportForEndpointLocked(PcpRelayHostEndpoint endpoint, long now)
+    internal void ClearReportMediaProgress(PcpRelayHostEndpoint endpoint, Guid? sessionId = null)
+    {
+        var normalizedSid = sessionId is { } sid && sid != Guid.Empty ? sid : (Guid?)null;
+        lock (_gate)
+        {
+            if (!_retired) ClearReportMediaProgressLocked(endpoint, normalizedSid);
+        }
+    }
+
+    private bool IsReportMediaActiveLocked(Report report, long now) =>
+        report.LastMediaAt is { } mediaAt && _clock.GetElapsedTime(mediaAt, now) < Lifetime;
+
+    private bool IsReportAliveLocked(Report report, long now) =>
+        _clock.GetElapsedTime(report.At, now) < Lifetime || IsReportMediaActiveLocked(report, now);
+
+    private static long ReportFreshnessTimestamp(Report report) =>
+        report.LastMediaAt is { } mediaAt && mediaAt > report.At ? mediaAt : report.At;
+
+    private static bool MatchesReport(PcpRelayHostCandidate host, PcpRelayHostEndpoint endpoint, Guid? sessionId) =>
+        sessionId is { } sid ? host.PeerSessionId == sid : host.GlobalEndpoint == endpoint || host.LocalEndpoint == endpoint;
+
+    private void RefreshReportMediaProgressLocked(PcpRelayHostEndpoint endpoint, Guid? sessionId, long now)
     {
         for (var i = 0; i < _reports.Count; i++)
         {
             var report = _reports[i];
-            if (_clock.GetElapsedTime(report.At, now) < TimeSpan.FromSeconds(1)) continue;
-            if (report.Host.GlobalEndpoint == endpoint)
-                _reports[i] = report with { At = now };
+            if (!MatchesReport(report.Host, endpoint, sessionId)) continue;
+            if (report.LastMediaAt is { } lastMediaAt && _clock.GetElapsedTime(lastMediaAt, now) < TimeSpan.FromSeconds(1)) continue;
+            _reports[i] = report with { LastMediaAt = now };
+        }
+    }
+
+    private void ClearReportMediaProgressLocked(PcpRelayHostEndpoint endpoint, Guid? sessionId)
+    {
+        for (var i = 0; i < _reports.Count; i++)
+        {
+            var report = _reports[i];
+            if (report.LastMediaAt is not null && MatchesReport(report.Host, endpoint, sessionId))
+                _reports[i] = report with { LastMediaAt = null };
         }
     }
 
@@ -80,7 +111,7 @@ internal sealed partial class PcpPeerDirectory
         { _reportWindow = now; _reportUpdates = 0; }
         if (_reportUpdates >= 64) return;
         _reportUpdates++;
-        _reports.RemoveAll(r => _clock.GetElapsedTime(r.At, now) >= Lifetime);
+        _reports.RemoveAll(r => !IsReportAliveLocked(r, now));
         if (host.ChannelId != ChannelId || host.PeerSessionId is not { } sid || sid == Guid.Empty ||
             sid == LocalSessionId || !ReportEndpoint(host.GlobalEndpoint) && !ReportEndpoint(host.LocalEndpoint)) return;
         host = host with
@@ -94,10 +125,10 @@ internal sealed partial class PcpPeerDirectory
         var old = _reports.FindIndex(r => r.Host.PeerSessionId == sid &&
             r.Host.GlobalEndpoint == host.GlobalEndpoint && r.Host.LocalEndpoint == host.LocalEndpoint);
         if (old >= 0)
-            _reports[old] = new(_reports[old].Id, host, source, broadcast, now);
+            _reports[old] = new(_reports[old].Id, host, source, broadcast, now, _reports[old].LastMediaAt);
         else
         {
-            if (_reports.Count == MaximumCandidates) _reports.Remove(_reports.MinBy(r => r.At)!);
+            if (_reports.Count == MaximumCandidates) _reports.Remove(_reports.MinBy(ReportFreshnessTimestamp)!);
             _reports.Add(new(++_reportSequence, host, source, broadcast, now));
         }
     }
@@ -114,12 +145,12 @@ internal sealed partial class PcpPeerDirectory
         lock (_gate)
         {
             var now = _clock.GetTimestamp();
-            _reports.RemoveAll(r => _clock.GetElapsedTime(r.At, now) >= Lifetime);
+            _reports.RemoveAll(r => !IsReportAliveLocked(r, now));
             return new(ChannelId, LocalSessionId, _retired ? null : PcpLocalRelayEndpoint.Copy(_localEndpoint),
                 Array.AsReadOnly((_retired ? [] : _downstreams.Select(p => new PcpLocalPeerConnection(p.Key, PcpLocalPeerIdentity.Copy(p.Value))).ToArray())),
                 Array.AsReadOnly((_retired ? [] : _reports.Select(r => new PcpLocalReportedHostObservation(
                     r.Id, PcpLocalHostInfo.Copy(r.Host), new((PcpLocalHostSourceKind)r.Source.Kind, r.Source.ConnectionId),
-                    r.Broadcast, _clock.GetElapsedTime(r.At, now))).ToArray())));
+                    r.Broadcast, _clock.GetElapsedTime(r.At, now), IsReportMediaActiveLocked(r, now))).ToArray())));
         }
     }
 }

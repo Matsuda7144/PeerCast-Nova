@@ -219,12 +219,16 @@ internal static class GenesisRelayTreeNodePresentation
         var parentRelation = node.ReportedParent
             ? "親子関係: Reported"
             : node.Kind == GenesisRelayTreeNodeKind.ReportedPeer ? "親子関係: 不明" : "親子関係: ローカル観測";
+        var ageText = details?.Age?.TotalSeconds.ToString("F0", CultureInfo.InvariantCulture) ?? "Unknown";
+        var ageSuffix = details?.MediaActive == true && details.Age >= PcpLocalRelayTreeObservation.MaximumReportAge
+            ? "（メディア受信で維持）"
+            : "";
         return $"{node.Kind} · ID {node.Id} · {Endpoint(details?.Endpoint, mask)} · " +
             (node.Kind == GenesisRelayTreeNodeKind.ReportedPeer ? "HOST申告（非実接続）" : "ローカル観測") + "\r\n" +
             $"{GenesisGuiNextRelayTreePresentation.Phase(node.Phase)} · {GenesisGuiNextRelayTreePresentation.Path(node.Path)} · " +
             GenesisGuiNextRelayTreePresentation.Rate(node.WriteKbps) + "\r\n" +
             $"HOST: {ReportState(report)} · 視聴 {Count(report?.DirectCount)} / 中継 {Count(report?.RelayCount)} · {Version(report)}\r\n" +
-            $"取得元: {sourceLabel}{originSuffix} · 最終観測: {details?.Age?.TotalSeconds.ToString("F0", CultureInfo.InvariantCulture) ?? "Unknown"} 秒前 · {parentRelation}\r\n" +
+            $"取得元: {sourceLabel}{originSuffix} · 最終観測: {ageText} 秒前{ageSuffix} · {parentRelation}\r\n" +
             "Owner世代: " + (tree.OwnerId is null ? "Unknown" : "現行Snapshot") + " / " + GenesisGuiNextRelayTreePresentation.State(tree.State);
     }
 

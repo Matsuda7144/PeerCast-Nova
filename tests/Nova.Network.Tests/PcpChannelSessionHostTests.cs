@@ -67,4 +67,102 @@ public sealed partial class PcpChannelSessionTests
         Assert.Equal(PcpPeerSourceKind.UpstreamHandshake, observed.Single(e => e.Host.PeerSessionId == startup.PeerSessionId).Source.Kind);
         Assert.Equal(PcpPeerSourceKind.UpstreamStream, observed.Single(e => e.Host.PeerSessionId == receiving.PeerSessionId).Source.Kind);
     }
+
+    [Fact]
+    public async Task Hosts_NormalSessionMediaProgressKeepsUpstreamReportAliveAcrossLifetimeAndClearsOnClose()
+    {
+        var (listener, connector) = CreateTransportPair();
+        await using var ownedListener = listener;
+        using var timeout = new CancellationTokenSource(TestTimeout);
+        using var clock = new AnnounceManualTimeProvider();
+        var tracker = CreateTracker();
+        var upstreamSid = Guid.ParseExact("102132435465768798A9BABBDCDDEDEF", "N");
+        var upstreamHost = PcpPeerDirectoryTests.Host(7144, sid: upstreamSid) with
+        {
+            ChannelId = ChannelGuid,
+            GlobalEndpoint = new(System.Net.IPAddress.Parse("8.8.8.8"), 7144),
+        };
+        var idleHost = PcpPeerDirectoryTests.Host(7145) with
+        {
+            ChannelId = ChannelGuid,
+            GlobalEndpoint = new(System.Net.IPAddress.Parse("8.8.4.4"), 7145),
+        };
+        using var peers = new PcpPeerDirectory(ChannelGuid, SessionId.Value, clock);
+        IReadOnlyList<PcpLocalReportedHostObservation>? reportsAt20Min = null;
+        IReadOnlyList<PcpPeerObservation>? candidatesAt20Min = null;
+        var consumer = new AdvancingConsumer(clock, peers, packetCount =>
+        {
+            if (packetCount == 5)
+            {
+                reportsAt20Min = peers.ObserveLocalTree().Reports;
+                candidatesAt20Min = peers.Snapshot();
+            }
+        });
+        await using var session = new PcpChannelSession(new TcpTransportConnectorAdapter(connector),
+            tracker, consumer, CreateOptions(0), peers);
+
+        var server = RunAcceptedAttemptAsync(
+            listener,
+            0,
+            SessionId.Value,
+            [
+                CreateMediaDataPacketAtom(100, [1]),
+                CreateMediaDataPacketAtom(101, [2]),
+                CreateMediaDataPacketAtom(102, [3]),
+                CreateMediaDataPacketAtom(103, [4]),
+                CreateMediaDataPacketAtom(104, [5]),
+                CreateQuitAtom(),
+            ],
+            timeout.Token,
+            preOkayAtoms:
+            [
+                PcpReferralPlanner.CreateHost(upstreamHost),
+                PcpReferralPlanner.CreateHost(idleHost),
+            ]);
+
+        var result = await session.RunAsync(listener.LocalEndPoint.Address.ToString(),
+            listener.LocalEndPoint.Port, timeout.Token);
+        await server;
+
+        Assert.Equal(5, result.PacketCount);
+        Assert.NotNull(reportsAt20Min);
+        var activeReport = Assert.Single(reportsAt20Min!);
+        Assert.Equal(upstreamSid, activeReport.Host.PeerSessionId);
+        Assert.Equal(TimeSpan.FromMinutes(20), activeReport.Age);
+        Assert.True(activeReport.MediaActive);
+
+        Assert.NotNull(candidatesAt20Min);
+        var activeCandidate = Assert.Single(candidatesAt20Min!);
+        Assert.Equal(upstreamSid, activeCandidate.Host.PeerSessionId);
+
+        // 接続終了後はメディア維持が解除され、期限切れの上流レポートもクリアされる。
+        Assert.Empty(peers.ObserveLocalTree().Reports);
+    }
+
+    private static PcpAtom CreateMediaDataPacketAtom(uint position, byte[] payload) =>
+        PcpAtom.Parent(
+            PcpKnownAtomNames.Channel,
+            PcpAtom.Leaf(PcpKnownAtomNames.ChannelId, PcpWireValueCodec.EncodeGuid(ChannelGuid)),
+            PcpAtom.Parent(
+                PcpKnownAtomNames.ChannelPacket,
+                PcpAtom.Leaf(PcpKnownAtomNames.Type, PcpWireValueCodec.EncodeUInt32(0x61746164U)),
+                PcpAtom.Leaf(PcpKnownAtomNames.Position, PcpWireValueCodec.EncodeUInt32(position)),
+                PcpAtom.Leaf(PcpKnownAtomNames.Data, payload)));
+
+    private sealed class AdvancingConsumer(
+        AnnounceManualTimeProvider clock,
+        PcpPeerDirectory peers,
+        Action<int> afterCount) : IPcpChannelPacketConsumer
+    {
+        private int _count;
+
+        public ValueTask ConsumeAsync(PcpChannelPacket packet, CancellationToken cancellationToken)
+        {
+            _count++;
+            clock.Advance(TimeSpan.FromMinutes(4));
+            afterCount(_count);
+            _ = peers;
+            return ValueTask.CompletedTask;
+        }
+    }
 }

@@ -100,6 +100,41 @@ public sealed class PcpPeerDirectoryTests
         Assert.Equal(active.PeerSessionId, remaining.Host.PeerSessionId);
         var report = Assert.Single(directory.ObserveLocalTree().Reports);
         Assert.Equal(active.PeerSessionId, report.Host.PeerSessionId);
+        Assert.Equal(TimeSpan.FromMinutes(20), report.Age);
+        Assert.True(report.MediaActive);
+
+        // 切断等でメディア維持を解除すると期限切れレポートは即座に片付く。
+        directory.ClearReportMediaProgress(active.GlobalEndpoint!, active.PeerSessionId);
+        Assert.Empty(directory.ObserveLocalTree().Reports);
+    }
+
+    [Fact]
+    public void RecordMediaProgressMatchesBySessionIdWithoutRefreshingConflictingSid()
+    {
+        using var clock = new AnnounceManualTimeProvider();
+        using var directory = new PcpPeerDirectory(Channel, Owner, clock);
+        var activeSid = Guid.NewGuid();
+        var otherSid = Guid.NewGuid();
+        var active = Host(7144, sid: activeSid) with { GlobalEndpoint = new(IPAddress.Parse("8.8.8.8"), 7144) };
+        var conflicting = Host(7144, sid: otherSid) with { GlobalEndpoint = new(IPAddress.Parse("8.8.8.8"), 7144) };
+        Assert.True(directory.Observe(active, Source));
+        directory.ObserveReport(conflicting, Source);
+
+        var natEndpoint = new PcpRelayHostEndpoint(IPAddress.Parse("8.8.8.8"), 51234);
+        var step = TimeSpan.FromMinutes(4);
+        for (var i = 0; i < 5; i++)
+        {
+            clock.Advance(step);
+            directory.RecordMediaProgress(natEndpoint, activeSid);
+        }
+
+        // NATポート差でエンドポイントが異なってもSID一致で上流候補・レポートが維持され、別SIDは延命されない。
+        var remaining = Assert.Single(directory.Snapshot());
+        Assert.Equal(activeSid, remaining.Host.PeerSessionId);
+        var report = Assert.Single(directory.ObserveLocalTree().Reports);
+        Assert.Equal(activeSid, report.Host.PeerSessionId);
+        Assert.Equal(TimeSpan.FromMinutes(20), report.Age);
+        Assert.True(report.MediaActive);
     }
 
     [Fact]

@@ -7,7 +7,7 @@ namespace PeerCast.Nova.App;
 // never enter the public network observation or status/remote-management API.
 internal sealed record GenesisRelayTreePeerDetails(Guid? SessionId, PcpLocalRelayEndpoint? Endpoint,
     PcpLocalRelayEndpoint? ListeningEndpoint = null, PcpLocalHostInfo? Report = null,
-    PcpLocalHostSource? Source = null, bool ViaBroadcast = false, TimeSpan? Age = null);
+    PcpLocalHostSource? Source = null, bool ViaBroadcast = false, TimeSpan? Age = null, bool MediaActive = false);
 
 internal static class GenesisRelayTreeTopology
 {
@@ -27,7 +27,7 @@ internal static class GenesisRelayTreeTopology
                 nodes[node.Id] = node with { Details = new(connection.Peer.SessionId, connection.Peer.Endpoint, connection.Peer.ListeningEndpoint) };
         }
         var reports = local.Reports.Where(r => r.Host.ChannelId == local.ChannelId && r.Host.PeerSessionId is { } sid && sid != Guid.Empty &&
-            sid != local.OwnerId && r.Age >= TimeSpan.Zero && r.Age < PcpLocalRelayTreeObservation.MaximumReportAge)
+            sid != local.OwnerId && r.Age >= TimeSpan.Zero && (r.Age < PcpLocalRelayTreeObservation.MaximumReportAge || r.MediaActive))
             .Take(PcpLocalRelayTreeObservation.MaximumReports).GroupBy(r => r.ReportId).Where(g => g.Count() == 1).Select(g => g.Single()).ToArray();
         var sidCounts = reports.GroupBy(r => r.Host.PeerSessionId).ToDictionary(g => g.Key!.Value, g => g.Count());
         var reportNodes = new Dictionary<long, string>();
@@ -37,11 +37,11 @@ internal static class GenesisRelayTreeTopology
             var matches = nodes.Values.Where(n => n.Kind is GenesisRelayTreeNodeKind.Upstream or GenesisRelayTreeNodeKind.Downstream &&
                 n.Details?.SessionId == host.PeerSessionId && MatchesEndpoint(n, host)).ToArray();
             var details = new GenesisRelayTreePeerDetails(host.PeerSessionId, host.GlobalEndpoint ?? host.LocalEndpoint,
-                Report: host, Source: report.Source, ViaBroadcast: report.ViaBroadcast, Age: report.Age);
+                Report: host, Source: report.Source, ViaBroadcast: report.ViaBroadcast, Age: report.Age, MediaActive: report.MediaActive);
             if (sidCounts[host.PeerSessionId!.Value] == 1 && matches.Length == 1)
             {
                 var owned = matches[0];
-                nodes[owned.Id] = owned with { Details = owned.Details! with { Report = host, Source = report.Source, ViaBroadcast = report.ViaBroadcast, Age = report.Age } };
+                nodes[owned.Id] = owned with { Details = owned.Details! with { Report = host, Source = report.Source, ViaBroadcast = report.ViaBroadcast, Age = report.Age, MediaActive = report.MediaActive } };
                 reportNodes[report.ReportId] = owned.Id;
             }
             else

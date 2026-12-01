@@ -83,15 +83,19 @@ internal sealed partial class PcpPeerDirectory : IDisposable
         }
     }
 
-    internal void RecordConnectionResult(PcpRelayHostEndpoint endpoint, bool succeeded)
+    private static bool MatchesEntry(PcpRelayHostCandidate host, PcpRelayHostEndpoint endpoint, Guid? sessionId) =>
+        sessionId is { } sid ? host.PeerSessionId == sid || (host.PeerSessionId is null && host.GlobalEndpoint == endpoint) : host.GlobalEndpoint == endpoint;
+
+    internal void RecordConnectionResult(PcpRelayHostEndpoint endpoint, bool succeeded, Guid? sessionId = null)
     {
+        var normalizedSid = sessionId is { } sid && sid != Guid.Empty ? sid : (Guid?)null;
         lock (_gate)
         {
             if (_retired) return;
             for (var i = 0; i < _entries.Count; i++)
             {
                 var entry = _entries[i];
-                if (entry.Host.GlobalEndpoint != endpoint) continue;
+                if (!MatchesEntry(entry.Host, endpoint, normalizedSid)) continue;
                 _entries[i] = entry with
                 {
                     FailureCount = succeeded ? entry.FailureCount : Math.Min(64, entry.FailureCount + 1),
@@ -100,19 +104,24 @@ internal sealed partial class PcpPeerDirectory : IDisposable
                     LastMediaReceived = succeeded ? entry.LastMediaReceived : null,
                 };
             }
+            if (!succeeded)
+            {
+                ClearReportMediaProgressLocked(endpoint, normalizedSid);
+            }
         }
     }
 
-    internal void RecordMediaProgress(PcpRelayHostEndpoint endpoint)
+    internal void RecordMediaProgress(PcpRelayHostEndpoint endpoint, Guid? sessionId = null)
     {
+        var normalizedSid = sessionId is { } sid && sid != Guid.Empty ? sid : (Guid?)null;
         lock (_gate)
         {
             if (_retired) return;
             var now = _clock.GetTimestamp();
             for (var i = 0; i < _entries.Count; i++)
-                if (_entries[i].Host.GlobalEndpoint == endpoint)
+                if (MatchesEntry(_entries[i].Host, endpoint, normalizedSid))
                     _entries[i] = _entries[i] with { ObservedAt = now, LastMediaReceived = now };
-            RefreshReportForEndpointLocked(endpoint, now);
+            RefreshReportMediaProgressLocked(endpoint, normalizedSid, now);
         }
     }
 
