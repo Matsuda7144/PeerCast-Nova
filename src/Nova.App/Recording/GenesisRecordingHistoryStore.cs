@@ -40,6 +40,8 @@ internal sealed class GenesisRecordingHistoryStore
         _validate = validate;
     }
 
+    internal string? StorePath => _path;
+
     internal static string? ResolvePath(string? localApplicationData) => string.IsNullOrWhiteSpace(localApplicationData)
         ? null : Path.Combine(localApplicationData, SystemGenesisGuiNextApplicationState.ApplicationDirectoryName, "recording-history.json");
     internal static GenesisRecordingHistoryStore CreateSystem() => new(ResolvePath(

@@ -258,6 +258,15 @@ public sealed partial class GenesisMainViewModel : INotifyPropertyChanged
                 GenesisRecordingPromoteStatus.Failed,
                 Message: "永久保存への昇格は利用できません。"));
 
+    internal ValueTask<GenesisRecordingLibraryExcludeResult> RemoveFromRecordingLibraryAsync(
+        string filePath,
+        CancellationToken cancellationToken = default) =>
+        _recordedFileOperationsController is not null
+            ? _recordedFileOperationsController.RemoveFromLibraryAsync(filePath, cancellationToken)
+            : ValueTask.FromResult(new GenesisRecordingLibraryExcludeResult(
+                GenesisRecordingLibraryExcludeStatus.Failed,
+                "ライブラリからの削除は利用できません。"));
+
     internal ValueTask<GenesisTimeshiftPlaybackCommandOutcome> StartTimeshiftPlaybackAsync(
         ChannelId channelId,
         string? channelName,

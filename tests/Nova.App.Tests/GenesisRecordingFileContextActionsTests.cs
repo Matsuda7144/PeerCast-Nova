@@ -209,6 +209,35 @@ public sealed class GenesisRecordingFileContextActionsTests
         }
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ExecuteAsyncDispatchesRemoveFromLibraryEvenWhenFileIsMissingWithoutDeletingFile(bool fileExists)
+    {
+        var path = Path.Combine(SampleRoot, "missing-or-present.flv");
+        var target = new GenesisRecordingFileContextTarget(path, "missing-or-present.flv", IsLibraryRow: true);
+        var effects = new FakeEffects
+        {
+            Exists = fileExists,
+            RemoveFromLibraryResult = new(GenesisRecordingLibraryExcludeStatus.Excluded),
+        };
+        var refreshes = 0;
+
+        Assert.True(await GenesisRecordingFileContextActions.ExecuteAsync(
+            target,
+            GenesisRecordingFileContextCommand.RemoveFromLibrary,
+            effects,
+            () =>
+            {
+                refreshes++;
+                return Task.CompletedTask;
+            }));
+        Assert.Equal([path], effects.RemovedFromLibrary);
+        Assert.Empty(effects.Deleted);
+        Assert.Empty(effects.Errors);
+        Assert.Equal(1, refreshes);
+    }
+
     private sealed class FakeEffects : IGenesisRecordingFileContextEffects
     {
         public bool Exists { get; init; }
@@ -217,9 +246,12 @@ public sealed class GenesisRecordingFileContextActionsTests
             new(GenesisTimeshiftPlaybackCommandKind.Unavailable, "unavailable");
         public GenesisRecordingPromoteResult PromoteResult { get; init; } =
             new(GenesisRecordingPromoteStatus.Failed, Message: "failed");
+        public GenesisRecordingLibraryExcludeResult RemoveFromLibraryResult { get; init; } =
+            new(GenesisRecordingLibraryExcludeStatus.Failed, "failed");
         public List<string> Played { get; } = [];
         public List<(string Path, string? Title)> InternalPlayed { get; } = [];
         public List<string> Promoted { get; } = [];
+        public List<string> RemovedFromLibrary { get; } = [];
         public List<string> Revealed { get; } = [];
         public List<string> Copied { get; } = [];
         public List<string> Deleted { get; } = [];
@@ -241,6 +273,11 @@ public sealed class GenesisRecordingFileContextActionsTests
         {
             Promoted.Add(filePath);
             return ValueTask.FromResult(PromoteResult);
+        }
+        public ValueTask<GenesisRecordingLibraryExcludeResult> RemoveFromLibraryAsync(string filePath)
+        {
+            RemovedFromLibrary.Add(filePath);
+            return ValueTask.FromResult(RemoveFromLibraryResult);
         }
     }
 }

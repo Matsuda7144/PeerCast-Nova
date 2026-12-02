@@ -37,4 +37,8 @@ internal interface IGenesisRecordedFileOperationsController
     ValueTask<GenesisRecordingPromoteResult> PromoteTimeshiftToPermanentAsync(
         string filePath,
         CancellationToken cancellationToken = default);
+
+    ValueTask<GenesisRecordingLibraryExcludeResult> RemoveFromLibraryAsync(
+        string filePath,
+        CancellationToken cancellationToken = default);
 }

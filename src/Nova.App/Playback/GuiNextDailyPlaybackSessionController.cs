@@ -195,6 +195,15 @@ internal sealed class GuiNextDailyPlaybackSessionController :
                 GenesisRecordingPromoteStatus.Failed,
                 Message: "永久保存への昇格は利用できません。"));
 
+    public ValueTask<GenesisRecordingLibraryExcludeResult> RemoveFromLibraryAsync(
+        string filePath,
+        CancellationToken cancellationToken = default) =>
+        _dailyController is IGenesisRecordedFileOperationsController ops
+            ? ops.RemoveFromLibraryAsync(filePath, cancellationToken)
+            : ValueTask.FromResult(new GenesisRecordingLibraryExcludeResult(
+                GenesisRecordingLibraryExcludeStatus.Failed,
+                "ライブラリからの削除は利用できません。"));
+
     public ValueTask<PlaybackSessionCommandOutcome> PlayAsync(
         string source,
         CancellationToken cancellationToken = default) =>

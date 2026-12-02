@@ -599,12 +599,14 @@ internal sealed class GenesisChannelDirectContextMenuBridge : IAsyncDisposable
                     listViewRow,
                     fileExists,
                     canPlayInInternal,
-                    target.IsTimeshift)
+                    target.IsTimeshift,
+                    target.IsLibraryRow)
                 : GenesisChannelContextMenuNative.ShowRecordingFile(
                     owner,
                     fileExists,
                     canPlayInInternal,
-                    target.IsTimeshift);
+                    target.IsTimeshift,
+                    target.IsLibraryRow);
             if (command == GenesisRecordingFileContextCommand.None)
             {
                 return;

@@ -12,6 +12,7 @@ internal enum GenesisRecordingFileContextCommand
     DeleteFile = 4,
     PlayInInternalPlayer = 5,
     PromoteToPermanent = 6,
+    RemoveFromLibrary = 7,
 }
 
 internal sealed record GenesisRecordingFileContextTarget(
@@ -42,6 +43,11 @@ internal interface IGenesisRecordingFileContextEffects
         ValueTask.FromResult(new GenesisRecordingPromoteResult(
             GenesisRecordingPromoteStatus.Failed,
             Message: "永久保存への昇格は利用できません。"));
+
+    ValueTask<GenesisRecordingLibraryExcludeResult> RemoveFromLibraryAsync(string filePath) =>
+        ValueTask.FromResult(new GenesisRecordingLibraryExcludeResult(
+            GenesisRecordingLibraryExcludeStatus.Failed,
+            "ライブラリからの削除は利用できません。"));
 }
 
 internal static class GenesisRecordingFileContextActions
@@ -195,6 +201,30 @@ internal static class GenesisRecordingFileContextActions
                     effects.CopyPath(target.FilePath);
                     return true;
 
+                case GenesisRecordingFileContextCommand.RemoveFromLibrary:
+                    var excludeResult = await effects.RemoveFromLibraryAsync(target.FilePath)
+                        .ConfigureAwait(false);
+                    if (!excludeResult.Succeeded)
+                    {
+                        effects.ReportError(
+                            "ライブラリから削除",
+                            excludeResult.Message ?? "ライブラリから削除できませんでした。");
+                        return false;
+                    }
+
+                    if (refreshAfterDelete is not null)
+                    {
+                        try
+                        {
+                            await refreshAfterDelete().ConfigureAwait(false);
+                        }
+                        catch
+                        {
+                        }
+                    }
+
+                    return true;
+
                 case GenesisRecordingFileContextCommand.DeleteFile:
                     if (!effects.FileExists(target.FilePath))
                     {
@@ -306,4 +336,11 @@ internal sealed class SystemGenesisRecordingFileContextEffects(
             : ValueTask.FromResult(new GenesisRecordingPromoteResult(
                 GenesisRecordingPromoteStatus.Failed,
                 Message: "永久保存への昇格は利用できません。"));
+
+    public ValueTask<GenesisRecordingLibraryExcludeResult> RemoveFromLibraryAsync(string filePath) =>
+        viewModel is not null
+            ? viewModel.RemoveFromRecordingLibraryAsync(filePath)
+            : ValueTask.FromResult(new GenesisRecordingLibraryExcludeResult(
+                GenesisRecordingLibraryExcludeStatus.Failed,
+                "ライブラリからの削除は利用できません。"));
 }
