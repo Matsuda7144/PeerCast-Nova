@@ -7,7 +7,14 @@ internal sealed record DailyPlaybackPlayerSource(
     string PlaylistUrl,
     string? ChannelName,
     string? ContactUrl,
-    PlaybackMediaContainer Container = PlaybackMediaContainer.FlashVideo);
+    PlaybackMediaContainer Container = PlaybackMediaContainer.FlashVideo)
+{
+    public bool IsTimeshift { get; init; }
+    public Func<double>? TimeshiftDurationSecondsProvider { get; init; }
+    public Func<bool>? TimeshiftRecordingActiveProvider { get; init; }
+    public Func<uint, string>? TimeshiftSeekUrlBuilder { get; init; }
+    public Func<string>? TimeshiftLiveUrlBuilder { get; init; }
+}
 
 internal interface IDailyPlaybackPlayerLauncher
 {

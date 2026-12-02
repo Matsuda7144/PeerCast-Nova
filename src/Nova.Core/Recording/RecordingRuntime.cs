@@ -9,6 +9,7 @@ namespace PeerCast.Nova.Core.Recording;
 /// </summary>
 public sealed class RecordingRuntime : IAsyncDisposable
 {
+    private readonly RecordingFileSink sink;
     private readonly RecordingAutomationManager sessions;
     private readonly object lifecycleGate = new();
     private Task? disposeTask;
@@ -27,7 +28,7 @@ public sealed class RecordingRuntime : IAsyncDisposable
         ArgumentNullException.ThrowIfNull(sourceProvider);
         ArgumentNullException.ThrowIfNull(pathProvider);
 
-        var sink = new RecordingFileSink(
+        sink = new RecordingFileSink(
             sourceProvider,
             pathProvider,
             maximumActiveSessionCount,
@@ -38,6 +39,17 @@ public sealed class RecordingRuntime : IAsyncDisposable
             sink,
             maximumChannelCount);
     }
+
+    public bool TryGetLiveFileHandle(
+        ChannelId channelId,
+        out RecordingLiveFileHandle? handle) =>
+        sink.TryGetLiveFileHandle(channelId, out handle);
+
+    public bool TryGetLiveFileHandle(
+        ChannelId channelId,
+        RecordingSessionId sessionId,
+        out RecordingLiveFileHandle? handle) =>
+        sink.TryGetLiveFileHandle(channelId, sessionId, out handle);
 
     public ValueTask<RecordingManualStartResult> StartManualAsync(
         RecordingCandidate candidate,

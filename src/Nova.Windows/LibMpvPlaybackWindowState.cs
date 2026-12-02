@@ -14,7 +14,8 @@ internal sealed record LibMpvPlaybackWindowState(
     bool MouseGesturesEnabled = true,
     LibMpvRightWheelAction RightWheelAction = LibMpvRightWheelAction.WindowScale,
     LibMpvMouseGestureAction MiddleClickAction = LibMpvMouseGestureAction.ToggleMute,
-    Dictionary<string, string>? MouseGestureBindings = null)
+    Dictionary<string, string>? MouseGestureBindings = null,
+    bool BbsCommentOverlayEnabled = true)
 {
     public const int MinVideoWidth = 160;
     public const int MinVideoHeight = 90;
@@ -67,7 +68,8 @@ internal sealed record LibMpvPlaybackWindowState(
                MouseGesturesEnabled == other.MouseGesturesEnabled &&
                RightWheelAction == other.RightWheelAction &&
                MiddleClickAction == other.MiddleClickAction &&
-               AreBindingsEqual(MouseGestureBindings, other.MouseGestureBindings);
+               AreBindingsEqual(MouseGestureBindings, other.MouseGestureBindings) &&
+               BbsCommentOverlayEnabled == other.BbsCommentOverlayEnabled;
     }
 
     public override int GetHashCode()
@@ -86,6 +88,7 @@ internal sealed record LibMpvPlaybackWindowState(
         hash.Add(MouseGesturesEnabled);
         hash.Add(RightWheelAction);
         hash.Add(MiddleClickAction);
+        hash.Add(BbsCommentOverlayEnabled);
         if (MouseGestureBindings is not null)
         {
             foreach (var pair in MouseGestureBindings.OrderBy(static entry => entry.Key, StringComparer.Ordinal))

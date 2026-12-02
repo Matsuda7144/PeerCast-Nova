@@ -400,8 +400,22 @@ public sealed class NovaWindowsStartupComposition
                 () => pathSource.Current.ExternalPlayerArguments);
         }
 
+        IDailyPlaybackPlayerLauncher? CreateTimeshiftLauncher()
+        {
+            var resolvedPath = libMpvLibraryPath ??
+                pathSource.Current.LibMpvLibraryPath ??
+                LibMpvRuntimeProvisioner.TryFindAvailableLibraryPath();
+            return string.IsNullOrWhiteSpace(resolvedPath)
+                ? null
+                : new LibMpvPlaybackPlayerLauncher(
+                    resolvedPath,
+                    audioStore,
+                    lowLatency: false,
+                    windowStateStore);
+        }
+
         return GuiNextDailyPlaybackSessionController.CreateSystemWithPlayerLauncherFactory(
-            CreateLauncher, recordingSettings, historyStore, publicChannels);
+            CreateLauncher, recordingSettings, historyStore, publicChannels, CreateTimeshiftLauncher);
     }
 
     internal static string? TryResolveAutoFallbackLibMpvPath(

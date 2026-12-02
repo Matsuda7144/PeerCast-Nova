@@ -10,7 +10,7 @@ internal sealed partial class GenesisGuiNextAppShellBridge
         private bool UsesChannelCard => Volatile.Read(ref _detached) == 0 &&
             GenesisGuiNextChannelCardLayout.Applies(IsModern, _tabs.SelectedTab);
         private nint[] CardTexts => [_detailsTitle, _detailsDescription, _detailsMetadata, _detailsIdentity];
-        private nint[] CardButtons => [_detailsRecordButton, _detailsStopRecordingButton, _detailsCopyButton,
+        private nint[] CardButtons => [_detailsRecordButton, _detailsStopRecordingButton, _detailsTimeshiftButton, _detailsCopyButton,
             _playButton, _stopButton, _relayStart, _relayStop];
         private nint[] VisualSubclassControls => [.. VisualButtons, .. CardTexts, .. CardButtons, .. _relayTree.VisualControls, .. TopVisualControls, .. RecordingVisualControls, .. _publishing.VisualControls, .. _settings.VisualControls, _listView, GetParent(_listView), _owner];
 
@@ -36,6 +36,7 @@ internal sealed partial class GenesisGuiNextAppShellBridge
             Place(_detailsRecordingStatus, layout.RecordingStatus);
             Place(_detailsRecordButton, layout.RecordButton);
             Place(_detailsStopRecordingButton, layout.StopButton);
+            Place(_detailsTimeshiftButton, layout.TimeshiftButton);
             Place(_relayStop, layout.RelayStopButton);
             Place(_relayStatus, layout.RelayStatus);
         }
@@ -93,7 +94,7 @@ internal sealed partial class GenesisGuiNextAppShellBridge
                 var disabled = (draw.ItemState & DrawItemDisabled) != 0;
                 var pressed = (draw.ItemState & 1) != 0;
                 var recording = draw.ControlId is DetailsRecordControlId or DetailsStopRecordingControlId;
-                var play = draw.ControlId == PlayControlId;
+                var play = draw.ControlId is PlayControlId or DetailsTimeshiftControlId;
                 var colors = GenesisGuiNextDesign.CardButtonColors(play, recording, disabled,
                     _hoverControl == draw.ControlWindow, pressed);
                 FillRectangle(draw.DeviceContext, draw.ItemRectangle, GenesisGuiNextDesign.Panel);
@@ -105,7 +106,7 @@ internal sealed partial class GenesisGuiNextAppShellBridge
                     _ = Ellipse(draw.DeviceContext, x - Scale(4), y - Scale(4), x + Scale(4), y + Scale(4));
                 else if (draw.ControlId is DetailsStopRecordingControlId or StopControlId or RelayStopControlId)
                     _ = GdiRectangle(draw.DeviceContext, x - Scale(4), y - Scale(4), x + Scale(4), y + Scale(4));
-                else if (draw.ControlId is PlayControlId or RelayStartControlId)
+                else if (draw.ControlId is PlayControlId or RelayStartControlId or DetailsTimeshiftControlId)
                 {
                     Line(draw.DeviceContext, x - Scale(3), y - Scale(5), x + Scale(5), y);
                     Line(draw.DeviceContext, x + Scale(5), y, x - Scale(3), y + Scale(5));

@@ -92,16 +92,18 @@ internal readonly record struct GenesisGuiNextRecordingLayout(
         ? Math.Max(16, BodyBottom - (BodyTop + CompactTitleHeight + CompactDescriptionHeight + CompactMetadataHeight + 3))
         : Math.Max(12, CompactBodySpan * 16 / 128);
 
-    internal static GenesisGuiNextAppShellPlacement.WindowRectangle RelayStart => Box(310, 184, 84, 28);
-    internal static GenesisGuiNextAppShellPlacement.WindowRectangle RelayStop => Box(402, 184, 84, 28);
-    internal GenesisGuiNextAppShellPlacement.WindowRectangle RelayStatus => Box(500, ActionTop, Math.Max(1, Width - 516), ActionHeight);
+    internal static GenesisGuiNextAppShellPlacement.WindowRectangle RelayStart => Box(410, 184, 84, 28);
+    internal static GenesisGuiNextAppShellPlacement.WindowRectangle RelayStop => Box(502, 184, 84, 28);
+    internal GenesisGuiNextAppShellPlacement.WindowRectangle RelayStatus => Box(598, ActionTop, Math.Max(1, Width - 614), ActionHeight);
     internal static GenesisGuiNextAppShellPlacement.WindowRectangle Record(bool allowAutomatic) => Box(16, 184, allowAutomatic ? 156 : 68, 28);
     internal static GenesisGuiNextAppShellPlacement.WindowRectangle Stop => Box(92, 184, 82, 28);
-    internal static GenesisGuiNextAppShellPlacement.WindowRectangle Copy => Box(182, 184, 104, 28);
+    internal static GenesisGuiNextAppShellPlacement.WindowRectangle Timeshift => Box(182, 184, 108, 28);
+    internal static GenesisGuiNextAppShellPlacement.WindowRectangle Copy => Box(298, 184, 104, 28);
 
-    internal GenesisGuiNextAppShellPlacement.WindowRectangle RelayStartButton => Box(310, ActionTop, 84, ActionHeight);
-    internal GenesisGuiNextAppShellPlacement.WindowRectangle RelayStopButton => Box(402, ActionTop, 84, ActionHeight);
+    internal GenesisGuiNextAppShellPlacement.WindowRectangle RelayStartButton => Box(410, ActionTop, 84, ActionHeight);
+    internal GenesisGuiNextAppShellPlacement.WindowRectangle RelayStopButton => Box(502, ActionTop, 84, ActionHeight);
     internal GenesisGuiNextAppShellPlacement.WindowRectangle RecordButton(bool allowAutomatic) => Box(16, ActionTop, allowAutomatic ? 156 : 68, ActionHeight);
     internal GenesisGuiNextAppShellPlacement.WindowRectangle StopButton => Box(92, ActionTop, 82, ActionHeight);
-    internal GenesisGuiNextAppShellPlacement.WindowRectangle CopyButton => Box(182, ActionTop, 104, ActionHeight);
+    internal GenesisGuiNextAppShellPlacement.WindowRectangle TimeshiftButton => Box(182, ActionTop, 108, ActionHeight);
+    internal GenesisGuiNextAppShellPlacement.WindowRectangle CopyButton => Box(298, ActionTop, 104, ActionHeight);
 }

@@ -356,6 +356,7 @@ internal sealed partial class GenesisGuiNextAppShellBridge
                     Place(modeButtons[i], RecordingToolbarLeft(slots[i]), 8, RecordingModeButtonWidth, 26);
                 Place(_relayStart, 12, RelayControlsTop, 84, 26);
                 Place(_relayStop, 102, RelayControlsTop, 84, 26);
+                Place(_detailsTimeshiftButton, 192, RelayControlsTop, DetailsTimeshiftButtonWidth, 26);
 
                 PlaceFooter();
                 _detailsUpdates.Reset();

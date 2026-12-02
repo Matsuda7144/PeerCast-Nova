@@ -16,6 +16,7 @@ internal sealed record LibMpvPlaybackWindowOptions
     public LibMpvPlaybackWindowState? InitialWindowState { get; init; }
     public string? ApplicationIconPath { get; init; } = Environment.ProcessPath;
     public PlaybackBbsSession? BbsSession { get; init; }
+    public bool IsTimeshift { get; init; }
 }
 
 internal sealed class LibMpvPlaybackWindowHost : IAsyncDisposable
@@ -39,6 +40,7 @@ internal sealed class LibMpvPlaybackWindowHost : IAsyncDisposable
     private const uint HcfHighContrastOn = 0x0001;
 
     private const int StatusBarHeight = 20;
+    private const int TimeshiftBarHeight = 28;
     private const int ThreadBarHeight = 20;
     private const int BbsInputBarHeight = 22;
     private const int BbsSendButtonWidth = 26;
@@ -78,6 +80,7 @@ internal sealed class LibMpvPlaybackWindowHost : IAsyncDisposable
     private const uint WindowMessageCtlColorEdit = 0x0133;
     private const uint WindowMessageMouseMove = 0x0200;
     private const uint WindowMessageLeftButtonDown = 0x0201;
+    private const uint WindowMessageLeftButtonUp = 0x0202;
     private const uint WindowMessageLeftButtonDblClk = 0x0203;
     private const uint WindowMessageRightButtonDown = 0x0204;
     private const uint WindowMessageRightButtonUp = 0x0205;
@@ -90,6 +93,7 @@ internal sealed class LibMpvPlaybackWindowHost : IAsyncDisposable
     private const uint WindowMessageBbsStateChanged = 0x8001;
     private const uint WindowMessageBbsPostCompleted = 0x8002;
     private const uint WindowMessageApplyAutoScale = 0x8003;
+    private const uint WindowMessageTimeshiftInvalidate = 0x8004;
 
     private const int GwlStyle = -16;
     private const nint HwndTopMost = -1;
@@ -140,6 +144,7 @@ internal sealed class LibMpvPlaybackWindowHost : IAsyncDisposable
     private const uint MenuCmdRefresh = 2001;
     private const uint MenuCmdToggleSage = 2002;
     private const uint MenuCmdOpenBrowser = 2003;
+    private const uint MenuCmdToggleBbsCommentOverlay = 2004;
     private const uint MenuCmdToggleAlwaysOnTop = 2101;
     private const uint MenuCmdToggleBorderless = 2102;
     private const uint MenuCmdToggleFullscreen = 2103;
@@ -168,6 +173,8 @@ internal sealed class LibMpvPlaybackWindowHost : IAsyncDisposable
     private const uint MenuCmdSeekBack5 = 2171;
     private const uint MenuCmdSeekForward5 = 2172;
     private const uint MenuCmdSeekForward30 = 2173;
+    private const uint MenuCmdSeekToStart = 2174;
+    private const uint MenuCmdJumpToLive = 2175;
     private const uint MenuCmdVolumeUp = 2180;
     private const uint MenuCmdVolumeDown = 2181;
     private const uint MenuCmdVolumePresetBase = 2182;
@@ -184,6 +191,8 @@ internal sealed class LibMpvPlaybackWindowHost : IAsyncDisposable
     private const int VirtualKeyShift = 0x10;
     private const nuint VirtualKeyEscape = 0x1B;
     private const nuint VirtualKeySpace = 0x20;
+    private const nuint VirtualKeyEnd = 0x23;
+    private const nuint VirtualKeyHome = 0x24;
     private const nuint VirtualKeyLeft = 0x25;
     private const nuint VirtualKeyUp = 0x26;
     private const nuint VirtualKeyRight = 0x27;
@@ -223,6 +232,7 @@ internal sealed class LibMpvPlaybackWindowHost : IAsyncDisposable
     private bool _stopRequested;
     private bool _disposed;
     private bool _bbsUseSage = true;
+    private bool _bbsCommentOverlayEnabled = true;
     private bool _bbsPosting;
     private bool _bbsHoverTimerActive;
     private string? _bbsPostError;
@@ -244,6 +254,14 @@ internal sealed class LibMpvPlaybackWindowHost : IAsyncDisposable
     private bool _autoResizeTo100PercentOnStart;
     private bool _appliedInitialAutoResize;
     private bool _userResized;
+    private readonly object _timeshiftSync = new();
+    private double _timeshiftPositionSeconds;
+    private double _timeshiftDurationSeconds;
+    private double? _timeshiftCacheEndSeconds;
+    private bool _timeshiftRecordingActive = true;
+    private bool _timeshiftDragging;
+    private double _timeshiftDragSeconds;
+    private static readonly double[] TimeshiftSpeedCycle = [1.0, 1.25, 1.5, 2.0, 0.75];
     private readonly LibMpvMouseGestureTracker _gestureTracker = new();
     private bool _mouseGesturesEnabled;
     private LibMpvRightWheelAction _rightWheelAction;
@@ -264,6 +282,7 @@ internal sealed class LibMpvPlaybackWindowHost : IAsyncDisposable
         _alwaysOnTop = initialState.AlwaysOnTop;
         _borderless = initialState.Borderless;
         _bbsUseSage = initialState.BbsUseSage;
+        _bbsCommentOverlayEnabled = initialState.BbsCommentOverlayEnabled;
         _autoResizeTo100PercentOnStart = initialState.AutoResizeTo100PercentOnStart;
         _mouseGesturesEnabled = initialState.MouseGesturesEnabled;
         _rightWheelAction = initialState.RightWheelAction;
@@ -292,6 +311,12 @@ internal sealed class LibMpvPlaybackWindowHost : IAsyncDisposable
 
     public event Action<double>? SeekRequested;
 
+    public event Action<double>? SeekAbsoluteRequested;
+
+    public event Action? SeekToStartRequested;
+
+    public event Action? JumpToLiveRequested;
+
     public Func<(IReadOnlyList<LibMpvAudioDevice> Devices, string? CurrentDevice)>? AudioDevicesProvider { get; set; }
 
     public event Action<string>? AudioDeviceSelected;
@@ -303,6 +328,37 @@ internal sealed class LibMpvPlaybackWindowHost : IAsyncDisposable
     public void UpdateStatusStats(string? statsText)
     {
         Volatile.Write(ref _statusStatsText, statsText);
+    }
+
+    public void UpdateTimeshiftProgress(
+        double positionSeconds,
+        double durationSeconds,
+        double? cacheEndSeconds,
+        bool isRecordingActive,
+        bool? isPaused)
+    {
+        lock (_timeshiftSync)
+        {
+            _timeshiftPositionSeconds = double.IsFinite(positionSeconds) ? Math.Max(0.0, positionSeconds) : 0.0;
+            _timeshiftDurationSeconds = double.IsFinite(durationSeconds) ? Math.Max(0.0, durationSeconds) : 0.0;
+            _timeshiftCacheEndSeconds = cacheEndSeconds is { } end && double.IsFinite(end) ? Math.Max(0.0, end) : null;
+            _timeshiftRecordingActive = isRecordingActive;
+            if (isPaused.HasValue)
+            {
+                _paused = isPaused.Value;
+            }
+        }
+
+        nint window;
+        lock (_sync)
+        {
+            window = _window;
+        }
+
+        if (window != 0 && IsWindow(window))
+        {
+            _ = PostMessageW(window, WindowMessageTimeshiftInvalidate, 0, 0);
+        }
     }
 
     public void UpdateVideoStats(LibMpvPlaybackStats stats)
@@ -340,6 +396,8 @@ internal sealed class LibMpvPlaybackWindowHost : IAsyncDisposable
     }
 
     public LibMpvPlaybackAudioState AudioState => _audio.Current;
+
+    public bool BbsCommentOverlayEnabled => Volatile.Read(ref _bbsCommentOverlayEnabled);
 
     public LibMpvPlaybackWindowState WindowState
     {
@@ -974,6 +1032,18 @@ internal sealed class LibMpvPlaybackWindowHost : IAsyncDisposable
             return true;
         }
 
+        if (IsTimeshift && virtualKey == VirtualKeyHome)
+        {
+            SeekToStartRequested?.Invoke();
+            return true;
+        }
+
+        if (IsTimeshift && virtualKey == VirtualKeyEnd)
+        {
+            JumpToLiveRequested?.Invoke();
+            return true;
+        }
+
         var changed = virtualKey switch
         {
             VirtualKeyUp => _audio.AdjustVolume(LibMpvPlaybackAudioState.VolumeStep),
@@ -1015,10 +1085,27 @@ internal sealed class LibMpvPlaybackWindowHost : IAsyncDisposable
                 return 1;
 
             case WindowMessageLeftButtonDown:
+                if (IsTimeshift && !_fullscreen && TryHandleTimeshiftLeftButtonDown(window, lParam))
+                {
+                    return 0;
+                }
+
                 if (!_fullscreen && IsClientPointInVideoArea(window, lParam))
                 {
                     _ = ReleaseCapture();
                     _ = SendMessageW(window, WindowMessageNcLeftButtonDown, HitCaption, 0);
+                    return 0;
+                }
+
+                return DefWindowProcW(window, message, wParam, lParam);
+
+            case WindowMessageLeftButtonUp:
+                if (_timeshiftDragging)
+                {
+                    _timeshiftDragging = false;
+                    _ = ReleaseCapture();
+                    SeekAbsoluteRequested?.Invoke(_timeshiftDragSeconds);
+                    _ = InvalidateRect(window, 0, false);
                     return 0;
                 }
 
@@ -1048,6 +1135,13 @@ internal sealed class LibMpvPlaybackWindowHost : IAsyncDisposable
                 return DefWindowProcW(window, message, wParam, lParam);
 
             case WindowMessageMouseMove:
+                if (_timeshiftDragging)
+                {
+                    var dragX = unchecked((short)(lParam.ToInt64() & 0xFFFF));
+                    UpdateTimeshiftDragFromX(window, dragX);
+                    return 0;
+                }
+
                 if (_gestureTracker.IsActive && _mouseGesturesEnabled && !_gestureTracker.WheelUsed)
                 {
                     var moveX = unchecked((short)(lParam.ToInt64() & 0xFFFF));
@@ -1103,6 +1197,7 @@ internal sealed class LibMpvPlaybackWindowHost : IAsyncDisposable
 
             case WindowMessageCancelMode:
             case WindowMessageCaptureChanged:
+                _timeshiftDragging = false;
                 if (_gestureTracker.IsActive)
                 {
                     _ = _gestureTracker.Cancel();
@@ -1239,6 +1334,10 @@ internal sealed class LibMpvPlaybackWindowHost : IAsyncDisposable
                 TryApplyInitialAutoScale(window);
                 return 0;
 
+            case WindowMessageTimeshiftInvalidate:
+                _ = InvalidateRect(window, 0, false);
+                return 0;
+
             case WindowMessageClose:
                 CaptureNormalWindowBounds(window);
                 _ = Win32AccessibilityAnnotation.Clear(_videoWindow);
@@ -1263,11 +1362,13 @@ internal sealed class LibMpvPlaybackWindowHost : IAsyncDisposable
 
     private bool HasBbs => _options.BbsSession is not null;
 
+    private bool IsTimeshift => _options.IsTimeshift;
+
     private int BottomBarsHeight => _fullscreen
         ? 0
-        : HasBbs
-            ? ThreadBarHeight + BbsInputBarHeight + StatusBarHeight
-            : StatusBarHeight;
+        : (HasBbs ? ThreadBarHeight + BbsInputBarHeight : 0) +
+          (IsTimeshift ? TimeshiftBarHeight : 0) +
+          StatusBarHeight;
 
     private void PaintControlBar(nint window)
     {
@@ -1290,6 +1391,12 @@ internal sealed class LibMpvPlaybackWindowHost : IAsyncDisposable
                 }
 
                 var statusTop = Math.Max(0, client.Bottom - StatusBarHeight);
+                if (IsTimeshift && !_fullscreen)
+                {
+                    var timeshiftTop = Math.Max(0, statusTop - TimeshiftBarHeight);
+                    PaintTimeshiftBar(hdc, client.Right, timeshiftTop);
+                }
+
                 if (_separatorBrush != 0 && statusTop < client.Bottom)
                 {
                     var separatorRect = new WindowRectangle
@@ -1427,6 +1534,11 @@ internal sealed class LibMpvPlaybackWindowHost : IAsyncDisposable
             }
 
             nextY += BbsInputBarHeight;
+        }
+
+        if (IsTimeshift)
+        {
+            nextY += TimeshiftBarHeight;
         }
 
         if (_volumeButton != 0)
@@ -1783,6 +1895,7 @@ internal sealed class LibMpvPlaybackWindowHost : IAsyncDisposable
 
             _ = AppendMenuW(menu, MenuFlagString, MenuCmdRefresh, "掲示板を更新");
             _ = AppendMenuW(menu, MenuFlagString | (_bbsUseSage ? MenuFlagChecked : 0), MenuCmdToggleSage, "sage で書き込む");
+            _ = AppendMenuW(menu, MenuFlagString | (BbsCommentOverlayEnabled ? MenuFlagChecked : 0), MenuCmdToggleBbsCommentOverlay, "新着コメントを映像上に表示");
             _ = AppendMenuW(menu, MenuFlagString, MenuCmdOpenBrowser, "ブラウザで開く");
 
             var anchor = GetWindowRect(_bbsThreadBar, out var barRect)
@@ -1797,6 +1910,10 @@ internal sealed class LibMpvPlaybackWindowHost : IAsyncDisposable
             {
                 _bbsUseSage = !_bbsUseSage;
                 UpdateSavedWindowState(s => s with { BbsUseSage = _bbsUseSage });
+            }
+            else if (selected == MenuCmdToggleBbsCommentOverlay)
+            {
+                ToggleBbsCommentOverlay();
             }
             else if (selected == MenuCmdOpenBrowser)
             {
@@ -2271,6 +2388,13 @@ internal sealed class LibMpvPlaybackWindowHost : IAsyncDisposable
             var seekMenu = CreatePopupMenu();
             if (seekMenu != 0)
             {
+                if (IsTimeshift)
+                {
+                    _ = AppendMenuW(seekMenu, MenuFlagString, MenuCmdSeekToStart, "先頭から再生 (Home)");
+                    _ = AppendMenuW(seekMenu, MenuFlagString, MenuCmdJumpToLive, "最新位置へ移動 (End)");
+                    _ = AppendMenuW(seekMenu, MenuFlagSeparator, 0, string.Empty);
+                }
+
                 _ = AppendMenuW(seekMenu, MenuFlagString, MenuCmdSeekBack30, "30秒戻す (Shift+←)");
                 _ = AppendMenuW(seekMenu, MenuFlagString, MenuCmdSeekBack5, "5秒戻す (←)");
                 _ = AppendMenuW(seekMenu, MenuFlagString, MenuCmdSeekForward5, "5秒進める (→)");
@@ -2333,6 +2457,10 @@ internal sealed class LibMpvPlaybackWindowHost : IAsyncDisposable
             _ = AppendMenuW(menu, MenuFlagString | (_alwaysOnTop ? MenuFlagChecked : 0), MenuCmdToggleAlwaysOnTop, "最前面に固定 (T)");
             _ = AppendMenuW(menu, MenuFlagString | (_borderless ? MenuFlagChecked : 0), MenuCmdToggleBorderless, "枠なし表示 (B)");
             _ = AppendMenuW(menu, MenuFlagString | (_fullscreen ? MenuFlagChecked : 0), MenuCmdToggleFullscreen, "フルスクリーン (F)");
+            if (HasBbs)
+            {
+                _ = AppendMenuW(menu, MenuFlagString | (BbsCommentOverlayEnabled ? MenuFlagChecked : 0), MenuCmdToggleBbsCommentOverlay, "新着コメントを映像上に表示");
+            }
             _ = AppendMenuW(menu, MenuFlagSeparator, 0, string.Empty);
             _ = AppendMenuW(menu, MenuFlagString, MenuCmdScreenshot, "スナップショットを保存 (S)");
             _ = AppendMenuW(menu, MenuFlagString, MenuCmdOpenScreenshotFolder, "スナップショットフォルダを開く");
@@ -2556,6 +2684,12 @@ internal sealed class LibMpvPlaybackWindowHost : IAsyncDisposable
                 case MenuCmdSeekForward30:
                     SeekRequested?.Invoke(30.0);
                     break;
+                case MenuCmdSeekToStart:
+                    SeekToStartRequested?.Invoke();
+                    break;
+                case MenuCmdJumpToLive:
+                    JumpToLiveRequested?.Invoke();
+                    break;
                 case MenuCmdVolumeUp:
                     if (_audio.AdjustVolume(LibMpvPlaybackAudioState.VolumeStep))
                     {
@@ -2574,6 +2708,9 @@ internal sealed class LibMpvPlaybackWindowHost : IAsyncDisposable
                     break;
                 case MenuCmdToggleAlwaysOnTop:
                     ToggleAlwaysOnTop(window);
+                    break;
+                case MenuCmdToggleBbsCommentOverlay:
+                    ToggleBbsCommentOverlay();
                     break;
                 case MenuCmdToggleBorderless:
                     ToggleBorderless(window);
@@ -2966,6 +3103,14 @@ internal sealed class LibMpvPlaybackWindowHost : IAsyncDisposable
         });
     }
 
+    private void ToggleBbsCommentOverlay()
+    {
+        var next = !Volatile.Read(ref _bbsCommentOverlayEnabled);
+        Volatile.Write(ref _bbsCommentOverlayEnabled, next);
+        UpdateSavedWindowState(s => s with { BbsCommentOverlayEnabled = next });
+        OsdMessageRequested?.Invoke(next ? "コメント表示: ON" : "コメント表示: OFF", 1500);
+    }
+
     private void UpdateSavedWindowState(Func<LibMpvPlaybackWindowState, LibMpvPlaybackWindowState> updater)
     {
         LibMpvPlaybackWindowState updated;
@@ -2999,6 +3144,285 @@ internal sealed class LibMpvPlaybackWindowHost : IAsyncDisposable
         var exception = new LibMpvPlaybackException(message);
         _started.TrySetException(exception);
         _closed.TrySetException(exception);
+    }
+
+    internal readonly record struct TimeshiftBarLayout(
+        WindowRectangle StartButton,
+        WindowRectangle PauseButton,
+        WindowRectangle SpeedButton,
+        WindowRectangle SeekTrack,
+        WindowRectangle TimeLabel,
+        WindowRectangle LiveButton)
+    {
+        public static TimeshiftBarLayout Compute(int clientWidth, int barTop)
+        {
+            var top = barTop + 4;
+            var bottom = barTop + TimeshiftBarHeight - 4;
+            var start = new WindowRectangle { Left = 6, Top = top, Right = 32, Bottom = bottom };
+            var pause = new WindowRectangle { Left = 36, Top = top, Right = 62, Bottom = bottom };
+            var speed = new WindowRectangle { Left = 66, Top = top, Right = 112, Bottom = bottom };
+
+            var liveRight = Math.Max(120, clientWidth - 6);
+            var liveLeft = Math.Max(speed.Right + 8, liveRight - 46);
+            var live = new WindowRectangle { Left = liveLeft, Top = top, Right = liveRight, Bottom = bottom };
+
+            var timeRight = Math.Max(speed.Right + 6, liveLeft - 6);
+            var timeLeft = Math.Max(speed.Right + 6, timeRight - 92);
+            var time = new WindowRectangle { Left = timeLeft, Top = top, Right = timeRight, Bottom = bottom };
+
+            var trackLeft = speed.Right + 8;
+            var trackRight = Math.Max(trackLeft, timeLeft - 8);
+            var track = new WindowRectangle { Left = trackLeft, Top = barTop + 10, Right = trackRight, Bottom = barTop + TimeshiftBarHeight - 10 };
+
+            return new(start, pause, speed, track, time, live);
+        }
+    }
+
+    internal static string FormatTimeshiftClock(double seconds)
+    {
+        if (!double.IsFinite(seconds) || seconds < 0)
+        {
+            return "0:00";
+        }
+
+        var totalSeconds = (long)Math.Floor(seconds);
+        var hours = totalSeconds / 3600;
+        var minutes = (totalSeconds % 3600) / 60;
+        var secs = totalSeconds % 60;
+        return hours > 0
+            ? string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{hours}:{minutes:D2}:{secs:D2}")
+            : string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{minutes}:{secs:D2}");
+    }
+
+    internal static double CalculateSeekSecondsFromX(int x, int trackLeft, int trackRight, double durationSeconds)
+    {
+        if (!double.IsFinite(durationSeconds) || durationSeconds <= 0 || trackRight <= trackLeft)
+        {
+            return 0.0;
+        }
+
+        var ratio = Math.Clamp((double)(x - trackLeft) / (trackRight - trackLeft), 0.0, 1.0);
+        return ratio * durationSeconds;
+    }
+
+    private void PaintTimeshiftBar(nint hdc, int clientWidth, int barTop)
+    {
+        if (_separatorBrush != 0)
+        {
+            var sep = new WindowRectangle { Left = 0, Top = barTop, Right = clientWidth, Bottom = barTop + 1 };
+            _ = FillRect(hdc, ref sep, _separatorBrush);
+        }
+
+        double pos, dur;
+        double? cacheEnd;
+        bool isRec, dragging;
+        double dragSec;
+        lock (_timeshiftSync)
+        {
+            pos = _timeshiftPositionSeconds;
+            dur = _timeshiftDurationSeconds;
+            cacheEnd = _timeshiftCacheEndSeconds;
+            isRec = _timeshiftRecordingActive;
+            dragging = _timeshiftDragging;
+            dragSec = _timeshiftDragSeconds;
+        }
+
+        var displayPos = dragging ? dragSec : pos;
+        var effectiveDur = Math.Max(dur, displayPos);
+        var layout = TimeshiftBarLayout.Compute(clientWidth, barTop);
+
+        var font = GetStockObject(StockDefaultGuiFont);
+        var previousFont = font != 0 ? SelectObject(hdc, font) : 0;
+        try
+        {
+            _ = SetBkMode(hdc, BkModeTransparent);
+
+            void DrawBtn(WindowRectangle r, string label, nint brush, int textColor)
+            {
+                if (brush != 0)
+                {
+                    _ = FillRect(hdc, ref r, brush);
+                }
+
+                _ = SetTextColor(hdc, textColor);
+                _ = DrawTextW(hdc, label, label.Length, ref r, DrawTextSingleLineCenter);
+            }
+
+            DrawBtn(layout.StartButton, "|<", _inputBrush, ColorText);
+            DrawBtn(layout.PauseButton, _paused ? "▶" : "||", _inputBrush, ColorText);
+            DrawBtn(layout.SpeedButton, LibMpvPlaybackClient.FormatSpeedLabel(_playbackSpeed), _inputBrush, ColorText);
+            DrawBtn(layout.LiveButton, isRec ? "LIVE" : "末尾", isRec ? _selectedBrush : _inputBrush, ColorText);
+
+            if (layout.SeekTrack.Right - layout.SeekTrack.Left >= 24)
+            {
+                var track = layout.SeekTrack;
+                if (_inputBrush != 0)
+                {
+                    _ = FillRect(hdc, ref track, _inputBrush);
+                }
+
+                if (effectiveDur > 0.01)
+                {
+                    var trackWidth = track.Right - track.Left;
+                    if (cacheEnd is { } cEnd && cEnd > 0 && _hoverBrush != 0)
+                    {
+                        var cacheRatio = Math.Clamp(cEnd / effectiveDur, 0.0, 1.0);
+                        var cacheRect = new WindowRectangle
+                        {
+                            Left = track.Left,
+                            Top = track.Top,
+                            Right = track.Left + (int)Math.Round(trackWidth * cacheRatio),
+                            Bottom = track.Bottom,
+                        };
+                        _ = FillRect(hdc, ref cacheRect, _hoverBrush);
+                    }
+
+                    var posRatio = Math.Clamp(displayPos / effectiveDur, 0.0, 1.0);
+                    var fillRight = track.Left + (int)Math.Round(trackWidth * posRatio);
+                    if (_accentBrush != 0 && fillRight > track.Left)
+                    {
+                        var fillRect = new WindowRectangle
+                        {
+                            Left = track.Left,
+                            Top = track.Top,
+                            Right = fillRight,
+                            Bottom = track.Bottom,
+                        };
+                        _ = FillRect(hdc, ref fillRect, _accentBrush);
+                    }
+
+                    var thumbX = Math.Clamp(fillRight, track.Left + 2, track.Right - 2);
+                    var thumbRect = new WindowRectangle
+                    {
+                        Left = thumbX - 2,
+                        Top = track.Top - 3,
+                        Right = thumbX + 2,
+                        Bottom = track.Bottom + 3,
+                    };
+                    if (_accentBrush != 0)
+                    {
+                        _ = FillRect(hdc, ref thumbRect, _accentBrush);
+                    }
+                }
+            }
+
+            if (layout.TimeLabel.Right - layout.TimeLabel.Left >= 40)
+            {
+                var timeRect = layout.TimeLabel;
+                var timeText = $"{FormatTimeshiftClock(displayPos)} / {FormatTimeshiftClock(effectiveDur)}";
+                _ = SetTextColor(hdc, ColorSecondaryText);
+                _ = DrawTextW(hdc, timeText, timeText.Length, ref timeRect, DrawTextSingleLineCenter);
+            }
+        }
+        finally
+        {
+            if (previousFont != 0)
+            {
+                _ = SelectObject(hdc, previousFont);
+            }
+        }
+    }
+
+    private bool TryHandleTimeshiftLeftButtonDown(nint window, nint lParam)
+    {
+        if (!GetClientRect(window, out var client))
+        {
+            return false;
+        }
+
+        var x = unchecked((short)(lParam.ToInt64() & 0xFFFF));
+        var y = unchecked((short)((lParam.ToInt64() >> 16) & 0xFFFF));
+        var statusTop = Math.Max(0, client.Bottom - StatusBarHeight);
+        var timeshiftTop = Math.Max(0, statusTop - TimeshiftBarHeight);
+        if (y < timeshiftTop || y >= statusTop)
+        {
+            return false;
+        }
+
+        var layout = TimeshiftBarLayout.Compute(client.Right, timeshiftTop);
+
+        static bool Hit(WindowRectangle r, int px, int py) =>
+            px >= r.Left && px < r.Right && py >= r.Top && py < r.Bottom;
+
+        if (Hit(layout.StartButton, x, y))
+        {
+            SeekToStartRequested?.Invoke();
+            return true;
+        }
+
+        if (Hit(layout.PauseButton, x, y))
+        {
+            TogglePause();
+            _ = InvalidateRect(window, 0, false);
+            return true;
+        }
+
+        if (Hit(layout.SpeedButton, x, y))
+        {
+            var nextIndex = 0;
+            for (var i = 0; i < TimeshiftSpeedCycle.Length; i++)
+            {
+                if (Math.Abs(_playbackSpeed - TimeshiftSpeedCycle[i]) < 0.01)
+                {
+                    nextIndex = (i + 1) % TimeshiftSpeedCycle.Length;
+                    break;
+                }
+            }
+
+            ApplyPlaybackSpeed(TimeshiftSpeedCycle[nextIndex]);
+            _ = InvalidateRect(window, 0, false);
+            return true;
+        }
+
+        if (Hit(layout.LiveButton, x, y))
+        {
+            JumpToLiveRequested?.Invoke();
+            return true;
+        }
+
+        var hitTrack = new WindowRectangle
+        {
+            Left = layout.SeekTrack.Left,
+            Top = timeshiftTop,
+            Right = layout.SeekTrack.Right,
+            Bottom = statusTop,
+        };
+        if (layout.SeekTrack.Right - layout.SeekTrack.Left >= 24 && Hit(hitTrack, x, y))
+        {
+            double dur;
+            lock (_timeshiftSync)
+            {
+                dur = Math.Max(_timeshiftDurationSeconds, _timeshiftPositionSeconds);
+                _timeshiftDragging = true;
+                _timeshiftDragSeconds = CalculateSeekSecondsFromX(x, layout.SeekTrack.Left, layout.SeekTrack.Right, dur);
+            }
+
+            _ = SetCapture(window);
+            _ = InvalidateRect(window, 0, false);
+            return true;
+        }
+
+        return true;
+    }
+
+    private void UpdateTimeshiftDragFromX(nint window, int x)
+    {
+        if (!GetClientRect(window, out var client))
+        {
+            return;
+        }
+
+        var statusTop = Math.Max(0, client.Bottom - StatusBarHeight);
+        var timeshiftTop = Math.Max(0, statusTop - TimeshiftBarHeight);
+        var layout = TimeshiftBarLayout.Compute(client.Right, timeshiftTop);
+
+        lock (_timeshiftSync)
+        {
+            var dur = Math.Max(_timeshiftDurationSeconds, _timeshiftPositionSeconds);
+            _timeshiftDragSeconds = CalculateSeekSecondsFromX(x, layout.SeekTrack.Left, layout.SeekTrack.Right, dur);
+        }
+
+        _ = InvalidateRect(window, 0, false);
     }
 
     private static readonly WindowProcedure DefaultVideoWindowProcedure = DefWindowProcW;

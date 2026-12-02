@@ -73,7 +73,7 @@ public sealed class GenesisGuiNextChannelCardTests
         var layout = new GenesisGuiNextChannelCardLayout(details.Width);
         var texts = new[] { layout.Title, layout.Description, layout.Metadata, layout.Identity, layout.RecordingStatus, layout.RelayStatus };
         var buttons = new[] { GenesisGuiNextChannelCardLayout.Record, GenesisGuiNextChannelCardLayout.Stop,
-            GenesisGuiNextChannelCardLayout.RelayStop };
+            GenesisGuiNextChannelCardLayout.Timeshift, GenesisGuiNextChannelCardLayout.RelayStop };
         var all = texts.Concat(buttons).ToArray();
         foreach (var bounds in all)
         {
@@ -109,7 +109,7 @@ public sealed class GenesisGuiNextChannelCardTests
             Assert.InRange(GenesisGuiNextChannelListStyle.RowHeight, GenesisGuiNextDesign.RowImageHeight, 36);
             var card = new GenesisGuiNextChannelCardLayout(details.Width);
             var regions = new[] { card.Title, card.Description, card.Metadata, card.Identity, card.RecordingStatus, card.RelayStatus }
-                .Concat(new[] { GenesisGuiNextChannelCardLayout.Record, GenesisGuiNextChannelCardLayout.Stop, GenesisGuiNextChannelCardLayout.RelayStop }).ToArray();
+                .Concat(new[] { GenesisGuiNextChannelCardLayout.Record, GenesisGuiNextChannelCardLayout.Stop, GenesisGuiNextChannelCardLayout.Timeshift, GenesisGuiNextChannelCardLayout.RelayStop }).ToArray();
             Assert.Equal(22, card.Title.Left); // text uses the left edge; there is no thumbnail slot
             Assert.True(card.Metadata.Height >= 5 * GenesisGuiNextDesign.BodyFontHeight);
             foreach (var r in regions)

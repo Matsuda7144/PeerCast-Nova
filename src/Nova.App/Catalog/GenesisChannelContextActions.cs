@@ -28,6 +28,9 @@ internal sealed record GenesisChannelContextTarget(
 {
     public string? DetailsText { get; init; }
     public string SourceToCopy { get; init; } = string.Empty;
+    public bool CanTimeshift { get; init; }
+    public ChannelId? TimeshiftChannelId { get; init; }
+    public string? TimeshiftChannelName { get; init; }
     public string RecordingLabel => StopRecording ? "録画停止" : "録画開始";
 }
 
@@ -39,6 +42,7 @@ internal interface IGenesisChannelContextEffects
     bool DirectoryExists(string path);
     void OpenDirectory(string path);
     void Report(GenesisGuiNextChannelContextFailure failure);
+    void ReportTimeshiftError(string message) { }
 }
 
 internal static class GenesisChannelContextActions
@@ -51,6 +55,14 @@ internal static class GenesisChannelContextActions
             GenesisRecordingCandidateAdapter.TryGetChannelId(channel, out var id) && recording.ChannelId == id);
         var stop = presentation.IsRecording && (manual is not null || presentation.CanStop);
         var details = GenesisGuiNextChannelDetailsProjection.FromRow(row);
+        ChannelId? timeshiftChannelId = row.ActiveRecording?.ChannelId;
+        if (timeshiftChannelId is null && channel is not null &&
+            GenesisRecordingCandidateAdapter.TryGetChannelId(channel, out var resolvedChannelId))
+        {
+            timeshiftChannelId = resolvedChannelId;
+        }
+        var canTimeshift = timeshiftChannelId is not null &&
+            viewModel.CanStartTimeshiftPlayback(timeshiftChannelId);
         return new(GenesisContactUrl.Normalize(channel?.ContactUrl), channel, stop,
             stop ? presentation.CanStop && manual is not null : presentation.CanRecord,
             manual?.ChannelId, manual?.SessionId,
@@ -58,12 +70,16 @@ internal static class GenesisChannelContextActions
         {
             DetailsText = viewModel.UsesModernAppearance ? details.CopyText : null,
             SourceToCopy = details.Source,
+            CanTimeshift = canTimeshift,
+            TimeshiftChannelId = timeshiftChannelId,
+            TimeshiftChannelName = row.ActiveRecording?.ChannelName ?? channel?.Name,
         };
     }
 
     public static bool IsAction(GenesisChannelContextMenuCommand command) => command is
         GenesisChannelContextMenuCommand.OpenContact or GenesisChannelContextMenuCommand.CopyContact or
-        GenesisChannelContextMenuCommand.Recording or GenesisChannelContextMenuCommand.OpenRecordingDirectory or GenesisChannelContextMenuCommand.CopyDetails;
+        GenesisChannelContextMenuCommand.Recording or GenesisChannelContextMenuCommand.TimeshiftPlayback or
+        GenesisChannelContextMenuCommand.OpenRecordingDirectory or GenesisChannelContextMenuCommand.CopyDetails;
 
     public static async Task ExecuteAsync(GenesisMainViewModel viewModel, GenesisChannelContextTarget target,
         GenesisChannelContextMenuCommand command, IGenesisChannelContextEffects effects)
@@ -86,6 +102,17 @@ internal static class GenesisChannelContextActions
                         await viewModel.StopManualRecordingAsync(channelId, sessionId).ConfigureAwait(false);
                     else if (!target.StopRecording && target.RecordingChannel is { } channel)
                         await viewModel.StartManualRecordingAsync(channel).ConfigureAwait(false);
+                    break;
+                case GenesisChannelContextMenuCommand.TimeshiftPlayback
+                    when target.CanTimeshift && target.TimeshiftChannelId is { } tsChannelId:
+                    var outcome = await viewModel
+                        .StartTimeshiftPlaybackAsync(tsChannelId, target.TimeshiftChannelName, target.ContactUrl)
+                        .ConfigureAwait(false);
+                    if (outcome.Kind != GenesisTimeshiftPlaybackCommandKind.Started &&
+                        !string.IsNullOrWhiteSpace(outcome.ErrorMessage))
+                    {
+                        effects.ReportTimeshiftError(outcome.ErrorMessage);
+                    }
                     break;
                 case GenesisChannelContextMenuCommand.OpenRecordingDirectory:
                     if (!GenesisRecordingOutputDirectorySettings.TryNormalize(target.RecordingDirectory, out var directory) ||
@@ -124,4 +151,6 @@ internal sealed class SystemGenesisChannelContextEffects(nint owner) : IGenesisC
     }
     public void Report(GenesisGuiNextChannelContextFailure failure) =>
         SystemGenesisGuiNextChannelContextFeedback.Report(owner, failure);
+    public void ReportTimeshiftError(string message) =>
+        _ = Win32NativeMethods.MessageBoxW(owner, message, "追っかけ再生", 0x00000030);
 }

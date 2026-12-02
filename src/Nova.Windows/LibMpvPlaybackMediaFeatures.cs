@@ -7,7 +7,10 @@ internal sealed record LibMpvPlaybackStats(
     int VideoHeight,
     double? VideoFps,
     double? TotalBitrateBps,
-    double? CacheDurationSeconds)
+    double? CacheDurationSeconds,
+    double? TimePositionSeconds = null,
+    double? CacheEndSeconds = null,
+    bool? IsPaused = null)
 {
     public string FormatCompact()
     {

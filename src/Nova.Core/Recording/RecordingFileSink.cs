@@ -214,6 +214,11 @@ public sealed class RecordingFileSink :
 
             ArgumentException.ThrowIfNullOrWhiteSpace(path);
 
+            var liveHandle = new RecordingLiveFileHandle(
+                active.Session.SessionId,
+                active.Session.ChannelId,
+                System.IO.Path.GetFullPath(path));
+
             using (var sourceOpenLifetime =
                    CancellationTokenSource.CreateLinkedTokenSource(
                     cancellationToken,
@@ -241,12 +246,14 @@ public sealed class RecordingFileSink :
                     StringComparison.OrdinalIgnoreCase))
             {
                 source = new FlvRecordingTimestampNormalizingStream(
-                    new FlvRecordingDecodableStartStream(source));
+                    new FlvRecordingDecodableStartStream(source),
+                    liveHandle);
             }
 
             if (!active.TryStart(
                 source,
-                path))
+                path,
+                liveHandle))
             {
                 var stoppedSource = source;
                 source = null;
@@ -360,6 +367,47 @@ public sealed class RecordingFileSink :
         return noDecodableVideoStart
             ? RecordingSinkStopResult.NoDecodableVideoStart
             : RecordingSinkStopResult.Stopped;
+    }
+
+    public bool TryGetLiveFileHandle(
+        ChannelId channelId,
+        out RecordingLiveFileHandle? handle)
+    {
+        ArgumentNullException.ThrowIfNull(channelId);
+        lock (gate)
+        {
+            if (activeByChannel.TryGetValue(channelId, out var active) &&
+                active.LiveFileHandle is { } liveHandle)
+            {
+                handle = liveHandle;
+                return true;
+            }
+        }
+
+        handle = null;
+        return false;
+    }
+
+    public bool TryGetLiveFileHandle(
+        ChannelId channelId,
+        RecordingSessionId sessionId,
+        out RecordingLiveFileHandle? handle)
+    {
+        ArgumentNullException.ThrowIfNull(channelId);
+        ArgumentNullException.ThrowIfNull(sessionId);
+        lock (gate)
+        {
+            if (activeByChannel.TryGetValue(channelId, out var active) &&
+                active.Session.SessionId == sessionId &&
+                active.LiveFileHandle is { } liveHandle)
+            {
+                handle = liveHandle;
+                return true;
+            }
+        }
+
+        handle = null;
+        return false;
     }
 
     public bool TryGetStatus(
@@ -481,6 +529,7 @@ public sealed class RecordingFileSink :
             startCompletion = new(
                 TaskCreationOptions.RunContinuationsAsynchronously);
         private Task<RecordingFileWriteOutcome>? writeTask;
+        private RecordingLiveFileHandle? liveFileHandle;
         private RecordingFileWriteOutcome? writeOutcome;
         private RecordingFaultDescriptor? fault;
         private Exception? startFailure;
@@ -599,9 +648,21 @@ public sealed class RecordingFileSink :
             }
         }
 
+        public RecordingLiveFileHandle? LiveFileHandle
+        {
+            get
+            {
+                lock (gate)
+                {
+                    return liveFileHandle;
+                }
+            }
+        }
+
         public bool TryStart(
             Stream source,
-            string path)
+            string path,
+            RecordingLiveFileHandle? liveHandle = null)
         {
             ArgumentNullException.ThrowIfNull(source);
             ArgumentException.ThrowIfNullOrWhiteSpace(path);
@@ -633,10 +694,12 @@ public sealed class RecordingFileSink :
                     }
                 }
 
+                liveFileHandle = liveHandle;
                 ObserveDiagnostic(RecordingDiagnosticEventKind.WriterAdmitted);
                 writeTask = RunAsync(
                     source,
-                    path);
+                    path,
+                    liveHandle);
                 startCompletion.TrySetResult(writeTask);
                 return true;
             }
@@ -803,7 +866,8 @@ public sealed class RecordingFileSink :
 
         private async Task<RecordingFileWriteOutcome> RunAsync(
             Stream source,
-            string path)
+            string path,
+            RecordingLiveFileHandle? liveHandle)
         {
             try
             {
@@ -827,7 +891,8 @@ public sealed class RecordingFileSink :
                                 }
                             }
                         },
-                        stopping.Token).ConfigureAwait(false);
+                        stopping.Token,
+                        liveHandle).ConfigureAwait(false);
 
                     lock (gate)
                     {

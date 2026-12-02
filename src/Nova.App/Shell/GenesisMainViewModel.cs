@@ -24,6 +24,7 @@ public sealed partial class GenesisMainViewModel : INotifyPropertyChanged
         Foundation.Configuration.NovaGuiMode.Modern;
     private readonly IPlaybackSessionController _controller;
     private readonly IGenesisManualRecordingSessionController? _recordingController;
+    private readonly IGenesisTimeshiftPlaybackController? _timeshiftController;
     private readonly GenesisManualRecordingCommandLanes _recordingCommandLanes = new();
     private readonly ConcurrentDictionary<ChannelId, RecordingCommandStatus>
         _recordingCommands = new();
@@ -65,6 +66,7 @@ public sealed partial class GenesisMainViewModel : INotifyPropertyChanged
         _controller = controller;
         NetworkSettingsAdapter = networkSettingsAdapter;
         _recordingController = controller as IGenesisManualRecordingSessionController;
+        _timeshiftController = controller as IGenesisTimeshiftPlaybackController;
         _automaticRecordingCommands = controller is GuiNextDailyPlaybackSessionController guiNext
             ? guiNext.AutomaticRecordingUserCommands : controller as IGenesisAutomaticRecordingUserCommands;
         if (_automaticRecordingCommands is not null)
@@ -227,6 +229,58 @@ public sealed partial class GenesisMainViewModel : INotifyPropertyChanged
             })
             .ToArray());
         }
+    }
+
+    internal bool CanStartTimeshiftPlayback(ChannelId? channelId) =>
+        channelId is not null && (_timeshiftController?.CanStartTimeshift(channelId) ?? false);
+
+    internal ValueTask<GenesisTimeshiftPlaybackCommandOutcome> StartTimeshiftPlaybackAsync(
+        ChannelId channelId,
+        string? channelName,
+        string? contactUrl,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(channelId);
+        return _timeshiftController is not null
+            ? _timeshiftController.StartTimeshiftAsync(channelId, channelName, contactUrl, cancellationToken)
+            : ValueTask.FromResult(new GenesisTimeshiftPlaybackCommandOutcome(
+                GenesisTimeshiftPlaybackCommandKind.Unavailable,
+                "追っかけ再生は利用できません。"));
+    }
+
+    internal ValueTask<GenesisTimeshiftPlaybackCommandOutcome> StartTimeshiftPlaybackAsync(
+        GenesisChannelItem channel,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(channel);
+        if (!GenesisRecordingCandidateAdapter.TryGetChannelId(channel, out var channelId) ||
+            channelId is null)
+        {
+            return ValueTask.FromResult(new GenesisTimeshiftPlaybackCommandOutcome(
+                GenesisTimeshiftPlaybackCommandKind.Unavailable,
+                "チャンネル ID を解決できませんでした。"));
+        }
+
+        return StartTimeshiftPlaybackAsync(channelId, channel.Name, channel.ContactUrl, cancellationToken);
+    }
+
+    internal ValueTask<GenesisTimeshiftPlaybackCommandOutcome> StartTimeshiftPlaybackAsync(
+        GenesisGuiNextActiveRecording recording,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(recording);
+        string? contactUrl = null;
+        foreach (var channel in _channels)
+        {
+            if (GenesisRecordingCandidateAdapter.TryGetChannelId(channel, out var currentId) &&
+                currentId == recording.ChannelId)
+            {
+                contactUrl = channel.ContactUrl;
+                break;
+            }
+        }
+
+        return StartTimeshiftPlaybackAsync(recording.ChannelId, recording.ChannelName, contactUrl, cancellationToken);
     }
 
     internal IReadOnlyList<GenesisGuiNextActiveRecording> ActiveManualRecordings =>
