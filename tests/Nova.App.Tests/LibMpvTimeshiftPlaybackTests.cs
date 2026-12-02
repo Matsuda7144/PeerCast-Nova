@@ -1,6 +1,5 @@
 using System.Threading.Channels;
 using PeerCast.Nova.Core.Channels;
-using PeerCast.Nova.Core.Recording;
 using PeerCast.Nova.Playback;
 using PeerCast.Nova.Windows;
 
