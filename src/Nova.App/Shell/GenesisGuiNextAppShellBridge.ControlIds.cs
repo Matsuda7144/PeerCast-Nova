@@ -37,6 +37,8 @@ internal sealed partial class GenesisGuiNextAppShellBridge
     internal const int NotifySoundPathId = 1203;
     internal const int NotifySoundBrowseId = 1204;
     internal const int NotifySoundResetId = 1205;
+    internal const int TimeshiftRetentionHoursId = 1206;
+    internal const int TimeshiftMaxGigabytesId = 1207;
     internal const int ConnectionInputId = 1210;
     internal const int ConnectionAutoMappingId = 1216;
     internal const int ConnectionWanId = 1217;

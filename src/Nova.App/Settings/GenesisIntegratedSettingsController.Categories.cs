@@ -22,6 +22,11 @@ internal sealed partial class GenesisIntegratedSettingsController
     private nint _setupLibMpv;
     private nint _externalPlayerArgsLabel;
     private nint _externalPlayerArgs;
+    private nint _timeshiftRetentionLabel;
+    private nint _timeshiftRetentionInput;
+    private nint _timeshiftMaxGbLabel;
+    private nint _timeshiftMaxGbInput;
+    private nint _timeshiftSummaryLabel;
     private nint _notifyNew;
     private nint _notifyFavorite;
     private nint _notifySound;
@@ -135,6 +140,39 @@ internal sealed partial class GenesisIntegratedSettingsController
         _ = SendMessageTextW(_externalPlayerArgs, 0x1501, 1, "{url} {title} {contact}（空欄で既定）");
         _settingsReset = Button("未設定に戻す", SettingsResetId);
         _setupLibMpv = Button("公式 libmpv を自動導入", SetupLibMpvId);
+        _timeshiftRetentionLabel = CreateWindowExW(0, "STATIC", "タイムシフト保持(時間)", WindowStyleChild | WindowStyleVisible, 0, 0, 1, 1, _settingsPane, 0, instance, 0);
+        _timeshiftRetentionInput = CreateWindowExW(
+            0,
+            "EDIT",
+            string.Empty,
+            WindowStyleChild | WindowStyleVisible | WindowStyleTabStop | 0x2000,
+            0,
+            0,
+            1,
+            1,
+            _settingsPane,
+            (nint)TimeshiftRetentionHoursId,
+            instance,
+            0); // ES_NUMBER
+        _ = SendMessageW(_timeshiftRetentionInput, 0x00C5, 4, 0);
+        _ = Win32AccessibilityAnnotation.SetName(_timeshiftRetentionInput, "タイムシフト保持時間（0で無期限）");
+        _timeshiftMaxGbLabel = CreateWindowExW(0, "STATIC", "タイムシフト上限(GB)", WindowStyleChild | WindowStyleVisible, 0, 0, 1, 1, _settingsPane, 0, instance, 0);
+        _timeshiftMaxGbInput = CreateWindowExW(
+            0,
+            "EDIT",
+            string.Empty,
+            WindowStyleChild | WindowStyleVisible | WindowStyleTabStop | 0x2000,
+            0,
+            0,
+            1,
+            1,
+            _settingsPane,
+            (nint)TimeshiftMaxGigabytesId,
+            instance,
+            0); // ES_NUMBER
+        _ = SendMessageW(_timeshiftMaxGbInput, 0x00C5, 6, 0);
+        _ = Win32AccessibilityAnnotation.SetName(_timeshiftMaxGbInput, "タイムシフト最大合計容量GB（0で無制限）");
+        _timeshiftSummaryLabel = CreateWindowExW(0, "STATIC", string.Empty, WindowStyleChild | WindowStyleVisible, 0, 0, 1, 1, _settingsPane, 0, instance, 0);
         _notifySoundLabel = CreateWindowExW(0, "STATIC", "通知音ファイル", WindowStyleChild | WindowStyleVisible, 0, 0, 1, 1, _settingsPane, 0, instance, 0);
         _notifySoundPath = CreateWindowExW(
             0,
@@ -242,6 +280,7 @@ internal sealed partial class GenesisIntegratedSettingsController
         Show(_generalCancel, !notification);
         var internalPlayback = PlaybackCategory && _pathSettings!.PlayerMode == GenesisPlaybackPlayerMode.Internal;
         var externalPlayback = PlaybackCategory && _pathSettings!.PlayerMode == GenesisPlaybackPlayerMode.External;
+        var recordingCategory = _settingsCategory == GenesisIntegratedSettingsCategory.Recording;
         Show(_internalPlayerChoice, PlaybackCategory);
         Show(_externalPlayerChoice, PlaybackCategory);
         Show(_lowLatencyPlayback, internalPlayback);
@@ -251,6 +290,11 @@ internal sealed partial class GenesisIntegratedSettingsController
         Show(_settingsBrowse, PathCategory);
         Show(_settingsReset, PathCategory && _pathSettings!.CanReset);
         Show(_setupLibMpv, PlaybackCategory && _pathSettings!.CanSetupLibMpv);
+        Show(_timeshiftRetentionLabel, recordingCategory);
+        Show(_timeshiftRetentionInput, recordingCategory);
+        Show(_timeshiftMaxGbLabel, recordingCategory);
+        Show(_timeshiftMaxGbInput, recordingCategory);
+        Show(_timeshiftSummaryLabel, recordingCategory);
         Show(_notifySoundLabel, notification);
         Show(_notifySoundPath, notification);
         Show(_notifySoundBrowse, notification);
@@ -328,6 +372,30 @@ internal sealed partial class GenesisIntegratedSettingsController
                 if (ReadExternalPlayerArguments(out var text))
                 {
                     _pathSettings!.EditExternalPlayerArguments(text);
+                }
+
+                Refresh();
+            }
+
+            return true;
+        }
+
+        if (_settingsCategory == GenesisIntegratedSettingsCategory.Recording &&
+            ((id == TimeshiftRetentionHoursId && control == _timeshiftRetentionInput) ||
+             (id == TimeshiftMaxGigabytesId && control == _timeshiftMaxGbInput)))
+        {
+            if (!_updatingSettingsPath)
+            {
+                if (ReadSettingsTextBox(control, 16, out var text))
+                {
+                    if (id == TimeshiftRetentionHoursId)
+                    {
+                        _pathSettings!.EditTimeshiftRetentionHours(text);
+                    }
+                    else
+                    {
+                        _pathSettings!.EditTimeshiftMaxGigabytes(text);
+                    }
                 }
 
                 Refresh();
@@ -546,9 +614,10 @@ internal sealed partial class GenesisIntegratedSettingsController
                 _ = Win32AccessibilityAnnotation.SetName(_settingsPath, "録画保存先フォルダーのパス");
                 _ = SetWindowTextW(_generalTitle, "録画・保存先設定");
                 _ = SetWindowTextW(_generalNotice, GenesisRecordingOutputDirectorySettings.NextStartNotice +
-                    "\r\n「既定値に戻す」は即時保存します。フォルダーや録画ファイルは作成・移動しません。");
+                    "\r\n「既定値に戻す」は即時保存します。タイムシフトは 0 で無期限・容量無制限になります。");
                 _ = SetWindowTextW(_generalRuntime, "現在の保存先: " + page.RuntimeDirectory);
                 _ = SetWindowTextW(_generalConfigured, "設定済み保存先: " + page.EffectiveDirectory + (page.Saved.Length == 0 ? "（既定）" : string.Empty));
+                _ = SetWindowTextW(_timeshiftSummaryLabel, "現在: " + page.TimeshiftSummaryText + "（0=無制限）");
             }
 
             _updatingSettingsPath = true;
@@ -565,6 +634,21 @@ internal sealed partial class GenesisIntegratedSettingsController
                      existingArgs != page.ExternalPlayerArguments))
                 {
                     _ = SetWindowTextW(_externalPlayerArgs, page.ExternalPlayerArguments);
+                }
+
+                if (!PlaybackCategory)
+                {
+                    if (!ReadSettingsTextBox(_timeshiftRetentionInput, 16, out var existingHours) ||
+                        existingHours != page.TimeshiftRetentionHoursDraft)
+                    {
+                        _ = SetWindowTextW(_timeshiftRetentionInput, page.TimeshiftRetentionHoursDraft);
+                    }
+
+                    if (!ReadSettingsTextBox(_timeshiftMaxGbInput, 16, out var existingGb) ||
+                        existingGb != page.TimeshiftMaxGigabytesDraft)
+                    {
+                        _ = SetWindowTextW(_timeshiftMaxGbInput, page.TimeshiftMaxGigabytesDraft);
+                    }
                 }
             }
             finally
@@ -628,6 +712,11 @@ internal sealed partial class GenesisIntegratedSettingsController
             MoveControl(_generalConfigured, layout.PathSaved(PlaybackCategory));
             MoveControl(_settingsPath, layout.PathInput(PlaybackCategory));
             MoveControl(_settingsBrowse, layout.Browse(PlaybackCategory));
+            MoveControl(_timeshiftRetentionLabel, GenesisGuiNextSettingsLayout.TimeshiftRetentionLabel);
+            MoveControl(_timeshiftRetentionInput, GenesisGuiNextSettingsLayout.TimeshiftRetentionInput);
+            MoveControl(_timeshiftMaxGbLabel, GenesisGuiNextSettingsLayout.TimeshiftMaxGbLabel);
+            MoveControl(_timeshiftMaxGbInput, GenesisGuiNextSettingsLayout.TimeshiftMaxGbInput);
+            MoveControl(_timeshiftSummaryLabel, layout.TimeshiftSummaryLabel);
             MoveControl(_generalStatus, layout.PathStatus(PlaybackCategory));
         }
         else if (_settingsCategory == GenesisIntegratedSettingsCategory.Notifications)
@@ -650,7 +739,7 @@ internal sealed partial class GenesisIntegratedSettingsController
 
     internal void RefreshPathFocus(nint window)
     {
-        if ((window == _settingsPath || window == _externalPlayerArgs || window == _notifySoundPath || NetworkSettingsInputs.Contains(window)) && IsOpen)
+        if ((window == _settingsPath || window == _externalPlayerArgs || window == _timeshiftRetentionInput || window == _timeshiftMaxGbInput || window == _notifySoundPath || NetworkSettingsInputs.Contains(window)) && IsOpen)
         {
             _ = RedrawWindow(_settingsPane, 0, 0, 0x0001 | 0x0004);
         }

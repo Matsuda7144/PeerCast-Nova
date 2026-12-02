@@ -67,6 +67,9 @@ internal sealed partial class GenesisIntegratedSettingsController
         _updateTitle,
         _updateStatus,
         _externalPlayerArgsLabel,
+        _timeshiftRetentionLabel,
+        _timeshiftMaxGbLabel,
+        _timeshiftSummaryLabel,
         _notifySoundLabel,
     ];
 
@@ -76,6 +79,8 @@ internal sealed partial class GenesisIntegratedSettingsController
         .. SettingsTexts,
         _settingsPath,
         _externalPlayerArgs,
+        _timeshiftRetentionInput,
+        _timeshiftMaxGbInput,
         _notifySoundPath,
         .. SettingsChecks,
         .. NetworkSettingsInputs,
@@ -322,6 +327,21 @@ internal sealed partial class GenesisIntegratedSettingsController
                         _pathSettings.EditExternalPlayerArguments(args);
                     }
 
+                    if (!PlaybackCategory)
+                    {
+                        if (ReadSettingsTextBox(_timeshiftRetentionInput, 16, out var hoursText) &&
+                            hoursText != _pathSettings.TimeshiftRetentionHoursDraft)
+                        {
+                            _pathSettings.EditTimeshiftRetentionHours(hoursText);
+                        }
+
+                        if (ReadSettingsTextBox(_timeshiftMaxGbInput, 16, out var maxGbText) &&
+                            maxGbText != _pathSettings.TimeshiftMaxGigabytesDraft)
+                        {
+                            _pathSettings.EditTimeshiftMaxGigabytes(maxGbText);
+                        }
+                    }
+
                     _ = _pathSettings.Save();
                 }
             }
@@ -461,6 +481,16 @@ internal sealed partial class GenesisIntegratedSettingsController
                 var argsInput = layout.ExternalPlayerArgsInput;
                 using var argsFocus = new GenesisVisualPen(dc, _host.Scale(1), GetFocus() == _externalPlayerArgs ? GenesisGuiNextDesign.Accent : GenesisGuiNextDesign.Border);
                 _ = GdiRectangle(dc, _host.Scale(argsInput.Left) - 1, _host.Scale(argsInput.Top) - 1, _host.Scale(argsInput.Right) + 1, _host.Scale(argsInput.Bottom) + 1);
+            }
+            else if (!PlaybackCategory)
+            {
+                var hoursBox = GenesisGuiNextSettingsLayout.TimeshiftRetentionInput;
+                using var hoursFocus = new GenesisVisualPen(dc, _host.Scale(1), GetFocus() == _timeshiftRetentionInput ? GenesisGuiNextDesign.Accent : GenesisGuiNextDesign.Border);
+                _ = GdiRectangle(dc, _host.Scale(hoursBox.Left) - 1, _host.Scale(hoursBox.Top) - 1, _host.Scale(hoursBox.Right) + 1, _host.Scale(hoursBox.Bottom) + 1);
+
+                var gbBox = GenesisGuiNextSettingsLayout.TimeshiftMaxGbInput;
+                using var gbFocus = new GenesisVisualPen(dc, _host.Scale(1), GetFocus() == _timeshiftMaxGbInput ? GenesisGuiNextDesign.Accent : GenesisGuiNextDesign.Border);
+                _ = GdiRectangle(dc, _host.Scale(gbBox.Left) - 1, _host.Scale(gbBox.Top) - 1, _host.Scale(gbBox.Right) + 1, _host.Scale(gbBox.Bottom) + 1);
             }
         }
         else if (_settingsCategory == GenesisIntegratedSettingsCategory.Notifications)

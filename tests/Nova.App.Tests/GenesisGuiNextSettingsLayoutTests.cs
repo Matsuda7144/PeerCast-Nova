@@ -73,6 +73,12 @@ public sealed class GenesisGuiNextSettingsLayoutTests
             {
                 boxes.AddRange([layout.PathRuntime(playback), layout.PathSaved(playback), layout.PathInput(playback),
                     layout.PathStatus(playback), layout.Reset, layout.Save, layout.Cancel, layout.Browse(playback)]);
+                if (category == (int)GenesisIntegratedSettingsCategory.Recording)
+                {
+                    boxes.AddRange([GenesisGuiNextSettingsLayout.TimeshiftRetentionLabel, GenesisGuiNextSettingsLayout.TimeshiftRetentionInput,
+                        GenesisGuiNextSettingsLayout.TimeshiftMaxGbLabel, GenesisGuiNextSettingsLayout.TimeshiftMaxGbInput,
+                        layout.TimeshiftSummaryLabel]);
+                }
                 Assert.True(layout.PathStatus(playback).Bottom < layout.Card.Bottom);
             }
             foreach (var b in boxes)

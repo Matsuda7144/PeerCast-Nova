@@ -8,6 +8,7 @@ internal enum GenesisRecordingLibraryFailure { None, AccessDenied, Io, InvalidPa
 internal enum GenesisRecordingLibraryContainer { FlvCandidate, UnknownContainerCandidate, UnsupportedExtension }
 internal enum GenesisRecordingLibraryLink { LegacyOrUnlinked, HistoryLinked }
 internal enum GenesisRecordingLibraryRefreshStatus { Published, Unchanged, Cancelled }
+internal enum GenesisRecordingStorageKind { Standard = 0, Timeshift = 1 }
 
 internal sealed record GenesisRecordingLibraryFileMetadata(
     FileAttributes Attributes, long Length, DateTimeOffset LastWriteTimeUtc, DateTimeOffset? CreatedTimeUtc);
@@ -21,7 +22,8 @@ internal sealed record GenesisRecordingLibraryEntry(
     string Path, GenesisRecordingLibraryAvailability Availability, GenesisRecordingLibraryFailure Failure,
     GenesisRecordingLibraryContainer Container, GenesisRecordingLibraryFileMetadata? FileMetadata,
     string? SourceRoot, IReadOnlyList<RecordingSessionTerminalFact> HistoryFacts,
-    GenesisRecordingLibraryFilenameClaims? FilenameClaims)
+    GenesisRecordingLibraryFilenameClaims? FilenameClaims,
+    GenesisRecordingStorageKind StorageKind = GenesisRecordingStorageKind.Standard)
 {
     public string Filename => System.IO.Path.GetFileName(Path);
     public GenesisRecordingLibraryLink Link => HistoryFacts.Count == 0

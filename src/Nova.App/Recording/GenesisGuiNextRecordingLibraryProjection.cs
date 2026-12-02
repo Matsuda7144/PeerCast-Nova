@@ -53,10 +53,14 @@ internal static class GenesisGuiNextRecordingLibraryProjection
         var channel = historicalNames.Length > 1 ? "複数の履歴"
             : historicalNames.Length == 1 && !string.IsNullOrWhiteSpace(historicalNames[0]) ? historicalNames[0]!
             : entry.FilenameClaims is { } claims ? claims.SanitizedChannelNameClaim + "（ファイル名）" : "不明";
-        var availability = entry.Availability switch
+        var isTimeshift = entry.StorageKind == GenesisRecordingStorageKind.Timeshift;
+        var availability = (entry.Availability, isTimeshift) switch
         {
-            GenesisRecordingLibraryAvailability.Available => "利用可能",
-            GenesisRecordingLibraryAvailability.Missing => "見つかりません",
+            (GenesisRecordingLibraryAvailability.Available, true) => "タイムシフト",
+            (GenesisRecordingLibraryAvailability.Available, false) => "利用可能",
+            (GenesisRecordingLibraryAvailability.Missing, true) => "タイムシフト（消失）",
+            (GenesisRecordingLibraryAvailability.Missing, false) => "見つかりません",
+            (_, true) => "タイムシフト（確認不可）",
             _ => "確認できません",
         };
         var container = entry.Container switch
@@ -71,6 +75,10 @@ internal static class GenesisGuiNextRecordingLibraryProjection
         var modified = metadata is null ? "—" : metadata.LastWriteTimeUtc.ToUniversalTime()
             .ToString("yyyy-MM-dd HH:mm:ss 'UTC'", CultureInfo.InvariantCulture);
         var description = new List<string> { availability, container, relation };
+        if (isTimeshift)
+        {
+            description.Add("タイムシフト保管（右クリックで永久保存へ昇格可能）");
+        }
         var identity = new List<string> { "パス: " + entry.Path };
         var detailsMetadata = new List<string> { "現在のサイズ: " + size, "更新日時: " + modified };
         if (facts.Count > 0)
@@ -107,9 +115,14 @@ internal static class GenesisGuiNextRecordingLibraryProjection
         var parts = new List<string>();
         if (refreshing) parts.Add(RefreshingText);
         else if (failed) parts.Add(RefreshFailedText);
+        var timeshiftCount = snapshot.State == GenesisRecordingLibraryObservationState.Observed
+            ? snapshot.Entries.Count(static x => x.StorageKind == GenesisRecordingStorageKind.Timeshift)
+            : 0;
         parts.Add(snapshot.State == GenesisRecordingLibraryObservationState.NotObservedYet ? NotObservedText
             : snapshot.Entries.Count == 0 ? "録画ファイルは見つかりませんでした"
-            : $"録画ファイルを {snapshot.Entries.Count.ToString(CultureInfo.InvariantCulture)} 件表示しています");
+            : timeshiftCount > 0
+                ? $"録画ファイルを {snapshot.Entries.Count.ToString(CultureInfo.InvariantCulture)} 件表示しています（うちタイムシフト {timeshiftCount.ToString(CultureInfo.InvariantCulture)} 件）"
+                : $"録画ファイルを {snapshot.Entries.Count.ToString(CultureInfo.InvariantCulture)} 件表示しています");
         if (snapshot.State == GenesisRecordingLibraryObservationState.Observed)
         {
             if (snapshot.Roots.Any(x => x.Status != GenesisRecordingLibraryAvailability.Available || x.UnavailableFileCount > 0) ||

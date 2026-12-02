@@ -11,7 +11,8 @@ public sealed record RecordingRule
         RecordingRuleAction action,
         RecordingRuleCriteria criteria,
         int priority = 0,
-        bool isEnabled = true)
+        bool isEnabled = true,
+        RecordingRetentionMode retentionMode = RecordingRetentionMode.Permanent)
     {
         if (id == Guid.Empty)
         {
@@ -28,12 +29,20 @@ public sealed record RecordingRule
             throw new ArgumentOutOfRangeException(nameof(action));
         }
 
+        if (!Enum.IsDefined(retentionMode))
+        {
+            throw new ArgumentOutOfRangeException(nameof(retentionMode));
+        }
+
         Id = id;
         Name = name.Trim();
         Action = action;
         Criteria = criteria;
         Priority = priority;
         IsEnabled = isEnabled;
+        RetentionMode = action == RecordingRuleAction.Record
+            ? retentionMode
+            : RecordingRetentionMode.Permanent;
     }
 
     public Guid Id { get; }
@@ -47,4 +56,6 @@ public sealed record RecordingRule
     public int Priority { get; }
 
     public bool IsEnabled { get; }
+
+    public RecordingRetentionMode RetentionMode { get; }
 }

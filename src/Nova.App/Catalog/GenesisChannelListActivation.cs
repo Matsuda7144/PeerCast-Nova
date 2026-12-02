@@ -6,8 +6,23 @@ internal static class GenesisChannelListActivation
         int notification, int item, IReadOnlyList<GenesisGuiNextNativeTabRow> rows,
         GenesisMainWindowInteraction interaction, bool available)
     {
-        if (notification != -3 || !available || item < 0 || item >= rows.Count ||
-            !rows[item].IsInteractive || rows[item].InteractiveChannel is not { } rendered ||
+        if (notification != -3 || !available || item < 0 || item >= rows.Count)
+            return ValueTask.FromResult(false);
+
+        var row = rows[item];
+        if (GenesisRecordingFileContextActions.TryCapture(row, out var recordingTarget) &&
+            recordingTarget is not null)
+        {
+            var command = interaction.ViewModel.CanPlayRecordedFileInInternalPlayer()
+                ? GenesisRecordingFileContextCommand.PlayInInternalPlayer
+                : GenesisRecordingFileContextCommand.PlayFile;
+            return new ValueTask<bool>(GenesisRecordingFileContextActions.ExecuteAsync(
+                recordingTarget,
+                command,
+                new SystemGenesisRecordingFileContextEffects(0, interaction.ViewModel)));
+        }
+
+        if (!row.IsInteractive || row.InteractiveChannel is not { } rendered ||
             string.IsNullOrWhiteSpace(rendered.Source))
             return ValueTask.FromResult(false);
 

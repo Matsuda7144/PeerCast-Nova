@@ -119,10 +119,14 @@ public static class RecordingAutomationExecutor
                 "A Start plan must identify the selected recording rule.");
         }
 
+        var retentionMode = plan.Decision.MatchedRule?.RetentionMode
+            ?? RecordingRetentionMode.Permanent;
+
         var sinkResult = await sink.StartAsync(
             new RecordingSinkStartRequest(
                 candidate,
-                selectedRuleId),
+                selectedRuleId,
+                retentionMode),
             cancellationToken).ConfigureAwait(false);
 
         ArgumentNullException.ThrowIfNull(sinkResult);

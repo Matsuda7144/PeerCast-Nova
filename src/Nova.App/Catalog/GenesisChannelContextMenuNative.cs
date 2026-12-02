@@ -122,21 +122,25 @@ internal static class GenesisChannelContextMenuNative
 
     internal static GenesisRecordingFileContextCommand ShowRecordingFile(
         nint owner,
-        bool fileExists)
+        bool fileExists,
+        bool canPlayInInternalPlayer = false,
+        bool isTimeshift = false)
     {
         if (owner == 0 || !GetCursorPos(out var cursor))
         {
             return GenesisRecordingFileContextCommand.None;
         }
 
-        return ShowRecordingFileAt(owner, cursor, fileExists);
+        return ShowRecordingFileAt(owner, cursor, fileExists, canPlayInInternalPlayer, isTimeshift);
     }
 
     internal static GenesisRecordingFileContextCommand ShowRecordingFileForRow(
         nint owner,
         nint listView,
         int row,
-        bool fileExists)
+        bool fileExists,
+        bool canPlayInInternalPlayer = false,
+        bool isTimeshift = false)
     {
         if (owner == 0 || listView == 0 || row < 0)
         {
@@ -144,7 +148,7 @@ internal static class GenesisChannelContextMenuNative
         }
 
         return TryGetRowAnchor(listView, row, out var anchor)
-            ? ShowRecordingFileAt(owner, anchor, fileExists)
+            ? ShowRecordingFileAt(owner, anchor, fileExists, canPlayInInternalPlayer, isTimeshift)
             : GenesisRecordingFileContextCommand.None;
     }
 
@@ -381,7 +385,9 @@ internal static class GenesisChannelContextMenuNative
     private static GenesisRecordingFileContextCommand ShowRecordingFileAt(
         nint owner,
         Win32Point anchor,
-        bool fileExists)
+        bool fileExists,
+        bool canPlayInInternalPlayer,
+        bool isTimeshift)
     {
         var menu = CreatePopupMenu();
         if (menu == 0)
@@ -392,12 +398,36 @@ internal static class GenesisChannelContextMenuNative
         try
         {
             var availableFlag = fileExists ? MenuFlagString : MenuFlagGrayed;
+            if (canPlayInInternalPlayer &&
+                !AppendMenuW(
+                    menu,
+                    availableFlag,
+                    (nuint)GenesisRecordingFileContextCommand.PlayInInternalPlayer,
+                    "内蔵プレイヤーで再生"))
+            {
+                return GenesisRecordingFileContextCommand.None;
+            }
+
             if (!AppendMenuW(
                     menu,
                     availableFlag,
                     (nuint)GenesisRecordingFileContextCommand.PlayFile,
-                    "既定のプレイヤーで再生") ||
+                    "既定のプレイヤーで再生"))
+            {
+                return GenesisRecordingFileContextCommand.None;
+            }
+
+            if (isTimeshift &&
                 !AppendMenuW(
+                    menu,
+                    availableFlag,
+                    (nuint)GenesisRecordingFileContextCommand.PromoteToPermanent,
+                    "永久保存に昇格"))
+            {
+                return GenesisRecordingFileContextCommand.None;
+            }
+
+            if (!AppendMenuW(
                     menu,
                     availableFlag,
                     (nuint)GenesisRecordingFileContextCommand.RevealInExplorer,

@@ -10,12 +10,16 @@ internal enum GenesisRecordingFileContextCommand
     RevealInExplorer = 2,
     CopyPath = 3,
     DeleteFile = 4,
+    PlayInInternalPlayer = 5,
+    PromoteToPermanent = 6,
 }
 
 internal sealed record GenesisRecordingFileContextTarget(
     string FilePath,
     string DisplayName,
-    bool IsLibraryRow);
+    bool IsLibraryRow,
+    string? ChannelTitle = null,
+    bool IsTimeshift = false);
 
 internal interface IGenesisRecordingFileContextEffects
 {
@@ -26,6 +30,18 @@ internal interface IGenesisRecordingFileContextEffects
     bool ConfirmDelete(string displayName, string filePath);
     void DeleteFile(string filePath);
     void ReportError(string title, string message);
+
+    ValueTask<GenesisTimeshiftPlaybackCommandOutcome> PlayInInternalPlayerAsync(
+        string filePath,
+        string? displayTitle) =>
+        ValueTask.FromResult(new GenesisTimeshiftPlaybackCommandOutcome(
+            GenesisTimeshiftPlaybackCommandKind.Unavailable,
+            "内蔵プレイヤーでの録画再生は利用できません。"));
+
+    ValueTask<GenesisRecordingPromoteResult> PromoteToPermanentAsync(string filePath) =>
+        ValueTask.FromResult(new GenesisRecordingPromoteResult(
+            GenesisRecordingPromoteStatus.Failed,
+            Message: "永久保存への昇格は利用できません。"));
 }
 
 internal static class GenesisRecordingFileContextActions
@@ -42,7 +58,12 @@ internal static class GenesisRecordingFileContextActions
                 var displayName = !string.IsNullOrWhiteSpace(libraryRow.Entry.Filename)
                     ? libraryRow.Entry.Filename
                     : Path.GetFileName(path);
-                target = new(path, displayName, IsLibraryRow: true);
+                target = new(
+                    path,
+                    displayName,
+                    IsLibraryRow: true,
+                    ChannelTitle: libraryRow.Channel,
+                    IsTimeshift: libraryRow.Entry.StorageKind == GenesisRecordingStorageKind.Timeshift);
                 return true;
             }
         }
@@ -55,7 +76,12 @@ internal static class GenesisRecordingFileContextActions
                     historyRow.Filename != "—"
                     ? historyRow.Filename
                     : Path.GetFileName(path);
-                target = new(path, displayName, IsLibraryRow: false);
+                target = new(
+                    path,
+                    displayName,
+                    IsLibraryRow: false,
+                    ChannelTitle: historyRow.Channel,
+                    IsTimeshift: historyRow.IsTimeshift);
                 return true;
             }
         }
@@ -77,6 +103,70 @@ internal static class GenesisRecordingFileContextActions
         {
             switch (command)
             {
+                case GenesisRecordingFileContextCommand.PlayInInternalPlayer:
+                    if (!effects.FileExists(target.FilePath))
+                    {
+                        effects.ReportError(
+                            "録画ファイル操作",
+                            $"録画ファイルが見つかりません:\n{target.FilePath}");
+                        return false;
+                    }
+
+                    var playTitle = !string.IsNullOrWhiteSpace(target.ChannelTitle) && target.ChannelTitle != "不明"
+                        ? target.ChannelTitle
+                        : target.DisplayName;
+                    var playOutcome = await effects.PlayInInternalPlayerAsync(target.FilePath, playTitle)
+                        .ConfigureAwait(false);
+                    if (playOutcome.Kind != GenesisTimeshiftPlaybackCommandKind.Started)
+                    {
+                        effects.ReportError(
+                            "録画ファイルの再生",
+                            playOutcome.ErrorMessage ?? "内蔵プレイヤーでの録画再生を開始できませんでした。");
+                        return false;
+                    }
+
+                    return true;
+
+                case GenesisRecordingFileContextCommand.PromoteToPermanent:
+                    if (!target.IsTimeshift)
+                    {
+                        effects.ReportError(
+                            "永久保存への昇格",
+                            "このファイルはタイムシフト保管ではありません。");
+                        return false;
+                    }
+
+                    if (!effects.FileExists(target.FilePath))
+                    {
+                        effects.ReportError(
+                            "録画ファイル操作",
+                            $"録画ファイルが見つかりません:\n{target.FilePath}");
+                        return false;
+                    }
+
+                    var promoteResult = await effects.PromoteToPermanentAsync(target.FilePath)
+                        .ConfigureAwait(false);
+                    if (!promoteResult.Succeeded)
+                    {
+                        effects.ReportError(
+                            "永久保存への昇格",
+                            promoteResult.Message ?? "永久保存への移動に失敗しました。");
+                        return false;
+                    }
+
+                    if (refreshAfterDelete is not null)
+                    {
+                        try
+                        {
+                            await refreshAfterDelete().ConfigureAwait(false);
+                        }
+                        catch
+                        {
+                        }
+                    }
+
+                    return true;
+
                 case GenesisRecordingFileContextCommand.PlayFile:
                     if (!effects.FileExists(target.FilePath))
                     {
@@ -148,7 +238,9 @@ internal static class GenesisRecordingFileContextActions
     }
 }
 
-internal sealed class SystemGenesisRecordingFileContextEffects(nint owner)
+internal sealed class SystemGenesisRecordingFileContextEffects(
+    nint owner,
+    GenesisMainViewModel? viewModel = null)
     : IGenesisRecordingFileContextEffects
 {
     private const uint MbOk = 0x00000000;
@@ -198,4 +290,20 @@ internal sealed class SystemGenesisRecordingFileContextEffects(nint owner)
 
     public void ReportError(string title, string message) =>
         _ = MessageBoxW(owner, message, title, MbOk | MbIconError);
+
+    public ValueTask<GenesisTimeshiftPlaybackCommandOutcome> PlayInInternalPlayerAsync(
+        string filePath,
+        string? displayTitle) =>
+        viewModel is not null
+            ? viewModel.PlayRecordedFileInInternalPlayerAsync(filePath, displayTitle)
+            : ValueTask.FromResult(new GenesisTimeshiftPlaybackCommandOutcome(
+                GenesisTimeshiftPlaybackCommandKind.Unavailable,
+                "内蔵プレイヤーでの録画再生は利用できません。"));
+
+    public ValueTask<GenesisRecordingPromoteResult> PromoteToPermanentAsync(string filePath) =>
+        viewModel is not null
+            ? viewModel.PromoteTimeshiftToPermanentAsync(filePath)
+            : ValueTask.FromResult(new GenesisRecordingPromoteResult(
+                GenesisRecordingPromoteStatus.Failed,
+                Message: "永久保存への昇格は利用できません。"));
 }

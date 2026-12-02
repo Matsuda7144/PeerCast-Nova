@@ -237,6 +237,27 @@ public sealed class DefaultRecordingFilePathProviderTests
             StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void GetPath_TimeshiftRetentionMode_UsesTimeshiftSubdirectoryWithoutCreatingIt()
+    {
+        var provider = CreateProvider(DateTimeOffset.UnixEpoch);
+        var request = new RecordingSinkStartRequest(
+            new RecordingCandidate(
+                TestChannelId,
+                new ChannelMetadataSnapshot(
+                    name: "TimeshiftCh",
+                    streamExtension: "flv")),
+            Guid.ParseExact("BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB", "N"),
+            RecordingRetentionMode.Timeshift);
+
+        var path = provider.GetPath(request, TestSessionId);
+        var expectedDir = DefaultRecordingFilePathProvider.GetTimeshiftDirectory(provider.BaseDirectory);
+
+        Assert.Equal(expectedDir, Path.GetDirectoryName(path));
+        Assert.False(Directory.Exists(provider.BaseDirectory));
+        Assert.False(Directory.Exists(expectedDir));
+    }
+
     private static DefaultRecordingFilePathProvider CreateProvider(
         DateTimeOffset now)
     {

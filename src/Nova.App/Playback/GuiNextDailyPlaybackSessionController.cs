@@ -15,6 +15,7 @@ internal sealed class GuiNextDailyPlaybackSessionController :
     IGenesisRecordingHistoryController,
     IGenesisManualRecordingSessionController,
     IGenesisTimeshiftPlaybackController,
+    IGenesisRecordedFileOperationsController,
     IPlaybackSessionSnapshotNotifications,
     IAsyncDisposable
 {
@@ -171,6 +172,28 @@ internal sealed class GuiNextDailyPlaybackSessionController :
             : ValueTask.FromResult(new GenesisTimeshiftPlaybackCommandOutcome(
                 GenesisTimeshiftPlaybackCommandKind.Unavailable,
                 "追っかけ再生は利用できません。"));
+
+    public bool CanPlayRecordedFileInInternalPlayer() =>
+        (_dailyController as IGenesisRecordedFileOperationsController)?.CanPlayRecordedFileInInternalPlayer() ?? false;
+
+    public ValueTask<GenesisTimeshiftPlaybackCommandOutcome> StartRecordedFilePlaybackAsync(
+        string filePath,
+        string? displayTitle,
+        CancellationToken cancellationToken = default) =>
+        _dailyController is IGenesisRecordedFileOperationsController ops
+            ? ops.StartRecordedFilePlaybackAsync(filePath, displayTitle, cancellationToken)
+            : ValueTask.FromResult(new GenesisTimeshiftPlaybackCommandOutcome(
+                GenesisTimeshiftPlaybackCommandKind.Unavailable,
+                "内蔵プレイヤーでの録画再生は利用できません。"));
+
+    public ValueTask<GenesisRecordingPromoteResult> PromoteTimeshiftToPermanentAsync(
+        string filePath,
+        CancellationToken cancellationToken = default) =>
+        _dailyController is IGenesisRecordedFileOperationsController ops
+            ? ops.PromoteTimeshiftToPermanentAsync(filePath, cancellationToken)
+            : ValueTask.FromResult(new GenesisRecordingPromoteResult(
+                GenesisRecordingPromoteStatus.Failed,
+                Message: "永久保存への昇格は利用できません。"));
 
     public ValueTask<PlaybackSessionCommandOutcome> PlayAsync(
         string source,

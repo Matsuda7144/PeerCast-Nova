@@ -25,6 +25,7 @@ public sealed partial class GenesisMainViewModel : INotifyPropertyChanged
     private readonly IPlaybackSessionController _controller;
     private readonly IGenesisManualRecordingSessionController? _recordingController;
     private readonly IGenesisTimeshiftPlaybackController? _timeshiftController;
+    private readonly IGenesisRecordedFileOperationsController? _recordedFileOperationsController;
     private readonly GenesisManualRecordingCommandLanes _recordingCommandLanes = new();
     private readonly ConcurrentDictionary<ChannelId, RecordingCommandStatus>
         _recordingCommands = new();
@@ -67,6 +68,7 @@ public sealed partial class GenesisMainViewModel : INotifyPropertyChanged
         NetworkSettingsAdapter = networkSettingsAdapter;
         _recordingController = controller as IGenesisManualRecordingSessionController;
         _timeshiftController = controller as IGenesisTimeshiftPlaybackController;
+        _recordedFileOperationsController = controller as IGenesisRecordedFileOperationsController;
         _automaticRecordingCommands = controller is GuiNextDailyPlaybackSessionController guiNext
             ? guiNext.AutomaticRecordingUserCommands : controller as IGenesisAutomaticRecordingUserCommands;
         if (_automaticRecordingCommands is not null)
@@ -233,6 +235,28 @@ public sealed partial class GenesisMainViewModel : INotifyPropertyChanged
 
     internal bool CanStartTimeshiftPlayback(ChannelId? channelId) =>
         channelId is not null && (_timeshiftController?.CanStartTimeshift(channelId) ?? false);
+
+    internal bool CanPlayRecordedFileInInternalPlayer() =>
+        _recordedFileOperationsController?.CanPlayRecordedFileInInternalPlayer() ?? false;
+
+    internal ValueTask<GenesisTimeshiftPlaybackCommandOutcome> PlayRecordedFileInInternalPlayerAsync(
+        string filePath,
+        string? displayTitle,
+        CancellationToken cancellationToken = default) =>
+        _recordedFileOperationsController is not null
+            ? _recordedFileOperationsController.StartRecordedFilePlaybackAsync(filePath, displayTitle, cancellationToken)
+            : ValueTask.FromResult(new GenesisTimeshiftPlaybackCommandOutcome(
+                GenesisTimeshiftPlaybackCommandKind.Unavailable,
+                "内蔵プレイヤーでの録画再生は利用できません。"));
+
+    internal ValueTask<GenesisRecordingPromoteResult> PromoteTimeshiftToPermanentAsync(
+        string filePath,
+        CancellationToken cancellationToken = default) =>
+        _recordedFileOperationsController is not null
+            ? _recordedFileOperationsController.PromoteTimeshiftToPermanentAsync(filePath, cancellationToken)
+            : ValueTask.FromResult(new GenesisRecordingPromoteResult(
+                GenesisRecordingPromoteStatus.Failed,
+                Message: "永久保存への昇格は利用できません。"));
 
     internal ValueTask<GenesisTimeshiftPlaybackCommandOutcome> StartTimeshiftPlaybackAsync(
         ChannelId channelId,

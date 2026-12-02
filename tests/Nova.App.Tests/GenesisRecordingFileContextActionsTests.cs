@@ -166,11 +166,60 @@ public sealed class GenesisRecordingFileContextActionsTests
         Assert.Equal(3, missingEffects.Errors.Count);
     }
 
+    [Fact]
+    public async Task ExecuteAsyncDispatchesInternalPlayAndPromoteToPermanent()
+    {
+        var path = Path.Combine(SampleRoot, "Timeshift", "video.flv");
+        var target = new GenesisRecordingFileContextTarget(path, "video.flv", IsLibraryRow: true, ChannelTitle: "ch1", IsTimeshift: true);
+        var effects = new FakeEffects
+        {
+            Exists = true,
+            InternalPlayOutcome = new(GenesisTimeshiftPlaybackCommandKind.Started),
+            PromoteResult = new(GenesisRecordingPromoteStatus.Promoted, Path.Combine(SampleRoot, "video.flv")),
+        };
+        var refreshes = 0;
+
+        Assert.True(await GenesisRecordingFileContextActions.ExecuteAsync(
+            target,
+            GenesisRecordingFileContextCommand.PlayInInternalPlayer,
+            effects,
+            Refresh));
+        Assert.Equal([(path, "ch1")], effects.InternalPlayed);
+
+        Assert.True(await GenesisRecordingFileContextActions.ExecuteAsync(
+            target,
+            GenesisRecordingFileContextCommand.PromoteToPermanent,
+            effects,
+            Refresh));
+        Assert.Equal([path], effects.Promoted);
+        Assert.Equal(1, refreshes);
+
+        var nonTimeshiftTarget = target with { IsTimeshift = false };
+        Assert.False(await GenesisRecordingFileContextActions.ExecuteAsync(
+            nonTimeshiftTarget,
+            GenesisRecordingFileContextCommand.PromoteToPermanent,
+            effects,
+            Refresh));
+        Assert.Single(effects.Errors);
+
+        Task Refresh()
+        {
+            refreshes++;
+            return Task.CompletedTask;
+        }
+    }
+
     private sealed class FakeEffects : IGenesisRecordingFileContextEffects
     {
         public bool Exists { get; init; }
         public bool ConfirmDeleteResult { get; init; }
+        public GenesisTimeshiftPlaybackCommandOutcome InternalPlayOutcome { get; init; } =
+            new(GenesisTimeshiftPlaybackCommandKind.Unavailable, "unavailable");
+        public GenesisRecordingPromoteResult PromoteResult { get; init; } =
+            new(GenesisRecordingPromoteStatus.Failed, Message: "failed");
         public List<string> Played { get; } = [];
+        public List<(string Path, string? Title)> InternalPlayed { get; } = [];
+        public List<string> Promoted { get; } = [];
         public List<string> Revealed { get; } = [];
         public List<string> Copied { get; } = [];
         public List<string> Deleted { get; } = [];
@@ -183,5 +232,15 @@ public sealed class GenesisRecordingFileContextActionsTests
         public bool ConfirmDelete(string displayName, string filePath) => ConfirmDeleteResult;
         public void DeleteFile(string filePath) => Deleted.Add(filePath);
         public void ReportError(string title, string message) => Errors.Add((title, message));
+        public ValueTask<GenesisTimeshiftPlaybackCommandOutcome> PlayInInternalPlayerAsync(string filePath, string? displayTitle)
+        {
+            InternalPlayed.Add((filePath, displayTitle));
+            return ValueTask.FromResult(InternalPlayOutcome);
+        }
+        public ValueTask<GenesisRecordingPromoteResult> PromoteToPermanentAsync(string filePath)
+        {
+            Promoted.Add(filePath);
+            return ValueTask.FromResult(PromoteResult);
+        }
     }
 }
