@@ -10,7 +10,8 @@ internal sealed record LibMpvPlaybackStats(
     double? CacheDurationSeconds,
     double? TimePositionSeconds = null,
     double? CacheEndSeconds = null,
-    bool? IsPaused = null)
+    bool? IsPaused = null,
+    double? DurationSeconds = null)
 {
     public string FormatCompact()
     {

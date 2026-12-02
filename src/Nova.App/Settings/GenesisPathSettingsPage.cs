@@ -1,3 +1,6 @@
+using System.Globalization;
+using PeerCast.Nova.Core.Recording;
+
 namespace PeerCast.Nova.App;
 
 internal enum GenesisIntegratedSettingsCategory { General, Playback, Recording, Notifications, Connection, YellowPages }
@@ -8,6 +11,10 @@ internal sealed class GenesisPathSettingsPage(GenesisGuiNextPlaybackSettings? pl
     private bool _released;
     private string _recordingBaseline = string.Empty;
     private string _recordingDraft = string.Empty;
+    private string _timeshiftRetentionHoursBaseline = string.Empty;
+    private string _timeshiftRetentionHoursDraft = string.Empty;
+    private string _timeshiftMaxGigabytesBaseline = string.Empty;
+    private string _timeshiftMaxGigabytesDraft = string.Empty;
     private GenesisGuiNextPlaybackPreferences _playbackBaseline = GenesisGuiNextPlaybackPreferences.Default;
     private GenesisGuiNextPlaybackPreferences _playbackDraft = GenesisGuiNextPlaybackPreferences.Default;
 
@@ -15,7 +22,11 @@ internal sealed class GenesisPathSettingsPage(GenesisGuiNextPlaybackSettings? pl
     internal string Message { get; private set; } = string.Empty;
     internal bool IsError { get; private set; }
     internal bool Conflict { get; private set; }
-    internal bool IsDirty => IsPlayback ? _playbackDraft != _playbackBaseline : _recordingDraft != _recordingBaseline;
+    internal bool IsDirty => IsPlayback
+        ? _playbackDraft != _playbackBaseline
+        : _recordingDraft != _recordingBaseline ||
+          _timeshiftRetentionHoursDraft != _timeshiftRetentionHoursBaseline ||
+          _timeshiftMaxGigabytesDraft != _timeshiftMaxGigabytesBaseline;
     internal GenesisPlaybackPlayerMode PlayerMode => _playbackDraft.PlayerMode;
     internal bool LowLatencyInternalPlayback => _playbackDraft.LowLatencyInternalPlayback;
     internal bool CanEditLowLatency => IsPlayback && PlayerMode == GenesisPlaybackPlayerMode.Internal;
@@ -29,6 +40,13 @@ internal sealed class GenesisPathSettingsPage(GenesisGuiNextPlaybackSettings? pl
         IsPlayback && PlayerMode == GenesisPlaybackPlayerMode.External;
     internal string? RuntimeDirectory => recording?.CurrentRuntimeDirectory;
     internal string? EffectiveDirectory => recording?.Presentation.EffectiveDirectory;
+    internal string TimeshiftRetentionHoursDraft => _timeshiftRetentionHoursDraft;
+    internal string TimeshiftMaxGigabytesDraft => _timeshiftMaxGigabytesDraft;
+    internal string TimeshiftSummaryText => recording is null
+        ? string.Empty
+        : GenesisRecordingOutputDirectorySettings.FormatTimeshiftRetentionSummary(
+            recording.CurrentTimeshiftRetentionHours,
+            recording.CurrentTimeshiftMaxTotalGigabytes);
 
     private bool IsPlayback => Category == GenesisIntegratedSettingsCategory.Playback;
 
@@ -59,15 +77,43 @@ internal sealed class GenesisPathSettingsPage(GenesisGuiNextPlaybackSettings? pl
 
     private void Reload()
     {
-        if (IsPlayback) _playbackDraft = _playbackBaseline = playback!.Preferences;
-        else _recordingDraft = _recordingBaseline = Saved;
+        if (IsPlayback)
+        {
+            _playbackDraft = _playbackBaseline = playback!.Preferences;
+        }
+        else
+        {
+            _recordingDraft = _recordingBaseline = Saved;
+            _timeshiftRetentionHoursDraft = _timeshiftRetentionHoursBaseline =
+                (recording?.CurrentTimeshiftRetentionHours ?? RecordingTimeshiftPolicy.DefaultRetentionHours)
+                .ToString(CultureInfo.InvariantCulture);
+            _timeshiftMaxGigabytesDraft = _timeshiftMaxGigabytesBaseline =
+                (recording?.CurrentTimeshiftMaxTotalGigabytes ?? RecordingTimeshiftPolicy.DefaultMaxTotalGigabytes)
+                .ToString(CultureInfo.InvariantCulture);
+        }
         Conflict = IsError = false;
     }
 
     internal void Refresh()
     {
-        if (_released || Category is null ||
-            (IsPlayback ? playback!.Preferences == _playbackBaseline : Saved == _recordingBaseline)) return;
+        if (_released || Category is null) return;
+        if (IsPlayback)
+        {
+            if (playback!.Preferences == _playbackBaseline) return;
+        }
+        else
+        {
+            var currentHours = (recording?.CurrentTimeshiftRetentionHours ?? RecordingTimeshiftPolicy.DefaultRetentionHours)
+                .ToString(CultureInfo.InvariantCulture);
+            var currentMaxGb = (recording?.CurrentTimeshiftMaxTotalGigabytes ?? RecordingTimeshiftPolicy.DefaultMaxTotalGigabytes)
+                .ToString(CultureInfo.InvariantCulture);
+            if (Saved == _recordingBaseline &&
+                currentHours == _timeshiftRetentionHoursBaseline &&
+                currentMaxGb == _timeshiftMaxGigabytesBaseline)
+            {
+                return;
+            }
+        }
         if (IsDirty)
         {
             ReportConflict();
@@ -119,6 +165,24 @@ internal sealed class GenesisPathSettingsPage(GenesisGuiNextPlaybackSettings? pl
         UpdateEditMessage();
     }
 
+    internal void EditTimeshiftRetentionHours(string value)
+    {
+        if (_released || Category != GenesisIntegratedSettingsCategory.Recording) return;
+        Refresh();
+        if (Conflict) return;
+        _timeshiftRetentionHoursDraft = value ?? string.Empty;
+        UpdateEditMessage();
+    }
+
+    internal void EditTimeshiftMaxGigabytes(string value)
+    {
+        if (_released || Category != GenesisIntegratedSettingsCategory.Recording) return;
+        Refresh();
+        if (Conflict) return;
+        _timeshiftMaxGigabytesDraft = value ?? string.Empty;
+        UpdateEditMessage();
+    }
+
     private void UpdateEditMessage()
     {
         if (!Conflict)
@@ -135,12 +199,82 @@ internal sealed class GenesisPathSettingsPage(GenesisGuiNextPlaybackSettings? pl
         if (Conflict || reset && !CanReset) return false;
         if (IsPlayback) return SavePlayback(reset);
 
-        var result = reset ? recording!.ResetToDefault() : recording!.Save(Draft);
+        if (reset)
+        {
+            var resetResult = recording!.ResetToDefault();
+            if (resetResult == GenesisRecordingOutputDirectorySaveResult.Saved &&
+                (recording.ConfiguredTimeshiftRetentionHours is not null ||
+                 recording.ConfiguredTimeshiftMaxTotalGigabytes is not null))
+            {
+                resetResult = recording.SaveTimeshiftPolicy(null, null);
+            }
+
+            var resetSaved = resetResult == GenesisRecordingOutputDirectorySaveResult.Saved;
+            Message = resetSaved
+                ? "保存しました。" + GenesisRecordingOutputDirectorySettings.NextStartNotice
+                : recording.Presentation.Error!;
+            if (resetSaved) Reload();
+            IsError = !resetSaved;
+            return resetSaved;
+        }
+
+        if (!TryParseTimeshiftDraft(out var retentionHours, out var maxGigabytes, out var parseError))
+        {
+            Message = parseError!;
+            IsError = true;
+            return false;
+        }
+
+        var directoryChanged = _recordingDraft != _recordingBaseline;
+        var result = directoryChanged
+            ? recording!.SaveRecordingSettings(Draft, updateDirectory: true, retentionHours, maxGigabytes)
+            : recording!.SaveTimeshiftPolicy(retentionHours, maxGigabytes);
         var saved = result == GenesisRecordingOutputDirectorySaveResult.Saved;
         Message = saved ? "保存しました。" + GenesisRecordingOutputDirectorySettings.NextStartNotice : recording.Presentation.Error!;
         if (saved) Reload();
         IsError = !saved;
         return saved;
+    }
+
+    private bool TryParseTimeshiftDraft(out int? retentionHours, out int? maxGigabytes, out string? error)
+    {
+        retentionHours = null;
+        maxGigabytes = null;
+
+        var hoursText = _timeshiftRetentionHoursDraft.Trim();
+        if (hoursText.Length == 0)
+        {
+            retentionHours = null;
+        }
+        else if (!int.TryParse(hoursText, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsedHours) ||
+                 parsedHours < 0 || parsedHours > RecordingTimeshiftPolicy.MaxRetentionHours)
+        {
+            error = $"タイムシフト保持時間は 0〜{RecordingTimeshiftPolicy.MaxRetentionHours} の整数で入力してください（0=無期限）。";
+            return false;
+        }
+        else
+        {
+            retentionHours = parsedHours;
+        }
+
+        var gbText = _timeshiftMaxGigabytesDraft.Trim();
+        if (gbText.Length == 0)
+        {
+            maxGigabytes = null;
+        }
+        else if (!int.TryParse(gbText, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsedGb) ||
+                 parsedGb < 0 || parsedGb > RecordingTimeshiftPolicy.MaxTotalGigabytes)
+        {
+            error = $"タイムシフト最大容量は 0〜{RecordingTimeshiftPolicy.MaxTotalGigabytes} GB の整数で入力してください（0=無制限）。";
+            return false;
+        }
+        else
+        {
+            maxGigabytes = parsedGb;
+        }
+
+        error = null;
+        return true;
     }
 
     private bool SavePlayback(bool reset)
@@ -187,6 +321,8 @@ internal sealed class GenesisPathSettingsPage(GenesisGuiNextPlaybackSettings? pl
     {
         Category = null;
         _recordingDraft = _recordingBaseline = string.Empty;
+        _timeshiftRetentionHoursDraft = _timeshiftRetentionHoursBaseline = string.Empty;
+        _timeshiftMaxGigabytesDraft = _timeshiftMaxGigabytesBaseline = string.Empty;
         _playbackDraft = _playbackBaseline = GenesisGuiNextPlaybackPreferences.Default;
         Conflict = IsError = false;
     }

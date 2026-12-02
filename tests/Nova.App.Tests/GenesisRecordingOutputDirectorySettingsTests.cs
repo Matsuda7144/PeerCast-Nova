@@ -254,6 +254,36 @@ public sealed class GenesisRecordingOutputDirectorySettingsTests
         Assert.Contains("録画", GenesisGuiNextSettingsWindowFeedback.Resolve(GenesisGuiNextSettingsWindowKind.Recording).Caption);
     }
 
+    [Fact]
+    public async Task TimeshiftSettingsDefaultPersistValidateAndFallbackSafely()
+    {
+        using var fixture = new Fixture();
+        var settings = fixture.Load();
+        Assert.Equal(RecordingTimeshiftPolicy.DefaultRetentionHours, settings.CurrentTimeshiftRetentionHours);
+        Assert.Equal(RecordingTimeshiftPolicy.DefaultMaxTotalGigabytes, settings.CurrentTimeshiftMaxTotalGigabytes);
+
+        Assert.Equal(GenesisRecordingOutputDirectorySaveResult.Invalid, settings.SaveTimeshiftPolicy(-1, 10));
+        Assert.Equal(GenesisRecordingOutputDirectorySaveResult.Invalid, settings.SaveTimeshiftPolicy(24, -1));
+
+        RecordingTimeshiftPolicy? notified = null;
+        settings.TimeshiftPolicyChanged += policy => notified = policy;
+        Assert.Equal(GenesisRecordingOutputDirectorySaveResult.Saved, settings.SaveTimeshiftPolicy(72, 0));
+        Assert.NotNull(notified);
+        Assert.Equal(TimeSpan.FromHours(72), notified!.RetentionPeriod);
+        Assert.Null(notified.MaxTotalBytes);
+
+        var reloaded = fixture.Load();
+        Assert.Equal(72, reloaded.CurrentTimeshiftRetentionHours);
+        Assert.Equal(0, reloaded.CurrentTimeshiftMaxTotalGigabytes);
+
+        // 不正値が保存されていた場合は起動時に既定値へ安全フォールバックする
+        await fixture.Store.SaveAsync(new() { TimeshiftRetentionHours = -5, TimeshiftMaxTotalGigabytes = 999_999 });
+        var corrupted = fixture.Load();
+        Assert.Equal(RecordingTimeshiftPolicy.DefaultRetentionHours, corrupted.CurrentTimeshiftRetentionHours);
+        Assert.Equal(RecordingTimeshiftPolicy.DefaultMaxTotalGigabytes, corrupted.CurrentTimeshiftMaxTotalGigabytes);
+        Assert.NotNull(corrupted.Presentation.Error);
+    }
+
     private static T Field<T>(object owner, string name) where T : class =>
         Assert.IsAssignableFrom<T>(owner.GetType().GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(owner));
 

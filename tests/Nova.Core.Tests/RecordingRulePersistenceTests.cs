@@ -349,6 +349,67 @@ public sealed class RecordingRulePersistenceTests
             restoredDecision.MatchedRule?.Id);
     }
 
+    [Fact]
+    public void JsonCodec_TimeshiftRetentionMode_RoundTripsAndNormalizesIgnoreRule()
+    {
+        var timeshiftRule = new RecordingRule(
+            Guid.ParseExact("11111111111111111111111111111111", "N"),
+            "Timeshift",
+            RecordingRuleAction.Record,
+            RecordingRuleCriteria.MatchAll,
+            retentionMode: RecordingRetentionMode.Timeshift);
+
+        var permanentRule = new RecordingRule(
+            Guid.ParseExact("22222222222222222222222222222222", "N"),
+            "Permanent",
+            RecordingRuleAction.Record,
+            RecordingRuleCriteria.MatchAll,
+            retentionMode: RecordingRetentionMode.Permanent);
+
+        var ignoreRule = new RecordingRule(
+            Guid.ParseExact("33333333333333333333333333333333", "N"),
+            "Ignore",
+            RecordingRuleAction.Ignore,
+            RecordingRuleCriteria.MatchAll,
+            retentionMode: RecordingRetentionMode.Timeshift);
+
+        Assert.Equal(RecordingRetentionMode.Permanent, ignoreRule.RetentionMode);
+
+        var json = RecordingRuleJsonCodec.Serialize(
+            new RecordingRuleSet([timeshiftRule, permanentRule, ignoreRule]));
+        Assert.Contains("\"retentionMode\": \"timeshift\"", json, StringComparison.Ordinal);
+
+        var restored = RecordingRuleJsonCodec.Deserialize(json);
+        Assert.Equal(RecordingRetentionMode.Timeshift, restored.Rules[0].RetentionMode);
+        Assert.Equal(RecordingRetentionMode.Permanent, restored.Rules[1].RetentionMode);
+        Assert.Equal(RecordingRetentionMode.Permanent, restored.Rules[2].RetentionMode);
+    }
+
+    [Fact]
+    public void JsonCodec_InvalidRetentionMode_IsRejected()
+    {
+        const string Json =
+            """
+            {
+              "version": 1,
+              "rules": [
+                {
+                  "id": "11111111111111111111111111111111",
+                  "name": "Example",
+                  "action": "record",
+                  "priority": 0,
+                  "enabled": true,
+                  "retentionMode": "unknown",
+                  "criteria": {}
+                }
+              ]
+            }
+            """;
+
+        Assert.Throws<FormatException>(
+            () => RecordingRuleJsonCodec.Deserialize(Json));
+    }
+
     private static RecordingRule CreateRule(
         Guid id,
         string name,

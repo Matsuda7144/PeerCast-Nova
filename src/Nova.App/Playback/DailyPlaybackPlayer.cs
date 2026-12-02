@@ -10,6 +10,7 @@ internal sealed record DailyPlaybackPlayerSource(
     PlaybackMediaContainer Container = PlaybackMediaContainer.FlashVideo)
 {
     public bool IsTimeshift { get; init; }
+    public bool IsLocalRecordedFile { get; init; }
     public Func<double>? TimeshiftDurationSecondsProvider { get; init; }
     public Func<bool>? TimeshiftRecordingActiveProvider { get; init; }
     public Func<uint, string>? TimeshiftSeekUrlBuilder { get; init; }

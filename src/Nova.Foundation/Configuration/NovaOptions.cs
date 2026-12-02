@@ -12,5 +12,9 @@ public sealed record NovaOptions
 
     public string? RecordingOutputDirectory { get; init; }
 
+    public int? TimeshiftRetentionHours { get; init; }
+
+    public int? TimeshiftMaxTotalGigabytes { get; init; }
+
     public NovaGuiMode GuiMode { get; init; } = NovaGuiMode.Classic;
 }

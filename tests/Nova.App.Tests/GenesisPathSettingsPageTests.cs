@@ -289,6 +289,36 @@ public sealed class GenesisPathSettingsPageTests : IDisposable
         Assert.False(page.Conflict);
     }
 
+    [Fact]
+    public void RecordingTimeshiftSettingsEditSaveValidationAndReset()
+    {
+        var recording = new GenesisRecordingOutputDirectorySettings(new(SettingsFile), _root);
+        var page = new GenesisPathSettingsPage(null, recording);
+        Assert.True(page.Open(GenesisIntegratedSettingsCategory.Recording));
+        Assert.Equal("168", page.TimeshiftRetentionHoursDraft);
+        Assert.Equal("20", page.TimeshiftMaxGigabytesDraft);
+        Assert.False(page.IsDirty);
+
+        page.EditTimeshiftRetentionHours("48");
+        page.EditTimeshiftMaxGigabytes("50");
+        Assert.True(page.IsDirty);
+        Assert.True(page.Save());
+        Assert.False(page.IsDirty);
+        Assert.Equal(48, recording.CurrentTimeshiftRetentionHours);
+        Assert.Equal(50, recording.CurrentTimeshiftMaxTotalGigabytes);
+
+        page.EditTimeshiftRetentionHours("-1");
+        Assert.False(page.Save());
+        Assert.True(page.IsError);
+
+        page.Cancel();
+        Assert.Equal("48", page.TimeshiftRetentionHoursDraft);
+
+        Assert.True(page.Save(reset: true));
+        Assert.Equal(168, recording.CurrentTimeshiftRetentionHours);
+        Assert.Equal(20, recording.CurrentTimeshiftMaxTotalGigabytes);
+    }
+
     private sealed class TestSound : IGenesisSystemNotificationSoundPlayer
     {
         internal int Calls;

@@ -410,6 +410,28 @@ public sealed class RecordingFileSink :
         return false;
     }
 
+    public IReadOnlyList<RecordingLiveFileHandle> GetActiveLiveFileHandles()
+    {
+        lock (gate)
+        {
+            if (activeByChannel.Count == 0)
+            {
+                return Array.Empty<RecordingLiveFileHandle>();
+            }
+
+            var handles = new List<RecordingLiveFileHandle>(activeByChannel.Count);
+            foreach (var active in activeByChannel.Values)
+            {
+                if (active.LiveFileHandle is { } liveHandle)
+                {
+                    handles.Add(liveHandle);
+                }
+            }
+
+            return Array.AsReadOnly(handles.ToArray());
+        }
+    }
+
     public bool TryGetStatus(
         RecordingSinkSession session,
         out RecordingFileSinkSessionStatus? status)

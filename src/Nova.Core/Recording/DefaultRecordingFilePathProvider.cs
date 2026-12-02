@@ -10,6 +10,7 @@ public sealed class DefaultRecordingFilePathProvider : IRecordingFilePathProvide
 {
     public const int MaximumNameComponentLength = 80;
     public const int MaximumExtensionLength = 10;
+    public const string TimeshiftSubdirectoryName = "Timeshift";
 
     private static readonly char[] UnsafeFileNameCharacters =
     [
@@ -70,6 +71,12 @@ public sealed class DefaultRecordingFilePathProvider : IRecordingFilePathProvide
 
     public string BaseDirectory => ResolveBaseDirectory();
 
+    public static string GetTimeshiftDirectory(string baseDirectory)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(baseDirectory);
+        return Path.GetFullPath(Path.Combine(Path.GetFullPath(baseDirectory), TimeshiftSubdirectoryName));
+    }
+
     public string GetPath(
         RecordingSinkStartRequest request,
         RecordingSessionId sessionId)
@@ -96,8 +103,12 @@ public sealed class DefaultRecordingFilePathProvider : IRecordingFilePathProvide
             CultureInfo.InvariantCulture,
             $"{timestamp}_{channelName}_{channelId}_{sessionId}{extension}");
 
+        var targetDirectory = request.RetentionMode == RecordingRetentionMode.Timeshift
+            ? Path.Combine(resolvedBaseDirectory, TimeshiftSubdirectoryName)
+            : resolvedBaseDirectory;
+
         var combined = Path.Combine(
-            resolvedBaseDirectory,
+            targetDirectory,
             fileName);
 
         var fullPath = Path.GetFullPath(combined);

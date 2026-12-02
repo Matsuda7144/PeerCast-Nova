@@ -39,7 +39,7 @@ internal static class GenesisRecordingRuleEditorWindow
                 0x00C00000 | 0x00080000 | 0x02000000, unchecked((int)0x80000000),
                 unchecked((int)0x80000000),
                 GenesisMainWindowLayout.Scale(690, dpi),
-                GenesisMainWindowLayout.Scale(590, dpi),
+                GenesisMainWindowLayout.Scale(625, dpi),
                 owner, 0, instance, 0);
             if (window == 0) return false;
             var state = new State(window, instance, editor, draft, dpi);
@@ -81,10 +81,20 @@ internal static class GenesisRecordingRuleEditorWindow
         {
             if (message == 0x0082) { state.Close(); }
             if (message == 0x0010) { state.Close(); return 0; }
-            if (message == 0x0111 && ((wParam >> 16) & 0xffff) == 0)
+            if (message == 0x0111)
             {
-                state.Command((int)(wParam & 0xffff));
-                return 0;
+                var notifyCode = (wParam >> 16) & 0xffff;
+                if (notifyCode == 0)
+                {
+                    state.Command((int)(wParam & 0xffff));
+                    return 0;
+                }
+
+                if (notifyCode == 1)
+                {
+                    state.SelectionChanged((int)(wParam & 0xffff));
+                    return 0;
+                }
             }
             if (message == CompletedMessage) { state.Complete(); return 0; }
         }
@@ -139,30 +149,42 @@ internal static class GenesisRecordingRuleEditorWindow
             Combo(12, ["録画", "除外"], (int)frozen.Action, 295, 52, 110);
             _ = Add(0, "STATIC", "優先度", 425, 56, 60, 22);
             _ = Add(13, "EDIT", frozen.Priority, 505, 52, 143, 26, 0x80);
-            _ = Add(14, "BUTTON", "すべてのチャンネルに一致", 148, 90, 360, 28, 0x3);
+            _ = Add(0, "STATIC", "保管方法", 16, 94, 125, 22);
+            Combo(25, ["通常保存（永久）", "タイムシフト（自動削除）"], (int)frozen.RetentionMode, 148, 90, 260);
+            _ = Add(14, "BUTTON", "すべてのチャンネルに一致", 148, 128, 360, 28, 0x3);
             _ = SendMessageW(controls[14], 0xF1, frozen.MatchAll ? 1u : 0, 0);
-            Field(15, "ChannelId (32桁)", frozen.ChannelId, 128);
-            Pattern(16, "名前", frozen.NamePattern, 166);
-            Pattern(18, "説明", frozen.DescriptionPattern, 204);
-            Pattern(20, "StreamType", frozen.StreamTypePattern, 242);
-            Field(22, "最小 kbps", frozen.MinimumBitrateKbps, 280);
-            Field(23, "最大 kbps", frozen.MaximumBitrateKbps, 318);
-            _ = Add(0, "STATIC", "指定した条件はすべて一致が必要です。空欄は未指定です。\n変更は次回のチャンネル更新時に反映されます。", 16, 360, 632, 46);
-            _ = Add(1, "BUTTON", "保存", 440, 422, 96, 30, 0x1);
-            _ = Add(2, "BUTTON", "キャンセル", 546, 422, 102, 30);
-            _ = Add(24, "STATIC", "", 16, 468, 632, 65);
-            return controls.Values.All(c => c != 0);
+            Field(15, "ChannelId (32桁)", frozen.ChannelId, 166);
+            Pattern(16, "名前", frozen.NamePattern, 204);
+            Pattern(18, "説明", frozen.DescriptionPattern, 242);
+            Pattern(20, "StreamType", frozen.StreamTypePattern, 280);
+            Field(22, "最小 kbps", frozen.MinimumBitrateKbps, 318);
+            Field(23, "最大 kbps", frozen.MaximumBitrateKbps, 356);
+            _ = Add(0, "STATIC", "指定した条件はすべて一致が必要です。空欄は未指定です。\n変更は次回のチャンネル更新時に反映されます。", 16, 398, 632, 46);
+            _ = Add(1, "BUTTON", "保存", 440, 460, 96, 30, 0x1);
+            _ = Add(2, "BUTTON", "キャンセル", 546, 460, 102, 30);
+            _ = Add(24, "STATIC", "", 16, 506, 632, 65);
+            if (!controls.Values.All(c => c != 0)) return false;
+            SetAvailability();
+            return true;
+        }
+        public void SelectionChanged(int id)
+        {
+            if (id == 12) SetAvailability();
         }
         public void Command(int id)
         {
             if (id == 2) { Close(); return; }
             if (id == 14) { SetAvailability(); return; }
             if (id != 1 || saveOperation is { IsCompleted: false } || !editor.CanSave) return;
+            var action = (RecordingRuleAction)Selection(12);
             frozen = frozen with
             {
                 Name = Text(10),
                 IsEnabled = Checked(11),
-                Action = (RecordingRuleAction)Selection(12),
+                Action = action,
+                RetentionMode = action == RecordingRuleAction.Record
+                    ? (RecordingRetentionMode)Math.Clamp(Selection(25), 0, 1)
+                    : RecordingRetentionMode.Permanent,
                 Priority = Text(13),
                 MatchAll = Checked(14),
                 ChannelId = Text(15),
@@ -206,8 +228,18 @@ internal static class GenesisRecordingRuleEditorWindow
         }
         private void SetAvailability()
         {
-            foreach (var pair in controls) _ = EnableWindow(pair.Value,
-                pair.Key == 1 ? editor.CanSave : pair.Key is < 15 or > 23 || !Checked(14));
+            var isRecordAction = Selection(12) == (int)RecordingRuleAction.Record;
+            foreach (var pair in controls)
+            {
+                var enabled = pair.Key switch
+                {
+                    1 => editor.CanSave,
+                    25 => isRecordAction,
+                    >= 15 and <= 23 => !Checked(14),
+                    _ => true,
+                };
+                _ = EnableWindow(pair.Value, enabled);
+            }
         }
         public void Close() { Interlocked.Exchange(ref closed, 1); editor.Cancel(); }
         private bool Checked(int id) => SendMessageW(controls[id], 0xF0, 0, 0) == 1;

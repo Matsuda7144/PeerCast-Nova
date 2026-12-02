@@ -51,6 +51,9 @@ public sealed class RecordingRuntime : IAsyncDisposable
         out RecordingLiveFileHandle? handle) =>
         sink.TryGetLiveFileHandle(channelId, sessionId, out handle);
 
+    public IReadOnlyList<RecordingLiveFileHandle> GetActiveLiveFileHandles() =>
+        sink.GetActiveLiveFileHandles();
+
     public ValueTask<RecordingManualStartResult> StartManualAsync(
         RecordingCandidate candidate,
         CancellationToken cancellationToken = default)

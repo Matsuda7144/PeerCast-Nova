@@ -666,6 +666,33 @@ public sealed class GenesisRecordingLibraryDiscoveryTests : IDisposable
         Assert.Equal(64, _files.EnumerationCount);
     }
 
+    [Fact]
+    public async Task TimeshiftSubdirectoryFilesAreDiscoveredAndTaggedAsTimeshift()
+    {
+        AddRoot(Root);
+        var timeshiftDir = DefaultRecordingFilePathProvider.GetTimeshiftDirectory(Root);
+        _files.Entries[Root].Add(new(timeshiftDir, FileAttributes.Directory));
+        _files.Entries[timeshiftDir] = [];
+
+        var standardPath = AddFile(Root, "standard.flv");
+        var timeshiftPath = AddFile(timeshiftDir, "timeshift.flv");
+
+        var snapshot = (await Discovery().RefreshAsync()).Snapshot;
+
+        Assert.Equal(2, snapshot.Entries.Count);
+        var standardEntry = snapshot.Entries.Single(e => e.Path == standardPath);
+        var timeshiftEntry = snapshot.Entries.Single(e => e.Path == timeshiftPath);
+        Assert.Equal(GenesisRecordingStorageKind.Standard, standardEntry.StorageKind);
+        Assert.Equal(GenesisRecordingStorageKind.Timeshift, timeshiftEntry.StorageKind);
+        Assert.Equal(Root, timeshiftEntry.SourceRoot);
+
+        var standardRow = GenesisGuiNextRecordingLibraryProjection.CreateRow(standardEntry);
+        var timeshiftRow = GenesisGuiNextRecordingLibraryProjection.CreateRow(timeshiftEntry);
+        Assert.Equal("利用可能", standardRow.Availability);
+        Assert.Equal("タイムシフト", timeshiftRow.Availability);
+        Assert.Contains("うちタイムシフト 1 件", GenesisGuiNextRecordingLibraryProjection.StatusText(snapshot));
+    }
+
     private void AddRoot(string root) { _roots.RegisterExplicit(root); _files.Entries[root] = []; }
     private string AddFile(string root, string filename, long length = 123, FileAttributes attributes = FileAttributes.Normal)
     {

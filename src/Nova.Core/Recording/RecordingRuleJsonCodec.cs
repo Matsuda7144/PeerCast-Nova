@@ -100,6 +100,10 @@ public static class RecordingRuleJsonCodec
             Action = ToStorageAction(rule.Action),
             Priority = rule.Priority,
             Enabled = rule.IsEnabled,
+            RetentionMode = rule.Action == RecordingRuleAction.Record &&
+                            rule.RetentionMode == RecordingRetentionMode.Timeshift
+                ? "timeshift"
+                : null,
             Criteria = ToStorageCriteria(rule.Criteria),
         };
     }
@@ -162,7 +166,8 @@ public static class RecordingRuleJsonCodec
             FromStorageAction(stored.Action),
             FromStorageCriteria(stored.Criteria),
             stored.Priority,
-            stored.Enabled);
+            stored.Enabled,
+            FromStorageRetentionMode(stored.RetentionMode));
     }
 
     private static RecordingRuleCriteria FromStorageCriteria(
@@ -275,6 +280,18 @@ public static class RecordingRuleJsonCodec
         };
     }
 
+    private static RecordingRetentionMode FromStorageRetentionMode(
+        string? retentionMode)
+    {
+        return retentionMode switch
+        {
+            null or "permanent" => RecordingRetentionMode.Permanent,
+            "timeshift" => RecordingRetentionMode.Timeshift,
+            _ => throw new ArgumentException(
+                "Stored recording rule retention mode is invalid."),
+        };
+    }
+
     private static string ToStorageMatchMode(
         RecordingTextMatchMode mode)
     {
@@ -319,6 +336,8 @@ public static class RecordingRuleJsonCodec
         public int Priority { get; init; }
 
         public bool Enabled { get; init; }
+
+        public string? RetentionMode { get; init; }
 
         public StorageCriteria? Criteria { get; init; }
     }

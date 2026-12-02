@@ -591,15 +591,20 @@ internal sealed class GenesisChannelDirectContextMenuBridge : IAsyncDisposable
             var owner = ResolveOwner();
             _ = SetForegroundWindow(owner);
             var fileExists = File.Exists(target.FilePath);
+            var canPlayInInternal = _viewModel.CanPlayRecordedFileInInternalPlayer();
             var command = listViewRow >= 0
                 ? GenesisChannelContextMenuNative.ShowRecordingFileForRow(
                     owner,
                     _listView,
                     listViewRow,
-                    fileExists)
+                    fileExists,
+                    canPlayInInternal,
+                    target.IsTimeshift)
                 : GenesisChannelContextMenuNative.ShowRecordingFile(
                     owner,
-                    fileExists);
+                    fileExists,
+                    canPlayInInternal,
+                    target.IsTimeshift);
             if (command == GenesisRecordingFileContextCommand.None)
             {
                 return;
@@ -609,7 +614,7 @@ internal sealed class GenesisChannelDirectContextMenuBridge : IAsyncDisposable
                 GenesisRecordingFileContextActions.ExecuteAsync(
                     target,
                     command,
-                    new SystemGenesisRecordingFileContextEffects(owner),
+                    new SystemGenesisRecordingFileContextEffects(owner, _viewModel),
                     RefreshRecordingViewsAfterDeleteAsync)));
         }
 

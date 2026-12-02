@@ -5,7 +5,8 @@ namespace PeerCast.Nova.App;
 
 internal sealed record GenesisGuiNextRecordingHistoryRow(
     RecordingSessionTerminalFact Fact, string Result, string Channel, string Terminal,
-    string Origin, string Filename, string Bytes, string Association, string Details)
+    string Origin, string Filename, string Bytes, string Association, string Details,
+    bool IsTimeshift = false)
 {
     public Guid SessionId => Fact.Session.SessionId.Value;
 }
@@ -96,14 +97,18 @@ internal static class GenesisGuiNextRecordingHistoryProjection
         var path = Normalized(fact.WriteResult?.Path);
         var entry = path is null ? null : paths.GetValueOrDefault(path);
         var linked = entry?.HistoryFacts.Any(x => x.Session.SessionId.Value == fact.Session.SessionId.Value) == true;
+        var isTimeshift = entry?.StorageKind == GenesisRecordingStorageKind.Timeshift;
         var association = library.State == GenesisRecordingLibraryObservationState.NotObservedYet
             ? "未確認（Library未更新）"
             : entry is null ? "関連未確認（snapshot対象外）"
             : !linked ? "パス一致・履歴未反映"
-            : entry.Availability switch
+            : (entry.Availability, isTimeshift) switch
             {
-                GenesisRecordingLibraryAvailability.Available => "利用可能（Library観測）",
-                GenesisRecordingLibraryAvailability.Missing => "見つかりません（Library観測）",
+                (GenesisRecordingLibraryAvailability.Available, true) => "利用可能（タイムシフト）",
+                (GenesisRecordingLibraryAvailability.Available, false) => "利用可能（Library観測）",
+                (GenesisRecordingLibraryAvailability.Missing, true) => "見つかりません（タイムシフト）",
+                (GenesisRecordingLibraryAvailability.Missing, false) => "見つかりません（Library観測）",
+                (_, true) => "確認できません（タイムシフト）",
                 _ => "確認できません（Library観測）",
             };
         var channel = string.IsNullOrWhiteSpace(fact.ChannelName) ? "不明" : Bound(fact.ChannelName);
@@ -145,9 +150,13 @@ internal static class GenesisGuiNextRecordingHistoryProjection
                 details.Add("現在の観測サイズは録画時の記録と異なります");
         }
         else details.Add("Library観測ファイル情報: 情報なし");
+        if (isTimeshift)
+        {
+            details.Add("保管種別: タイムシフト保管（自動削除対象）");
+        }
         return new(fact, result, channel, Utc(fact.TerminalObservedAtUtc), origin,
             fact.WriteResult is null ? "確定ファイル情報なし" : Bound(Path.GetFileName(fact.WriteResult.Path)),
-            bytes, association, Bound(string.Join("\r\n", details), DetailsLimit));
+            bytes, association, Bound(string.Join("\r\n", details), DetailsLimit), isTimeshift);
     }
 
     public static GenesisRecordingHistoryPresentation Status(GenesisRecordingHistorySnapshot? history,

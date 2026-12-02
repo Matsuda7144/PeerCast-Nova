@@ -166,7 +166,9 @@ internal sealed class LibMpvPlaybackClient : ILibMpvPlaybackClient
             _desiredAudio = normalized;
             _currentStreamUrl = streamUrl;
             _pendingReloadEndFiles = 0;
-            SetStartupOptions(SetOption, container, windowId, normalized, lowLatency, isTimeshift);
+            var forceDemuxerFormat = !Path.IsPathFullyQualified(streamUrl) ||
+                                     string.Equals(Path.GetExtension(streamUrl), ".flv", StringComparison.OrdinalIgnoreCase);
+            SetStartupOptions(SetOption, container, windowId, normalized, lowLatency, isTimeshift, forceDemuxerFormat);
             _ = ApplyUserConfigIfPresent(TrySetUserOption);
             Check(_initialize(_client), "initialize playback");
             _initialized = true;
@@ -192,7 +194,7 @@ internal sealed class LibMpvPlaybackClient : ILibMpvPlaybackClient
         SetStartupOptions(setOption, container, windowId, audio, lowLatency, isTimeshift: false);
 
     internal static void SetStartupOptions(
-        Action<string, string> setOption, PlaybackMediaContainer container, uint windowId, LibMpvPlaybackAudioState audio, bool lowLatency, bool isTimeshift)
+        Action<string, string> setOption, PlaybackMediaContainer container, uint windowId, LibMpvPlaybackAudioState audio, bool lowLatency, bool isTimeshift, bool forceDemuxerFormat = true)
     {
         setOption("config", "no");
         setOption("load-scripts", "no");
@@ -200,7 +202,10 @@ internal sealed class LibMpvPlaybackClient : ILibMpvPlaybackClient
         setOption("wid", windowId.ToString(CultureInfo.InvariantCulture));
         setOption("hwdec", "auto-safe");
         setOption("demuxer", "lavf");
-        setOption("demuxer-lavf-format", DemuxerFormatFor(container));
+        if (forceDemuxerFormat)
+        {
+            setOption("demuxer-lavf-format", DemuxerFormatFor(container));
+        }
         setOption("volume", audio.Volume.ToString(CultureInfo.InvariantCulture));
         setOption("mute", audio.Muted ? "yes" : "no");
         if (isTimeshift)
@@ -633,8 +638,11 @@ internal sealed class LibMpvPlaybackClient : ILibMpvPlaybackClient
             bool? isPaused = _getPropertyInt64(_client, "pause", FormatFlag, out var pauseFlag) == 0
                 ? pauseFlag != 0
                 : null;
+            double? duration = _getPropertyDouble(_client, "duration", FormatDouble, out var dur) == 0 && dur > 0
+                ? dur
+                : null;
 
-            return new LibMpvPlaybackStats(width, height, fps, totalBitrate, cacheSecs, timePos, cacheEnd, isPaused);
+            return new LibMpvPlaybackStats(width, height, fps, totalBitrate, cacheSecs, timePos, cacheEnd, isPaused, duration);
         }
     }
 

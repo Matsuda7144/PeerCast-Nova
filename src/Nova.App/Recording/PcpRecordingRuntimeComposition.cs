@@ -21,7 +21,9 @@ public sealed class PcpRecordingRuntimeComposition : IAsyncDisposable
     private readonly GenesisRecordingHistoryPersistenceCoordinator? historyPersistence;
     private readonly RecordingTransformDiagnosticFile? diagnostics;
     private readonly GenesisRecordingOutputDirectorySettings? outputDirectorySettings;
+    private readonly GenesisRecordingTimeshiftManager timeshiftManager;
     private readonly HashSet<Task> coordinatorReleaseTasks = [];
+    private Func<IReadOnlyCollection<string>>? protectedPlaybackPathsProvider;
     private Task? disposeTask;
 
     public PcpRecordingRuntimeComposition(
@@ -100,8 +102,17 @@ public sealed class PcpRecordingRuntimeComposition : IAsyncDisposable
         if (this.outputDirectorySettings is not null)
         {
             this.outputDirectorySettings.EffectiveDirectoryChanged += OnEffectiveRecordingDirectoryChanged;
+            this.outputDirectorySettings.TimeshiftPolicyChanged += OnTimeshiftPolicyChanged;
         }
         RecordingLibrary = new(KnownRecordingRoots.GetSnapshot, RecordingHistory.GetSnapshot, libraryFileSystem);
+        timeshiftManager = new GenesisRecordingTimeshiftManager(
+            () => this.outputDirectorySettings?.EffectiveTimeshiftPolicy ?? RecordingTimeshiftPolicy.Default,
+            KnownRecordingRoots.GetSnapshot,
+            () => filePathProvider.BaseDirectory,
+            recordingRuntime.GetActiveLiveFileHandles,
+            () => protectedPlaybackPathsProvider?.Invoke() ?? Array.Empty<string>(),
+            observationTimeProvider);
+        RecordingHistory.Changed += OnRecordingHistoryChanged;
     }
 
     private static Func<string> ResolveStaticDirectoryProvider(string recordingDirectory)
@@ -113,6 +124,17 @@ public sealed class PcpRecordingRuntimeComposition : IAsyncDisposable
 
     private void OnEffectiveRecordingDirectoryChanged(string updatedDirectory) =>
         _ = KnownRecordingRoots.Register(updatedDirectory, GenesisRecordingRootProvenance.StartupRecordingDirectory);
+
+    private void OnTimeshiftPolicyChanged(RecordingTimeshiftPolicy _) =>
+        timeshiftManager.ScheduleCleanup();
+
+    private void OnRecordingHistoryChanged() =>
+        timeshiftManager.ScheduleCleanup();
+
+    internal void SetProtectedPlaybackPathsProvider(Func<IReadOnlyCollection<string>>? provider) =>
+        protectedPlaybackPathsProvider = provider;
+
+    internal GenesisRecordingTimeshiftManager TimeshiftManager => timeshiftManager;
 
     internal string RecordingDirectory => filePathProvider.BaseDirectory;
 
@@ -202,12 +224,23 @@ public sealed class PcpRecordingRuntimeComposition : IAsyncDisposable
 
     private async Task DisposeCoreAsync()
     {
+        RecordingHistory.Changed -= OnRecordingHistoryChanged;
         if (outputDirectorySettings is not null)
         {
             outputDirectorySettings.EffectiveDirectoryChanged -= OnEffectiveRecordingDirectoryChanged;
+            outputDirectorySettings.TimeshiftPolicyChanged -= OnTimeshiftPolicyChanged;
         }
 
         List<Exception>? failures = null;
+
+        try
+        {
+            await timeshiftManager.DisposeAsync().ConfigureAwait(false);
+        }
+        catch (Exception exception)
+        {
+            (failures ??= []).Add(exception);
+        }
 
         try
         {

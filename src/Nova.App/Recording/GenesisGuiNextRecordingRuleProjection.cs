@@ -36,7 +36,8 @@ internal sealed record GenesisGuiNextRecordingRuleRow(
     bool IsEnabled,
     RecordingRuleAction Action,
     int Priority,
-    string CriteriaSummary);
+    string CriteriaSummary,
+    RecordingRetentionMode RetentionMode = RecordingRetentionMode.Permanent);
 
 internal sealed record GenesisNativeListColumnPresentation(
     string Header,
@@ -51,7 +52,7 @@ internal static class GenesisRecordingRulesListPresentation
             {
                 new("状態", 64, GenesisChannelColumnAlignment.Left),
                 new("ルール名", 190, GenesisChannelColumnAlignment.Left),
-                new("動作", 72, GenesisChannelColumnAlignment.Left),
+                new("動作", 96, GenesisChannelColumnAlignment.Left),
                 new("優先度", 76, GenesisChannelColumnAlignment.Right),
                 new("保存順", 72, GenesisChannelColumnAlignment.Right),
                 new("条件（すべて一致）", 640, GenesisChannelColumnAlignment.Left),
@@ -64,7 +65,7 @@ internal static class GenesisRecordingRulesListPresentation
         [
             row.IsEnabled ? "有効" : "無効",
             row.Name,
-            GenesisGuiNextRecordingRuleProjection.ActionLabel(row.Action),
+            GenesisGuiNextRecordingRuleProjection.ActionLabel(row.Action, row.RetentionMode),
             row.Priority.ToString(CultureInfo.InvariantCulture),
             row.PersistedIndex.ToString(CultureInfo.InvariantCulture),
             row.CriteriaSummary,
@@ -89,7 +90,8 @@ internal static class GenesisGuiNextRecordingRuleProjection
                     rule.IsEnabled,
                     rule.Action,
                     rule.Priority,
-                    FormatCriteria(rule.Criteria)))
+                    FormatCriteria(rule.Criteria),
+                    rule.RetentionMode))
                 .ToArray());
     }
 
@@ -139,12 +141,15 @@ internal static class GenesisGuiNextRecordingRuleProjection
             : $"すべての条件に一致: {string.Join(" / ", parts)}";
     }
 
-    internal static string ActionLabel(RecordingRuleAction action) => action switch
-    {
-        RecordingRuleAction.Record => "録画",
-        RecordingRuleAction.Ignore => "除外",
-        _ => "不明",
-    };
+    internal static string ActionLabel(
+        RecordingRuleAction action,
+        RecordingRetentionMode retentionMode = RecordingRetentionMode.Permanent) => action switch
+        {
+            RecordingRuleAction.Record when retentionMode == RecordingRetentionMode.Timeshift => "タイムシフト",
+            RecordingRuleAction.Record => "録画",
+            RecordingRuleAction.Ignore => "除外",
+            _ => "不明",
+        };
 
     internal static string StatusText(
         GenesisRecordingRuleSnapshotStatus status,

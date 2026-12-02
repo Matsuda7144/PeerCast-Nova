@@ -24,3 +24,17 @@ internal interface IGenesisTimeshiftPlaybackController
         string? contactUrl,
         CancellationToken cancellationToken = default);
 }
+
+internal interface IGenesisRecordedFileOperationsController
+{
+    bool CanPlayRecordedFileInInternalPlayer();
+
+    ValueTask<GenesisTimeshiftPlaybackCommandOutcome> StartRecordedFilePlaybackAsync(
+        string filePath,
+        string? displayTitle,
+        CancellationToken cancellationToken = default);
+
+    ValueTask<GenesisRecordingPromoteResult> PromoteTimeshiftToPermanentAsync(
+        string filePath,
+        CancellationToken cancellationToken = default);
+}

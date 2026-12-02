@@ -120,6 +120,55 @@ public sealed class LibMpvTimeshiftPlaybackTests : IDisposable
     }
 
     [Fact]
+    public async Task LauncherSupportsLocalRecordedFilePlaybackWithObservedDuration()
+    {
+        Directory.CreateDirectory(_directory);
+        var dllPath = Path.Combine(_directory, "libmpv-2.dll");
+        await File.WriteAllBytesAsync(dllPath, [0x4D, 0x5A]);
+        var recordedFile = Path.Combine(_directory, "recorded.flv");
+        await File.WriteAllBytesAsync(recordedFile, [0x46, 0x4C, 0x56]);
+
+        Assert.True(LibMpvPlaybackPlayerLauncher.IsLocalRecordedFilePath(recordedFile));
+        Assert.False(LibMpvPlaybackPlayerLauncher.IsLocalRecordedFilePath(Path.Combine(_directory, "recorded.txt")));
+        Assert.False(LibMpvPlaybackPlayerLauncher.IsLocalRecordedFilePath(Path.Combine(_directory, "missing.flv")));
+
+        var client = new MockTimeshiftClient
+        {
+            Stats = new(1280, 720, 30, 2000_000, 10, TimePositionSeconds: 12, CacheEndSeconds: 180, IsPaused: false, DurationSeconds: 180.0),
+        };
+        var window = new MockTimeshiftWindow();
+        var launcher = new LibMpvPlaybackPlayerLauncher(
+            dllPath,
+            _ => client,
+            (_, _, _) => new ValueTask<ILibMpvPlaybackWindow>(window));
+
+        var source = new DailyPlaybackPlayerSource(
+            recordedFile,
+            string.Empty,
+            "RecordedShow",
+            null)
+        {
+            IsLocalRecordedFile = true,
+            TimeshiftRecordingActiveProvider = static () => false,
+        };
+
+        var launchTask = launcher.LaunchAsync(source, CancellationToken.None).AsTask();
+        await client.Loaded.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        client.Signal(LibMpvPlaybackEvent.FileLoaded);
+        await using var lifetime = await launchTask.WaitAsync(TimeSpan.FromSeconds(5));
+
+        for (var i = 0; i < 20 && window.ProgressUpdates == 0; i++)
+        {
+            await Task.Delay(50);
+        }
+
+        Assert.True(window.ProgressUpdates > 0);
+        Assert.Equal(180.0, window.LastDurationSeconds);
+        window.RaiseSeekAbsolute(45.0);
+        Assert.Contains(45.0, client.AbsoluteSeeks);
+    }
+
+    [Fact]
     public async Task ControllerHandlesUnavailableLibMpvMissingAndActiveTimeshiftSession()
     {
         Directory.CreateDirectory(_directory);
@@ -210,6 +259,7 @@ public sealed class LibMpvTimeshiftPlaybackTests : IDisposable
         public uint WindowId => 123;
         public LibMpvPlaybackAudioState AudioState => LibMpvPlaybackAudioState.Default;
         public int ProgressUpdates { get; private set; }
+        public double LastDurationSeconds { get; private set; }
         public event Action<LibMpvPlaybackAudioState>? AudioStateChanged { add { } remove { } }
         public event Action<double>? SeekAbsoluteRequested;
         public event Action? SeekToStartRequested;
@@ -220,8 +270,11 @@ public sealed class LibMpvTimeshiftPlaybackTests : IDisposable
         public void RaiseSeekToStart() => SeekToStartRequested?.Invoke();
         public void RaiseJumpToLive() => JumpToLiveRequested?.Invoke();
 
-        public void UpdateTimeshiftProgress(double positionSeconds, double durationSeconds, double? cacheEndSeconds, bool isRecordingActive, bool? isPaused) =>
+        public void UpdateTimeshiftProgress(double positionSeconds, double durationSeconds, double? cacheEndSeconds, bool isRecordingActive, bool? isPaused)
+        {
             ProgressUpdates++;
+            LastDurationSeconds = durationSeconds;
+        }
 
         public ValueTask DisposeAsync()
         {

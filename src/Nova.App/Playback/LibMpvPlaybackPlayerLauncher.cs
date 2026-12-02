@@ -135,12 +135,16 @@ internal sealed class LibMpvPlaybackPlayerLauncher : IDailyPlaybackPlayerLaunche
     {
         cancellationToken.ThrowIfCancellationRequested();
         ValidateConfiguration();
-        var validUrl = source.IsTimeshift
-            ? IsTimeshiftLoopbackStream(source.StreamUrl, source.Container)
-            : IsLoopbackStream(source.StreamUrl, source.Container);
+        var validUrl = source.IsLocalRecordedFile
+            ? IsLocalRecordedFilePath(source.StreamUrl)
+            : source.IsTimeshift
+                ? IsTimeshiftLoopbackStream(source.StreamUrl, source.Container)
+                : IsLoopbackStream(source.StreamUrl, source.Container);
         if (!validUrl)
         {
-            throw new LibMpvPlaybackException("Embedded playback requires Nova's loopback HTTP stream URL for the selected format.");
+            throw new LibMpvPlaybackException(source.IsLocalRecordedFile
+                ? "指定された録画ファイルが見つからないか、再生に対応していない形式です。"
+                : "Embedded playback requires Nova's loopback HTTP stream URL for the selected format.");
         }
 
         var window = await _openWindow(source, _audioStore.Current, cancellationToken).ConfigureAwait(false);
@@ -182,6 +186,23 @@ internal sealed class LibMpvPlaybackPlayerLauncher : IDailyPlaybackPlayerLaunche
         // Do not pass URI aliases or a rewritten path to libmpv.
         return container != PlaybackMediaContainer.FragmentedMp4 ||
             (uri.Port > 0 && url == string.Create(CultureInfo.InvariantCulture, $"http://127.0.0.1:{uri.Port}{uri.AbsolutePath}"));
+    }
+
+    internal static bool IsLocalRecordedFilePath(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path) || !Path.IsPathFullyQualified(path))
+        {
+            return false;
+        }
+
+        var ext = Path.GetExtension(path);
+        if (!string.Equals(ext, ".flv", StringComparison.OrdinalIgnoreCase) &&
+            !string.Equals(ext, ".bin", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        return File.Exists(path);
     }
 
     internal static bool IsTimeshiftLoopbackStream(string url, PlaybackMediaContainer container)
@@ -228,7 +249,11 @@ internal sealed class LibMpvPlaybackPlayerLauncher : IDailyPlaybackPlayerLaunche
         CancellationToken cancellationToken)
     {
         var format = source.Container == PlaybackMediaContainer.FragmentedMp4 ? "fMP4" : "FLV";
-        var prefix = source.IsTimeshift ? "[追っかけ] " : string.Empty;
+        var prefix = source.IsLocalRecordedFile
+            ? "[録画再生] "
+            : source.IsTimeshift
+                ? "[追っかけ] "
+                : string.Empty;
         var title = string.IsNullOrWhiteSpace(source.ChannelName)
             ? $"PeerCast Nova - {prefix}{format} Playback"
             : $"PeerCast Nova - {prefix}{source.ChannelName.Trim()}";
@@ -249,7 +274,7 @@ internal sealed class LibMpvPlaybackPlayerLauncher : IDailyPlaybackPlayerLaunche
             InitialAudioState = initialWindowState?.AudioState ?? initialAudio,
             InitialWindowState = initialWindowState,
             BbsSession = bbsSession,
-            IsTimeshift = source.IsTimeshift,
+            IsTimeshift = source.IsTimeshift || source.IsLocalRecordedFile,
         });
         if (windowStateStore is not null)
         {
@@ -601,6 +626,7 @@ internal sealed class LibMpvPlaybackPlayerLauncher : IDailyPlaybackPlayerLaunche
             var timeshiftGate = new object();
             var streamBaseSeconds = 0.0;
             double? lastCacheEndSeconds = null;
+            double? lastObservedDurationSeconds = null;
 
             void OnSeekAbsoluteRequested(double targetSeconds)
             {
@@ -609,7 +635,13 @@ internal sealed class LibMpvPlaybackPlayerLauncher : IDailyPlaybackPlayerLaunche
                     return;
                 }
 
-                var duration = source.TimeshiftDurationSecondsProvider?.Invoke() ?? 0.0;
+                double? observedDuration;
+                lock (timeshiftGate)
+                {
+                    observedDuration = lastObservedDurationSeconds;
+                }
+
+                var duration = source.TimeshiftDurationSecondsProvider?.Invoke() ?? observedDuration ?? 0.0;
                 var clampedTarget = duration > 0.0
                     ? Math.Clamp(targetSeconds, 0.0, duration)
                     : Math.Max(0.0, targetSeconds);
@@ -732,11 +764,15 @@ internal sealed class LibMpvPlaybackPlayerLauncher : IDailyPlaybackPlayerLaunche
                 client,
                 window,
                 source,
-                cacheEnd =>
+                (cacheEnd, observedDuration) =>
                 {
                     lock (timeshiftGate)
                     {
                         lastCacheEndSeconds = cacheEnd;
+                        if (observedDuration is > 0)
+                        {
+                            lastObservedDurationSeconds = observedDuration;
+                        }
                     }
                 },
                 statsStop.Token);
@@ -744,7 +780,7 @@ internal sealed class LibMpvPlaybackPlayerLauncher : IDailyPlaybackPlayerLaunche
             {
                 var initialAudio = window.AudioState.Normalized();
                 _audioStore.Update(initialAudio);
-                if (source.IsTimeshift)
+                if (source.IsTimeshift || source.IsLocalRecordedFile)
                 {
                     client.LoadFile(source.StreamUrl, source.Container, window.WindowId, initialAudio, lowLatency: false, isTimeshift: true);
                 }
@@ -810,24 +846,24 @@ internal sealed class LibMpvPlaybackPlayerLauncher : IDailyPlaybackPlayerLaunche
             ILibMpvPlaybackClient client,
             ILibMpvPlaybackWindow window,
             DailyPlaybackPlayerSource source,
-            Action<double?> updateCacheEnd,
+            Action<double?, double?> updateProgressState,
             CancellationToken cancellationToken)
         {
             static void PublishStats(
                 ILibMpvPlaybackWindow targetWindow,
                 LibMpvPlaybackStats stats,
                 DailyPlaybackPlayerSource playbackSource,
-                Action<double?> onCacheEnd)
+                Action<double?, double?> onProgressState)
             {
                 targetWindow.UpdateVideoStats(stats);
-                if (!playbackSource.IsTimeshift)
+                if (!playbackSource.IsTimeshift && !playbackSource.IsLocalRecordedFile)
                 {
                     return;
                 }
 
-                onCacheEnd(stats.CacheEndSeconds);
+                onProgressState(stats.CacheEndSeconds, stats.DurationSeconds);
                 var pos = stats.TimePositionSeconds ?? 0.0;
-                var dur = playbackSource.TimeshiftDurationSecondsProvider?.Invoke() ?? 0.0;
+                var dur = playbackSource.TimeshiftDurationSecondsProvider?.Invoke() ?? stats.DurationSeconds ?? 0.0;
                 var active = playbackSource.TimeshiftRecordingActiveProvider?.Invoke() ?? false;
                 targetWindow.UpdateTimeshiftProgress(pos, dur, stats.CacheEndSeconds, active, stats.IsPaused);
             }
@@ -839,7 +875,7 @@ internal sealed class LibMpvPlaybackPlayerLauncher : IDailyPlaybackPlayerLaunche
                 var initialStats = client.TryReadStats();
                 if (initialStats is not null)
                 {
-                    PublishStats(window, initialStats, source, updateCacheEnd);
+                    PublishStats(window, initialStats, source, updateProgressState);
                     if (initialStats.VideoWidth > 0 && initialStats.VideoHeight > 0)
                     {
                         break;
@@ -847,16 +883,16 @@ internal sealed class LibMpvPlaybackPlayerLauncher : IDailyPlaybackPlayerLaunche
                 }
             }
 
-            var interval = source.IsTimeshift ? TimeSpan.FromMilliseconds(250) : TimeSpan.FromSeconds(1);
+            var interval = (source.IsTimeshift || source.IsLocalRecordedFile) ? TimeSpan.FromMilliseconds(250) : TimeSpan.FromSeconds(1);
             using var timer = new PeriodicTimer(interval);
             while (await timer.WaitForNextTickAsync(cancellationToken).ConfigureAwait(false))
             {
                 var stats = client.TryReadStats();
                 if (stats is not null)
                 {
-                    PublishStats(window, stats, source, updateCacheEnd);
+                    PublishStats(window, stats, source, updateProgressState);
                 }
-                else if (source.IsTimeshift)
+                else if (source.IsTimeshift || source.IsLocalRecordedFile)
                 {
                     var dur = source.TimeshiftDurationSecondsProvider?.Invoke() ?? 0.0;
                     var active = source.TimeshiftRecordingActiveProvider?.Invoke() ?? false;

@@ -1,5 +1,7 @@
 using System.Collections.Concurrent;
+using System.Globalization;
 using System.Runtime.InteropServices;
+using PeerCast.Nova.Core.Recording;
 using PeerCast.Nova.Foundation.Configuration;
 
 using static PeerCast.Nova.App.Win32NativeMethods;
@@ -36,6 +38,8 @@ internal sealed class GenesisGuiNextPlaybackSettingsWindow : IAsyncDisposable
     private const int ClearControlId = 1004;
     private const int CloseControlId = 1005;
     private const int StatusControlId = 1006;
+    private const int TimeshiftRetentionControlId = 1007;
+    private const int TimeshiftMaxGbControlId = 1008;
     private const int WindowWidth = 650;
     private const int WindowHeight = 245;
     internal const int BrowseFileCapacity = 32768;
@@ -118,7 +122,7 @@ internal sealed class GenesisGuiNextPlaybackSettingsWindow : IAsyncDisposable
             UseDefaultPosition,
             UseDefaultPosition,
             GenesisMainWindowLayout.Scale(WindowWidth, dpi),
-            GenesisMainWindowLayout.Scale(appearance is not null ? 280 : recordingSettings is null ? WindowHeight : 315, dpi),
+            GenesisMainWindowLayout.Scale(appearance is not null ? 280 : recordingSettings is null ? WindowHeight : 380, dpi),
             owner,
             0,
             instance,
@@ -377,7 +381,7 @@ internal sealed class GenesisGuiNextPlaybackSettingsWindow : IAsyncDisposable
             if (control == 0) return null;
             ApplyDefaultFont(control);
         }
-        return new(classic, modern, save, 0, close, status, 0);
+        return new(classic, modern, save, 0, close, status, 0, 0, 0);
     }
 
     private static Controls? CreateControls(nint window, nint instance, bool recordingMode, uint dpi)
@@ -401,36 +405,52 @@ internal sealed class GenesisGuiNextPlaybackSettingsWindow : IAsyncDisposable
         var info = recordingMode
             ? CreateControl(window, instance, "STATIC", string.Empty, 16, 78, 610, 58, 0, dpi: dpi)
             : 0;
+        var retentionLabel = recordingMode
+            ? CreateControl(window, instance, "STATIC", "タイムシフト保持(時間)", 16, 146, 150, 20, 0, dpi: dpi)
+            : 0;
+        var retentionInput = recordingMode
+            ? CreateControl(window, instance, "EDIT", string.Empty, 170, 143, 64, 24, TimeshiftRetentionControlId,
+                WindowStyleTabStop | 0x2000, ExtendedStyleClientEdge, dpi)
+            : 0;
+        var maxGbLabel = recordingMode
+            ? CreateControl(window, instance, "STATIC", "最大容量(GB, 0=無制限)", 250, 146, 165, 20, 0, dpi: dpi)
+            : 0;
+        var maxGbInput = recordingMode
+            ? CreateControl(window, instance, "EDIT", string.Empty, 420, 143, 64, 24, TimeshiftMaxGbControlId,
+                WindowStyleTabStop | 0x2000, ExtendedStyleClientEdge, dpi)
+            : 0;
         var help = CreateControl(
             window,
             instance,
             "STATIC",
-            recordingMode ? GenesisRecordingOutputDirectorySettings.NextStartNotice :
+            recordingMode ? GenesisRecordingOutputDirectorySettings.NextStartNotice + "（0=無期限・容量無制限）" :
                 ".exeファイルの絶対パスを指定します。保存した設定は次の再生から使用します。\r\n空欄では環境変数またはPATHを使います。",
             16,
-            recordingMode ? 142 : 78,
+            recordingMode ? 178 : 78,
             610,
             38,
             0,
             dpi: dpi);
-        var save = CreateControl(window, instance, "BUTTON", "保存", 16, recordingMode ? 182 : 130, 90, 30, SaveControlId,
+        var save = CreateControl(window, instance, "BUTTON", "保存", 16, recordingMode ? 226 : 130, 90, 30, SaveControlId,
             WindowStyleTabStop, dpi: dpi);
-        var clear = CreateControl(window, instance, "BUTTON", recordingMode ? "既定に戻す" : "未設定に戻す", 116, recordingMode ? 182 : 130, 125, 30, ClearControlId,
+        var clear = CreateControl(window, instance, "BUTTON", recordingMode ? "既定に戻す" : "未設定に戻す", 116, recordingMode ? 226 : 130, 125, 30, ClearControlId,
             WindowStyleTabStop, dpi: dpi);
-        var close = CreateControl(window, instance, "BUTTON", "閉じる", 536, recordingMode ? 182 : 130, 90, 30, CloseControlId,
+        var close = CreateControl(window, instance, "BUTTON", "閉じる", 536, recordingMode ? 226 : 130, 90, 30, CloseControlId,
             WindowStyleTabStop, dpi: dpi);
-        var status = CreateControl(window, instance, "STATIC", string.Empty, 16, recordingMode ? 224 : 170, 610, recordingMode ? 42 : 20, StatusControlId, dpi: dpi);
-        if (label == 0 || path == 0 || (!recordingMode && browse == 0) || (recordingMode && info == 0) || help == 0 || save == 0 || clear == 0 || close == 0 || status == 0)
+        var status = CreateControl(window, instance, "STATIC", string.Empty, 16, recordingMode ? 268 : 170, 610, recordingMode ? 52 : 20, StatusControlId, dpi: dpi);
+        if (label == 0 || path == 0 || (!recordingMode && browse == 0) ||
+            (recordingMode && (info == 0 || retentionLabel == 0 || retentionInput == 0 || maxGbLabel == 0 || maxGbInput == 0)) ||
+            help == 0 || save == 0 || clear == 0 || close == 0 || status == 0)
         {
             return null;
         }
 
-        foreach (var control in new[] { label, path, browse, info, help, save, clear, close, status })
+        foreach (var control in new[] { label, path, browse, info, retentionLabel, retentionInput, maxGbLabel, maxGbInput, help, save, clear, close, status })
         {
             if (control != 0) ApplyDefaultFont(control);
         }
 
-        return new(path, browse, save, clear, close, status, info);
+        return new(path, browse, save, clear, close, status, info, retentionInput, maxGbInput);
     }
 
     private static nint CreateControl(
@@ -503,7 +523,12 @@ internal sealed class GenesisGuiNextPlaybackSettingsWindow : IAsyncDisposable
         {
             var presentation = recordingSettings!.Presentation;
             SetText(controls.Path, presentation.ConfiguredDirectory ?? presentation.EffectiveDirectory);
-            SetText(controls.Info, $"現在の保存先 ({(presentation.UsesDefault ? "既定" : "カスタム")}): {presentation.CurrentRuntimeDirectory}\r\n既定の保存先: {recordingSettings.DefaultDirectory}");
+            SetText(controls.TimeshiftRetention, recordingSettings.CurrentTimeshiftRetentionHours.ToString(CultureInfo.InvariantCulture));
+            SetText(controls.TimeshiftMaxGb, recordingSettings.CurrentTimeshiftMaxTotalGigabytes.ToString(CultureInfo.InvariantCulture));
+            var tsSummary = GenesisRecordingOutputDirectorySettings.FormatTimeshiftRetentionSummary(
+                recordingSettings.CurrentTimeshiftRetentionHours,
+                recordingSettings.CurrentTimeshiftMaxTotalGigabytes);
+            SetText(controls.Info, $"現在の保存先 ({(presentation.UsesDefault ? "既定" : "カスタム")}): {presentation.CurrentRuntimeDirectory}\r\n既定の保存先: {recordingSettings.DefaultDirectory}\r\nタイムシフト設定: {tsSummary}");
         }
 
         public void ProcessCommand(nuint wParam, nint lParam)
@@ -557,7 +582,36 @@ internal sealed class GenesisGuiNextPlaybackSettingsWindow : IAsyncDisposable
             }
             if (recordingSettings is not null)
             {
-                var saveResult = path is null ? recordingSettings.ResetToDefault() : recordingSettings.Save(path);
+                GenesisRecordingOutputDirectorySaveResult saveResult;
+                if (path is null)
+                {
+                    saveResult = recordingSettings.ResetToDefault();
+                    if (saveResult == GenesisRecordingOutputDirectorySaveResult.Saved)
+                    {
+                        saveResult = recordingSettings.SaveTimeshiftPolicy(null, null);
+                    }
+                }
+                else
+                {
+                    var hoursText = GetText(controls.TimeshiftRetention).Trim();
+                    var gbText = GetText(controls.TimeshiftMaxGb).Trim();
+                    if (!int.TryParse(hoursText, NumberStyles.Integer, CultureInfo.InvariantCulture, out var hours) ||
+                        hours < 0 || hours > RecordingTimeshiftPolicy.MaxRetentionHours)
+                    {
+                        SetText(controls.Status, $"タイムシフト保持時間は 0〜{RecordingTimeshiftPolicy.MaxRetentionHours} の整数で入力してください。");
+                        return;
+                    }
+
+                    if (!int.TryParse(gbText, NumberStyles.Integer, CultureInfo.InvariantCulture, out var maxGb) ||
+                        maxGb < 0 || maxGb > RecordingTimeshiftPolicy.MaxTotalGigabytes)
+                    {
+                        SetText(controls.Status, $"タイムシフト最大容量は 0〜{RecordingTimeshiftPolicy.MaxTotalGigabytes} GB の整数で入力してください。");
+                        return;
+                    }
+
+                    saveResult = recordingSettings.SaveRecordingSettings(path, updateDirectory: true, hours, maxGb);
+                }
+
                 SetText(controls.Status, saveResult == GenesisRecordingOutputDirectorySaveResult.Saved
                     ? "設定を保存しました。" + GenesisRecordingOutputDirectorySettings.NextStartNotice
                     : recordingSettings.Presentation.Error ?? "設定を保存できませんでした。");
@@ -589,7 +643,7 @@ internal sealed class GenesisGuiNextPlaybackSettingsWindow : IAsyncDisposable
 
     private static void SetText(nint control, string text) => _ = SetWindowTextW(control, text);
 
-    private sealed record Controls(nint Path, nint Browse, nint Save, nint Clear, nint Close, nint Status, nint Info);
+    private sealed record Controls(nint Path, nint Browse, nint Save, nint Clear, nint Close, nint Status, nint Info, nint TimeshiftRetention, nint TimeshiftMaxGb);
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     internal struct OpenFileName

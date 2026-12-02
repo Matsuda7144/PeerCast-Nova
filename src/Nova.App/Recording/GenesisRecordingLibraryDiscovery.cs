@@ -96,25 +96,58 @@ internal sealed class GenesisRecordingLibraryDiscovery
         var retained = new SortedSet<GenesisRecordingLibraryEntry>(EntryPathComparer.Instance);
         var observations = new List<GenesisRecordingLibraryRootObservation>();
         var historySourceRoots = new Dictionary<string, string>(Paths);
+        var timeshiftDirectories = new HashSet<string>(Paths);
         long locations = joined.Count;
         foreach (var root in roots.Roots.OrderBy(x => x.Path, Paths))
         {
             token.ThrowIfCancellationRequested();
+            var timeshiftDir = DefaultRecordingFilePathProvider.GetTimeshiftDirectory(root.Path);
+            timeshiftDirectories.Add(timeshiftDir);
             var candidates = new SortedSet<string>(Paths);
             long candidateCount = 0;
             var status = GenesisRecordingLibraryAvailability.Available;
             var failure = GenesisRecordingLibraryFailure.None;
+            var hasTimeshiftDirectory = false;
             try
             {
                 foreach (var entry in _fileSystem.EnumerateDirectEntries(root.Path, token))
                 {
                     token.ThrowIfCancellationRequested();
-                    if ((entry.Attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0 ||
-                        !GenesisRecordingLibraryKnownRootRegistry.TryNormalize(entry.Path, out var path) ||
-                        !Paths.Equals(Path.GetDirectoryName(path), root.Path) || !IsRootCandidate(path!)) continue;
+                    if ((entry.Attributes & FileAttributes.ReparsePoint) != 0) continue;
+                    if (!GenesisRecordingLibraryKnownRootRegistry.TryNormalize(entry.Path, out var path)) continue;
+                    if ((entry.Attributes & FileAttributes.Directory) != 0)
+                    {
+                        if (Paths.Equals(path, timeshiftDir))
+                        {
+                            hasTimeshiftDirectory = true;
+                        }
+                        continue;
+                    }
+                    if (!Paths.Equals(Path.GetDirectoryName(path), root.Path) || !IsRootCandidate(path!)) continue;
                     candidateCount++;
                     AddPath(candidates, path!);
                     if (candidates.Count > MaximumCandidatesPerRoot) candidates.Remove(candidates.Max!);
+                }
+
+                if (hasTimeshiftDirectory)
+                {
+                    try
+                    {
+                        foreach (var entry in _fileSystem.EnumerateDirectEntries(timeshiftDir, token))
+                        {
+                            token.ThrowIfCancellationRequested();
+                            if ((entry.Attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0 ||
+                                !GenesisRecordingLibraryKnownRootRegistry.TryNormalize(entry.Path, out var path) ||
+                                !Paths.Equals(Path.GetDirectoryName(path), timeshiftDir) || !IsRootCandidate(path!)) continue;
+                            candidateCount++;
+                            AddPath(candidates, path!);
+                            if (candidates.Count > MaximumCandidatesPerRoot) candidates.Remove(candidates.Max!);
+                        }
+                    }
+                    catch (Exception exception) when (IsFileSystemFailure(exception))
+                    {
+                        // タイムシフトフォルダーの読み取り失敗はルート全体の観測を阻害しない。
+                    }
                 }
             }
             catch (Exception exception) when (IsFileSystemFailure(exception))
@@ -132,7 +165,7 @@ internal sealed class GenesisRecordingLibraryDiscovery
                 // historical Missing records. History is probed below anyway.
                 if (probe.Availability != GenesisRecordingLibraryAvailability.Available) continue;
                 if (!joined.ContainsKey(path)) locations++;
-                Retain(retained, MakeEntry(path, probe, root.Path, joined.GetValueOrDefault(path)));
+                Retain(retained, MakeEntry(path, probe, root.Path, joined.GetValueOrDefault(path), timeshiftDirectories));
             }
             observations.Add(new(root.Path, root.Provenance, status, failure, candidateCount, candidates.Count, 0,
                 candidateCount > MaximumCandidatesPerRoot, unavailable));
@@ -143,7 +176,7 @@ internal sealed class GenesisRecordingLibraryDiscovery
         foreach (var (path, facts) in joined.OrderBy(x => x.Key, Paths))
         {
             token.ThrowIfCancellationRequested();
-            Retain(retained, MakeEntry(path, Probe(path, token), historySourceRoots.GetValueOrDefault(path), facts));
+            Retain(retained, MakeEntry(path, Probe(path, token), historySourceRoots.GetValueOrDefault(path), facts, timeshiftDirectories));
         }
         var entries = retained.ToArray();
         var finalRoots = observations.Select(root => root with
@@ -172,11 +205,15 @@ internal sealed class GenesisRecordingLibraryDiscovery
     }
 
     private static GenesisRecordingLibraryEntry MakeEntry(string path, ProbeResult probe, string? root,
-        IReadOnlyList<RecordingSessionTerminalFact>? history)
+        IReadOnlyList<RecordingSessionTerminalFact>? history, HashSet<string> timeshiftDirectories)
     {
         if (!GenesisRecordingLibraryFilenameParser.TryParse(Path.GetFileName(path), out var claims)) claims = null;
+        var parentDir = Path.GetDirectoryName(path);
+        var storageKind = !string.IsNullOrEmpty(parentDir) && timeshiftDirectories.Contains(parentDir)
+            ? GenesisRecordingStorageKind.Timeshift
+            : GenesisRecordingStorageKind.Standard;
         return new(path, probe.Availability, probe.Failure, Container(path), probe.Metadata, root,
-            history ?? Array.Empty<RecordingSessionTerminalFact>(), claims);
+            history ?? Array.Empty<RecordingSessionTerminalFact>(), claims, storageKind);
     }
 
     private static void AddPath(SortedSet<string> paths, string path)

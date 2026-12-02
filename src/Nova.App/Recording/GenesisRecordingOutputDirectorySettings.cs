@@ -1,3 +1,6 @@
+using System.Globalization;
+using PeerCast.Nova.Core.Recording;
+
 namespace PeerCast.Nova.App;
 
 internal enum GenesisRecordingOutputDirectorySaveResult
@@ -26,9 +29,12 @@ internal sealed class GenesisRecordingOutputDirectorySettings
     private readonly string _defaultDirectory;
     private readonly object _gate = new();
     private string? _configuredDirectory;
+    private int? _configuredTimeshiftRetentionHours;
+    private int? _configuredTimeshiftMaxTotalGigabytes;
     private string? _error;
 
     internal event Action<string>? EffectiveDirectoryChanged;
+    internal event Action<RecordingTimeshiftPolicy>? TimeshiftPolicyChanged;
 
     internal GenesisRecordingOutputDirectorySettings(NovaSettingsStore store, string defaultDirectory)
     {
@@ -42,7 +48,8 @@ internal sealed class GenesisRecordingOutputDirectorySettings
         _defaultDirectory = normalizedDefault!;
         try
         {
-            var configured = store.Load().RecordingOutputDirectory;
+            var options = store.Load();
+            var configured = options.RecordingOutputDirectory;
             if (configured is not null)
             {
                 if (TryNormalize(configured, out var normalized))
@@ -52,6 +59,30 @@ internal sealed class GenesisRecordingOutputDirectorySettings
                 else
                 {
                     _error = "保存済みの録画保存先が無効です。今回は既定の保存先を使用します。";
+                }
+            }
+
+            if (options.TimeshiftRetentionHours is { } hours)
+            {
+                if (hours is >= 0 and <= RecordingTimeshiftPolicy.MaxRetentionHours)
+                {
+                    _configuredTimeshiftRetentionHours = hours;
+                }
+                else
+                {
+                    _error ??= "保存済みのタイムシフト保持期限が無効です。既定値を使用します。";
+                }
+            }
+
+            if (options.TimeshiftMaxTotalGigabytes is { } maxGb)
+            {
+                if (maxGb is >= 0 and <= RecordingTimeshiftPolicy.MaxTotalGigabytes)
+                {
+                    _configuredTimeshiftMaxTotalGigabytes = maxGb;
+                }
+                else
+                {
+                    _error ??= "保存済みのタイムシフト最大容量が無効です。既定値を使用します。";
                 }
             }
         }
@@ -73,6 +104,76 @@ internal sealed class GenesisRecordingOutputDirectorySettings
     }
 
     internal string DefaultDirectory => _defaultDirectory;
+
+    public int CurrentTimeshiftRetentionHours
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _configuredTimeshiftRetentionHours ?? RecordingTimeshiftPolicy.DefaultRetentionHours;
+            }
+        }
+    }
+
+    public int CurrentTimeshiftMaxTotalGigabytes
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _configuredTimeshiftMaxTotalGigabytes ?? RecordingTimeshiftPolicy.DefaultMaxTotalGigabytes;
+            }
+        }
+    }
+
+    public int? ConfiguredTimeshiftRetentionHours
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _configuredTimeshiftRetentionHours;
+            }
+        }
+    }
+
+    public int? ConfiguredTimeshiftMaxTotalGigabytes
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _configuredTimeshiftMaxTotalGigabytes;
+            }
+        }
+    }
+
+    public RecordingTimeshiftPolicy EffectiveTimeshiftPolicy
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return RecordingTimeshiftPolicy.FromConfiguredValues(
+                    _configuredTimeshiftRetentionHours,
+                    _configuredTimeshiftMaxTotalGigabytes);
+            }
+        }
+    }
+
+    internal static string FormatTimeshiftRetentionSummary(int hours, int maxGb)
+    {
+        var periodText = hours == 0
+            ? "無期限"
+            : hours % 24 == 0
+                ? string.Create(CultureInfo.InvariantCulture, $"{hours / 24}日間（{hours}時間）")
+                : string.Create(CultureInfo.InvariantCulture, $"{hours}時間");
+        var capacityText = maxGb == 0
+            ? "容量無制限"
+            : string.Create(CultureInfo.InvariantCulture, $"{maxGb} GB");
+        return $"{periodText} / {capacityText}";
+    }
 
     public GenesisRecordingOutputDirectoryPresentation Presentation
     {
@@ -165,6 +266,162 @@ internal sealed class GenesisRecordingOutputDirectorySettings
     }
 
     public GenesisRecordingOutputDirectorySaveResult ResetToDefault() => Persist(null);
+
+    public GenesisRecordingOutputDirectorySaveResult SaveTimeshiftPolicy(
+        int? retentionHours,
+        int? maxTotalGigabytes)
+    {
+        if (!TryValidateTimeshiftValues(retentionHours, maxTotalGigabytes, out var validationError))
+        {
+            lock (_gate)
+            {
+                _error = validationError;
+            }
+            return GenesisRecordingOutputDirectorySaveResult.Invalid;
+        }
+
+        return PersistTimeshift(retentionHours, maxTotalGigabytes);
+    }
+
+    public GenesisRecordingOutputDirectorySaveResult SaveRecordingSettings(
+        string? directoryValue,
+        bool updateDirectory,
+        int? retentionHours,
+        int? maxTotalGigabytes)
+    {
+        string? normalizedDirectory = null;
+        if (updateDirectory && !TryNormalize(directoryValue, out normalizedDirectory))
+        {
+            lock (_gate)
+            {
+                _error = "有効な絶対パスを入力してください。設定は変更されていません。";
+            }
+            return GenesisRecordingOutputDirectorySaveResult.Invalid;
+        }
+
+        if (!TryValidateTimeshiftValues(retentionHours, maxTotalGigabytes, out var validationError))
+        {
+            lock (_gate)
+            {
+                _error = validationError;
+            }
+            return GenesisRecordingOutputDirectorySaveResult.Invalid;
+        }
+
+        string? changedDirectory = null;
+        RecordingTimeshiftPolicy? changedPolicy = null;
+        lock (_gate)
+        {
+            try
+            {
+                var previousEffective = _configuredDirectory ?? _defaultDirectory;
+                var previousPolicy = RecordingTimeshiftPolicy.FromConfiguredValues(
+                    _configuredTimeshiftRetentionHours,
+                    _configuredTimeshiftMaxTotalGigabytes);
+                var targetDirectory = updateDirectory ? normalizedDirectory : _configuredDirectory;
+                _store.UpdateAsync(current => current with
+                {
+                    RecordingOutputDirectory = targetDirectory,
+                    TimeshiftRetentionHours = retentionHours,
+                    TimeshiftMaxTotalGigabytes = maxTotalGigabytes,
+                }).GetAwaiter().GetResult();
+
+                _configuredDirectory = targetDirectory;
+                _configuredTimeshiftRetentionHours = retentionHours;
+                _configuredTimeshiftMaxTotalGigabytes = maxTotalGigabytes;
+                _error = null;
+
+                var nextEffective = _configuredDirectory ?? _defaultDirectory;
+                if (!string.Equals(previousEffective, nextEffective, StringComparison.Ordinal))
+                {
+                    changedDirectory = nextEffective;
+                }
+
+                var nextPolicy = RecordingTimeshiftPolicy.FromConfiguredValues(retentionHours, maxTotalGigabytes);
+                if (previousPolicy != nextPolicy)
+                {
+                    changedPolicy = nextPolicy;
+                }
+            }
+            catch (Exception exception) when (IsSettingsFailure(exception))
+            {
+                _error = "設定を保存できませんでした。設定は変更されていません。";
+                return GenesisRecordingOutputDirectorySaveResult.Unavailable;
+            }
+        }
+
+        if (changedDirectory is not null)
+        {
+            EffectiveDirectoryChanged?.Invoke(changedDirectory);
+        }
+
+        if (changedPolicy is not null)
+        {
+            TimeshiftPolicyChanged?.Invoke(changedPolicy);
+        }
+
+        return GenesisRecordingOutputDirectorySaveResult.Saved;
+    }
+
+    private static bool TryValidateTimeshiftValues(
+        int? retentionHours,
+        int? maxTotalGigabytes,
+        out string? error)
+    {
+        if (retentionHours is { } h && (h < 0 || h > RecordingTimeshiftPolicy.MaxRetentionHours))
+        {
+            error = $"タイムシフト保持時間は 0〜{RecordingTimeshiftPolicy.MaxRetentionHours} の整数で入力してください（0=無期限）。";
+            return false;
+        }
+
+        if (maxTotalGigabytes is { } gb && (gb < 0 || gb > RecordingTimeshiftPolicy.MaxTotalGigabytes))
+        {
+            error = $"タイムシフト最大容量は 0〜{RecordingTimeshiftPolicy.MaxTotalGigabytes} GB の整数で入力してください（0=無制限）。";
+            return false;
+        }
+
+        error = null;
+        return true;
+    }
+
+    private GenesisRecordingOutputDirectorySaveResult PersistTimeshift(int? retentionHours, int? maxTotalGigabytes)
+    {
+        RecordingTimeshiftPolicy? changedPolicy = null;
+        lock (_gate)
+        {
+            try
+            {
+                var previousPolicy = RecordingTimeshiftPolicy.FromConfiguredValues(
+                    _configuredTimeshiftRetentionHours,
+                    _configuredTimeshiftMaxTotalGigabytes);
+                _store.UpdateAsync(current => current with
+                {
+                    TimeshiftRetentionHours = retentionHours,
+                    TimeshiftMaxTotalGigabytes = maxTotalGigabytes,
+                }).GetAwaiter().GetResult();
+                _configuredTimeshiftRetentionHours = retentionHours;
+                _configuredTimeshiftMaxTotalGigabytes = maxTotalGigabytes;
+                _error = null;
+                var nextPolicy = RecordingTimeshiftPolicy.FromConfiguredValues(retentionHours, maxTotalGigabytes);
+                if (previousPolicy != nextPolicy)
+                {
+                    changedPolicy = nextPolicy;
+                }
+            }
+            catch (Exception exception) when (IsSettingsFailure(exception))
+            {
+                _error = "設定を保存できませんでした。タイムシフト設定は変更されていません。";
+                return GenesisRecordingOutputDirectorySaveResult.Unavailable;
+            }
+        }
+
+        if (changedPolicy is not null)
+        {
+            TimeshiftPolicyChanged?.Invoke(changedPolicy);
+        }
+
+        return GenesisRecordingOutputDirectorySaveResult.Saved;
+    }
 
     private GenesisRecordingOutputDirectorySaveResult Persist(string? configured)
     {

@@ -18,6 +18,7 @@ internal sealed record GenesisRecordingRuleDraft(
     public string Name { get; init; } = "";
     public bool IsEnabled { get; init; }
     public RecordingRuleAction Action { get; init; } = RecordingRuleAction.Record;
+    public RecordingRetentionMode RetentionMode { get; init; } = RecordingRetentionMode.Permanent;
     public string Priority { get; init; } = "0";
     public bool MatchAll { get; init; }
     public string ChannelId { get; init; } = "";
@@ -90,6 +91,7 @@ internal sealed class GenesisRecordingRuleEditor : IAsyncDisposable
                     Name = rule.Name,
                     IsEnabled = rule.IsEnabled,
                     Action = rule.Action,
+                    RetentionMode = rule.RetentionMode,
                     Priority = rule.Priority.ToString(CultureInfo.InvariantCulture),
                     // Even legacy catch-all rules need explicit intent in an editor.
                     MatchAll = false,
@@ -220,7 +222,10 @@ internal sealed class GenesisRecordingRuleEditor : IAsyncDisposable
                 if (new[] { name, description, stream }.Any(p => p?.Mode == RecordingTextMatchMode.Regex))
                     warning = "正規表現は多数のチャンネルに一致する可能性があります。内容を確認して保存しますか？";
             }
-            var rule = new RecordingRule(draft.RuleId, draft.Name, draft.Action, criteria, priority, draft.IsEnabled);
+            var retentionMode = draft.Action == RecordingRuleAction.Record
+                ? draft.RetentionMode
+                : RecordingRetentionMode.Permanent;
+            var rule = new RecordingRule(draft.RuleId, draft.Name, draft.Action, criteria, priority, draft.IsEnabled, retentionMode);
             var original = draft.BaseSnapshot.Rules!;
             proposed = draft.Mode == GenesisRecordingRuleEditorMode.Create ? original.Add(rule) : original.Replace(rule);
             return null;
