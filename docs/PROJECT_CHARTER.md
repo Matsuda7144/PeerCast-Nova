@@ -33,7 +33,7 @@ main `8caf7069c54c879fd1a7eb2683ab214a337aa883` には PR #245/#246 が landing 
 
 採用済みの playback path は PCP 入力を loopback-only HTTP-FLV で PCRPlayer／DSPlayer などの対応 external player に handoff する経路であり、MVP の再生要件を満たします。PCP Relay が relay 要件を満たします。録画、advanced UI modes、広範な codec support、mandatory Nova-only protocol は MVP の範囲外です。Nova-managed decoder／scheduler／Windows output の追加 playback 経路、managed regular MP4、Windows output の拡張、installer／code signing／updater、将来の productization と post-MVP hardening は MVP 完了後の作業であり、MVP blocker ではありません。詳細は [ROADMAP.md](../ROADMAP.md) を参照してください。
 
-現在の開発・配布ライン（`v0.2.0`）における最新の実装機能については [README.md](../README.md) を参照してください。
+現在の開発・配布ライン（`v0.3.0`）における最新の実装機能については [README.md](../README.md) を参照してください。
 
 ## Architecture and decisions
 
