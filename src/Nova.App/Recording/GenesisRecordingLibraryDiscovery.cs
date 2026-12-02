@@ -17,6 +17,7 @@ internal sealed class GenesisRecordingLibraryDiscovery
     private readonly Func<GenesisRecordingLibraryKnownRootSnapshot> _getRoots;
     private readonly Func<GenesisRecordingHistorySnapshot> _getHistory;
     private readonly IGenesisRecordingLibraryFileSystem _fileSystem;
+    private readonly Func<IReadOnlySet<string>>? _getExcludedPaths;
     private readonly object _gate = new();
     private Task _refreshTail = Task.CompletedTask;
     private GenesisRecordingLibrarySnapshot _snapshot = new(0, GenesisRecordingLibraryObservationState.NotObservedYet,
@@ -25,11 +26,13 @@ internal sealed class GenesisRecordingLibraryDiscovery
     internal GenesisRecordingLibraryDiscovery(
         Func<GenesisRecordingLibraryKnownRootSnapshot> getRoots,
         Func<GenesisRecordingHistorySnapshot> getHistory,
-        IGenesisRecordingLibraryFileSystem? fileSystem = null)
+        IGenesisRecordingLibraryFileSystem? fileSystem = null,
+        Func<IReadOnlySet<string>>? getExcludedPaths = null)
     {
         _getRoots = getRoots;
         _getHistory = getHistory;
         _fileSystem = fileSystem ?? new SystemGenesisRecordingLibraryFileSystem();
+        _getExcludedPaths = getExcludedPaths;
     }
 
     internal GenesisRecordingLibrarySnapshot GetSnapshot() { lock (_gate) return _snapshot; }
@@ -77,6 +80,7 @@ internal sealed class GenesisRecordingLibraryDiscovery
     private GenesisRecordingLibrarySnapshot Observe(GenesisRecordingLibraryKnownRootSnapshot roots,
         GenesisRecordingHistorySnapshot history, CancellationToken token)
     {
+        var excludedPaths = _getExcludedPaths?.Invoke();
         var byPath = new Dictionary<string, List<RecordingSessionTerminalFact>>(Paths);
         var excludedHistoryPaths = 0;
         foreach (var fact in history.Entries)
@@ -88,6 +92,7 @@ internal sealed class GenesisRecordingLibraryDiscovery
                 excludedHistoryPaths++;
                 continue;
             }
+            if (excludedPaths is not null && excludedPaths.Contains(path!)) continue;
             if (!byPath.TryGetValue(path!, out var facts)) byPath.Add(path!, facts = []);
             facts.Add(fact);
         }
@@ -124,6 +129,7 @@ internal sealed class GenesisRecordingLibraryDiscovery
                         continue;
                     }
                     if (!Paths.Equals(Path.GetDirectoryName(path), root.Path) || !IsRootCandidate(path!)) continue;
+                    if (excludedPaths is not null && excludedPaths.Contains(path!)) continue;
                     candidateCount++;
                     AddPath(candidates, path!);
                     if (candidates.Count > MaximumCandidatesPerRoot) candidates.Remove(candidates.Max!);
@@ -139,6 +145,7 @@ internal sealed class GenesisRecordingLibraryDiscovery
                             if ((entry.Attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0 ||
                                 !GenesisRecordingLibraryKnownRootRegistry.TryNormalize(entry.Path, out var path) ||
                                 !Paths.Equals(Path.GetDirectoryName(path), timeshiftDir) || !IsRootCandidate(path!)) continue;
+                            if (excludedPaths is not null && excludedPaths.Contains(path!)) continue;
                             candidateCount++;
                             AddPath(candidates, path!);
                             if (candidates.Count > MaximumCandidatesPerRoot) candidates.Remove(candidates.Max!);

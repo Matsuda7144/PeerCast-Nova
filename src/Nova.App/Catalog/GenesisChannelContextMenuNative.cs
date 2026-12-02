@@ -124,14 +124,15 @@ internal static class GenesisChannelContextMenuNative
         nint owner,
         bool fileExists,
         bool canPlayInInternalPlayer = false,
-        bool isTimeshift = false)
+        bool isTimeshift = false,
+        bool canRemoveFromLibrary = false)
     {
         if (owner == 0 || !GetCursorPos(out var cursor))
         {
             return GenesisRecordingFileContextCommand.None;
         }
 
-        return ShowRecordingFileAt(owner, cursor, fileExists, canPlayInInternalPlayer, isTimeshift);
+        return ShowRecordingFileAt(owner, cursor, fileExists, canPlayInInternalPlayer, isTimeshift, canRemoveFromLibrary);
     }
 
     internal static GenesisRecordingFileContextCommand ShowRecordingFileForRow(
@@ -140,7 +141,8 @@ internal static class GenesisChannelContextMenuNative
         int row,
         bool fileExists,
         bool canPlayInInternalPlayer = false,
-        bool isTimeshift = false)
+        bool isTimeshift = false,
+        bool canRemoveFromLibrary = false)
     {
         if (owner == 0 || listView == 0 || row < 0)
         {
@@ -148,7 +150,7 @@ internal static class GenesisChannelContextMenuNative
         }
 
         return TryGetRowAnchor(listView, row, out var anchor)
-            ? ShowRecordingFileAt(owner, anchor, fileExists, canPlayInInternalPlayer, isTimeshift)
+            ? ShowRecordingFileAt(owner, anchor, fileExists, canPlayInInternalPlayer, isTimeshift, canRemoveFromLibrary)
             : GenesisRecordingFileContextCommand.None;
     }
 
@@ -387,7 +389,8 @@ internal static class GenesisChannelContextMenuNative
         Win32Point anchor,
         bool fileExists,
         bool canPlayInInternalPlayer,
-        bool isTimeshift)
+        bool isTimeshift,
+        bool canRemoveFromLibrary)
     {
         var menu = CreatePopupMenu();
         if (menu == 0)
@@ -438,6 +441,12 @@ internal static class GenesisChannelContextMenuNative
                     (nuint)GenesisRecordingFileContextCommand.CopyPath,
                     "ファイルパスをコピー") ||
                 !AppendMenuW(menu, MenuFlagSeparator, 0, string.Empty) ||
+                (canRemoveFromLibrary &&
+                    !AppendMenuW(
+                        menu,
+                        MenuFlagString,
+                        (nuint)GenesisRecordingFileContextCommand.RemoveFromLibrary,
+                        "ライブラリから削除")) ||
                 !AppendMenuW(
                     menu,
                     availableFlag,

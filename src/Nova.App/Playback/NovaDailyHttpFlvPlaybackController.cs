@@ -533,7 +533,7 @@ internal sealed class NovaDailyHttpFlvPlaybackController :
         }
     }
 
-    public ValueTask<GenesisRecordingPromoteResult> PromoteTimeshiftToPermanentAsync(
+    public async ValueTask<GenesisRecordingPromoteResult> PromoteTimeshiftToPermanentAsync(
         string filePath,
         CancellationToken cancellationToken = default)
     {
@@ -541,13 +541,40 @@ internal sealed class NovaDailyHttpFlvPlaybackController :
         {
             if (_disposed)
             {
-                return ValueTask.FromResult(new GenesisRecordingPromoteResult(
+                return new GenesisRecordingPromoteResult(
                     GenesisRecordingPromoteStatus.Failed,
-                    Message: "アプリ終了中のため永久保存へ昇格できません。"));
+                    Message: "アプリ終了中のため永久保存へ昇格できません。");
             }
         }
 
-        return _recordingComposition.TimeshiftManager.PromoteToPermanentAsync(filePath, cancellationToken);
+        var result = await _recordingComposition.TimeshiftManager
+            .PromoteToPermanentAsync(filePath, cancellationToken)
+            .ConfigureAwait(false);
+        if (result.Succeeded)
+        {
+            // 昇格後に履歴経由で「タイムシフト（消失）」行が残らないよう、元のタイムシフトパスを除外する。
+            _ = _recordingComposition.ExcludedLibraryPaths.Exclude(filePath);
+        }
+
+        return result;
+    }
+
+    public ValueTask<GenesisRecordingLibraryExcludeResult> RemoveFromLibraryAsync(
+        string filePath,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        lock (_stateGate)
+        {
+            if (_disposed)
+            {
+                return ValueTask.FromResult(new GenesisRecordingLibraryExcludeResult(
+                    GenesisRecordingLibraryExcludeStatus.Failed,
+                    "アプリ終了中のためライブラリから削除できません。"));
+            }
+        }
+
+        return ValueTask.FromResult(_recordingComposition.ExcludedLibraryPaths.Exclude(filePath));
     }
 
     private IReadOnlyCollection<string> GetProtectedPlaybackPaths()

@@ -104,7 +104,13 @@ public sealed class PcpRecordingRuntimeComposition : IAsyncDisposable
             this.outputDirectorySettings.EffectiveDirectoryChanged += OnEffectiveRecordingDirectoryChanged;
             this.outputDirectorySettings.TimeshiftPolicyChanged += OnTimeshiftPolicyChanged;
         }
-        RecordingLibrary = new(KnownRecordingRoots.GetSnapshot, RecordingHistory.GetSnapshot, libraryFileSystem);
+        ExcludedLibraryPaths = new GenesisRecordingLibraryExclusionRegistry(
+            GenesisRecordingLibraryExclusionRegistry.ResolveSiblingPath(historyStore?.StorePath));
+        RecordingLibrary = new(
+            KnownRecordingRoots.GetSnapshot,
+            RecordingHistory.GetSnapshot,
+            libraryFileSystem,
+            ExcludedLibraryPaths.GetSnapshot);
         timeshiftManager = new GenesisRecordingTimeshiftManager(
             () => this.outputDirectorySettings?.EffectiveTimeshiftPolicy ?? RecordingTimeshiftPolicy.Default,
             KnownRecordingRoots.GetSnapshot,
@@ -141,6 +147,8 @@ public sealed class PcpRecordingRuntimeComposition : IAsyncDisposable
     internal GenesisRecordingHistoryReadModel RecordingHistory { get; } = new();
 
     internal GenesisRecordingLibraryKnownRootRegistry KnownRecordingRoots { get; } = new();
+
+    internal GenesisRecordingLibraryExclusionRegistry ExcludedLibraryPaths { get; }
 
     internal GenesisRecordingLibraryDiscovery RecordingLibrary { get; }
 
