@@ -46,10 +46,12 @@ internal sealed record GenesisGuiNextChannelCardLayout(
     internal GenesisGuiNextAppShellPlacement.WindowRectangle Identity => Bounds(22, IdentityTop, DividerLeft - 36, IdentityHeight);
     internal GenesisGuiNextAppShellPlacement.WindowRectangle RecordButton => Bounds(22, ButtonTop, 106, ButtonHeight);
     internal GenesisGuiNextAppShellPlacement.WindowRectangle StopButton => Bounds(136, ButtonTop, 106, ButtonHeight);
-    internal GenesisGuiNextAppShellPlacement.WindowRectangle RelayStopButton => Bounds(250, ButtonTop, 132, ButtonHeight);
+    internal GenesisGuiNextAppShellPlacement.WindowRectangle TimeshiftButton => Bounds(250, ButtonTop, 116, ButtonHeight);
+    internal GenesisGuiNextAppShellPlacement.WindowRectangle RelayStopButton => Bounds(374, ButtonTop, 132, ButtonHeight);
     internal static GenesisGuiNextAppShellPlacement.WindowRectangle Record => Bounds(22, 146, 106, 32);
     internal static GenesisGuiNextAppShellPlacement.WindowRectangle Stop => Bounds(136, 146, 106, 32);
-    internal static GenesisGuiNextAppShellPlacement.WindowRectangle RelayStop => Bounds(250, 146, 132, 32);
+    internal static GenesisGuiNextAppShellPlacement.WindowRectangle Timeshift => Bounds(250, 146, 116, 32);
+    internal static GenesisGuiNextAppShellPlacement.WindowRectangle RelayStop => Bounds(374, 146, 132, 32);
     internal GenesisGuiNextAppShellPlacement.WindowRectangle RelayStatus => DeficitHeight == 0
         ? Bounds(DividerLeft + 12, 132 + ExtraHeight, MetadataWidth, 80)
         : Bounds(DividerLeft + 12, DividerBottom + 6, MetadataWidth, Math.Max(18, BottomLimit - (DividerBottom + 6)));

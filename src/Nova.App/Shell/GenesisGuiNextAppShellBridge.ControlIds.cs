@@ -9,6 +9,7 @@ internal sealed partial class GenesisGuiNextAppShellBridge
     internal const int RelayTreeChannelsControlId = 1139;
     internal const int RelayTreeRefreshControlId = 1140;
     internal const int RelayTreeMaskControlId = 1141;
+    internal const int DetailsTimeshiftControlId = 1143;
 
     // 統合設定コントローラー用 ID・メッセージ定数
     internal const int GeneralCategoryId = 1180;

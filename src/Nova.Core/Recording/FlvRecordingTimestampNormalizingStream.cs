@@ -27,17 +27,26 @@ internal sealed class FlvRecordingTimestampNormalizingStream : Stream,
     private const uint MaximumBackwardsJitterMilliseconds = 5_000;
 
     private readonly Stream source;
+    private readonly RecordingLiveFileHandle? liveHandle;
     private byte[]? pendingOutput;
     private int pendingOutputOffset;
     private uint? baselineTimestamp;
     private uint? lastMediaTimestamp;
     private long emittedCompleteTagCount;
+    private long emittedByteOffset;
     private bool headerRead;
     private bool sourceEnded;
     private bool isDisposed;
     private bool hasPendingDecodableStartOutput;
 
     public FlvRecordingTimestampNormalizingStream(Stream source)
+        : this(source, liveHandle: null)
+    {
+    }
+
+    public FlvRecordingTimestampNormalizingStream(
+        Stream source,
+        RecordingLiveFileHandle? liveHandle)
     {
         ArgumentNullException.ThrowIfNull(source);
         if (!source.CanRead)
@@ -48,6 +57,7 @@ internal sealed class FlvRecordingTimestampNormalizingStream : Stream,
         }
 
         this.source = source;
+        this.liveHandle = liveHandle;
     }
 
     public bool NoDecodableVideoStart =>
@@ -237,6 +247,8 @@ internal sealed class FlvRecordingTimestampNormalizingStream : Stream,
             throw InvalidFlv("The FLV initial PreviousTagSize is not zero.", RecordingTransformThrowSite.TimestampNormalizationInitialPreviousTagSize);
         }
 
+        liveHandle?.SetFlvHeader(header);
+        emittedByteOffset = header.Length;
         return header;
     }
 
@@ -299,6 +311,7 @@ internal sealed class FlvRecordingTimestampNormalizingStream : Stream,
             _ => throw InvalidFlv("The FLV tag type is unsupported.", RecordingTransformThrowSite.TimestampNormalizationMediaTagType),
         };
 
+        uint normalizedTimestamp = 0;
         if (isMediaTag)
         {
             var timestamp = ReadTimestamp(tag);
@@ -324,9 +337,53 @@ internal sealed class FlvRecordingTimestampNormalizingStream : Stream,
 
             baselineTimestamp ??= timestamp;
             lastMediaTimestamp = timestamp;
-            WriteTimestamp(tag, timestamp - baselineTimestamp.Value);
+            normalizedTimestamp = timestamp - baselineTimestamp.Value;
+            WriteTimestamp(tag, normalizedTimestamp);
         }
 
+        if (liveHandle is not null)
+        {
+            var tagOffset = emittedByteOffset;
+            if (isMediaTag)
+            {
+                liveHandle.UpdateLatestTimestamp(normalizedTimestamp);
+            }
+
+            switch (tag[0])
+            {
+                case ScriptTagType:
+                    liveHandle.SetScriptTag(tag);
+                    break;
+
+                case AudioTagType:
+                    if (!isMediaTag &&
+                        (body[0] >> 4) == AacSoundFormat &&
+                        body.Length >= 2 &&
+                        body[1] == AacSequenceHeader)
+                    {
+                        liveHandle.SetAacSequenceHeaderTag(tag);
+                    }
+                    break;
+
+                case VideoTagType:
+                    if (!isMediaTag &&
+                        (body[0] & 0x0F) == AvcCodecId &&
+                        body.Length >= 5 &&
+                        body[1] == AvcSequenceHeader)
+                    {
+                        liveHandle.SetAvcSequenceHeaderTag(tag);
+                    }
+                    else if (isMediaTag &&
+                        (body[0] >> 4) == 1 &&
+                        ((body[0] & 0x0F) != AvcCodecId || (body.Length >= 5 && body[1] == AvcNalu)))
+                    {
+                        liveHandle.RecordKeyframe(normalizedTimestamp, tagOffset);
+                    }
+                    break;
+            }
+        }
+
+        emittedByteOffset += tag.Length;
         emittedCompleteTagCount++;
         return tag;
     }

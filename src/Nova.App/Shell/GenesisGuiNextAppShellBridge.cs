@@ -54,6 +54,7 @@ internal sealed partial class GenesisGuiNextAppShellBridge : IAsyncDisposable
     internal const int DetailsCopyButtonHeight = 28;
     internal const int DetailsRecordButtonWidth = 68;
     internal const int DetailsStopRecordingButtonWidth = 82;
+    internal const int DetailsTimeshiftButtonWidth = 108;
     internal const int DetailsRecordingButtonGap = 6;
     private const int RecordingModeButtonWidth = 78;
     private const int RecordingModeButtonGap = 6;
@@ -600,6 +601,22 @@ internal sealed partial class GenesisGuiNextAppShellBridge : IAsyncDisposable
             (nint)DetailsStopRecordingControlId,
             instance,
             0);
+        var detailsTimeshiftButton = CreateWindowExW(
+            0,
+            "BUTTON",
+            "追っかけ再生",
+            WindowStyleChild |
+                WindowStyleVisible |
+                WindowStyleTabStop |
+                ButtonStyleOwnerDraw,
+            192,
+            RelayControlsTop,
+            DetailsTimeshiftButtonWidth,
+            26,
+            detailsPane,
+            (nint)DetailsTimeshiftControlId,
+            instance,
+            0);
         var detailsCopyButton = CreateWindowExW(
             0,
             "BUTTON",
@@ -622,7 +639,7 @@ internal sealed partial class GenesisGuiNextAppShellBridge : IAsyncDisposable
             recordingLibraryRefreshButton == 0 || detailsDescription == 0 || detailsMetadata == 0 ||
             detailsIdentity == 0 || detailsRecordingStatus == 0 ||
             detailsRecordButton == 0 || detailsStopRecordingButton == 0 ||
-            detailsCopyButton == 0)
+            detailsTimeshiftButton == 0 || detailsCopyButton == 0)
         {
             if (searchBox is not null)
             {
@@ -651,6 +668,7 @@ internal sealed partial class GenesisGuiNextAppShellBridge : IAsyncDisposable
         ApplyDefaultFont(detailsRecordingStatus);
         ApplyDefaultFont(detailsRecordButton);
         ApplyDefaultFont(detailsStopRecordingButton);
+        ApplyDefaultFont(detailsTimeshiftButton);
         ApplyDefaultFont(detailsCopyButton);
         _ = EnableWindow(
             refreshButton,
@@ -679,6 +697,7 @@ internal sealed partial class GenesisGuiNextAppShellBridge : IAsyncDisposable
             detailsRecordingStatus,
             detailsRecordButton,
             detailsStopRecordingButton,
+            detailsTimeshiftButton,
             detailsCopyButton,
             listView,
             tabs,
@@ -1162,6 +1181,7 @@ internal sealed partial class GenesisGuiNextAppShellBridge : IAsyncDisposable
         private readonly nint _detailsRecordingStatus;
         private readonly nint _detailsRecordButton;
         private readonly nint _detailsStopRecordingButton;
+        private readonly nint _detailsTimeshiftButton;
         private readonly nint _detailsCopyButton;
         private readonly nint _publishingStartButton;
         private readonly nint _publishingInterruptButton;
@@ -1181,6 +1201,7 @@ internal sealed partial class GenesisGuiNextAppShellBridge : IAsyncDisposable
         internal GenesisPublishingTabController Publishing => _publishing;
         private int _playCommandInFlight;
         private int _stopCommandInFlight;
+        private int _timeshiftCommandInFlight;
         private int _detached;
 
         public AppShellState(
@@ -1207,6 +1228,7 @@ internal sealed partial class GenesisGuiNextAppShellBridge : IAsyncDisposable
             nint detailsRecordingStatus,
             nint detailsRecordButton,
             nint detailsStopRecordingButton,
+            nint detailsTimeshiftButton,
             nint detailsCopyButton,
             nint listView,
             GenesisGuiNextTabsViewModel tabs,
@@ -1269,6 +1291,7 @@ internal sealed partial class GenesisGuiNextAppShellBridge : IAsyncDisposable
             _detailsRecordingStatus = detailsRecordingStatus;
             _detailsRecordButton = detailsRecordButton;
             _detailsStopRecordingButton = detailsStopRecordingButton;
+            _detailsTimeshiftButton = detailsTimeshiftButton;
             _detailsCopyButton = detailsCopyButton;
             _publishingStartButton = CreateRecordingModeButton(
                 GenesisGuiNextPublishingPresentation.StartLabel, detailsPane,
@@ -1428,6 +1451,7 @@ internal sealed partial class GenesisGuiNextAppShellBridge : IAsyncDisposable
             if ((IsRulesPageActive() || _tabs.IsRecordingLibraryPage || _tabs.IsRecordingHistoryPage) &&
                 (lParam == _detailsRecordButton ||
                  lParam == _detailsStopRecordingButton ||
+                 lParam == _detailsTimeshiftButton ||
                  lParam == _detailsCopyButton))
             {
                 return;
@@ -1455,6 +1479,13 @@ internal sealed partial class GenesisGuiNextAppShellBridge : IAsyncDisposable
                 commandId == DetailsStopRecordingControlId)
             {
                 StopSelectedChannelRecording();
+                return;
+            }
+
+            if (lParam == _detailsTimeshiftButton &&
+                commandId == DetailsTimeshiftControlId)
+            {
+                StartSelectedChannelTimeshiftPlayback();
                 return;
             }
 
@@ -1718,6 +1749,12 @@ internal sealed partial class GenesisGuiNextAppShellBridge : IAsyncDisposable
             }
 
             if (IsOwnerDrawButton(drawItem.ControlType) &&
+                drawItem.ControlId == DetailsTimeshiftControlId)
+            {
+                return DrawDetailsTimeshiftButton(drawItem);
+            }
+
+            if (IsOwnerDrawButton(drawItem.ControlType) &&
                 drawItem.ControlId is PublishingStartControlId or PublishingInterruptControlId or PublishingFinishControlId)
                 return DrawRecordingModeButton(drawItem,
                     drawItem.ControlId == PublishingStartControlId
@@ -1853,6 +1890,41 @@ internal sealed partial class GenesisGuiNextAppShellBridge : IAsyncDisposable
             _ = DrawTextW(
                 drawItem.DeviceContext,
                 "情報をコピー",
+                -1,
+                ref labelRectangle,
+                DrawTextSingleLine |
+                    DrawTextVerticalCenter |
+                    DrawTextNoPrefix);
+            if ((drawItem.ItemState & DrawItemFocused) != 0)
+            {
+                _ = DrawFocusRect(drawItem.DeviceContext, ref drawItem.ItemRectangle);
+            }
+
+            return true;
+        }
+
+        private static bool DrawDetailsTimeshiftButton(Win32DrawItem drawItem)
+        {
+            var pressed = (drawItem.ItemState & 0x0001) != 0;
+            var disabled = (drawItem.ItemState & DrawItemDisabled) != 0;
+            FillRectangle(
+                drawItem.DeviceContext,
+                drawItem.ItemRectangle,
+                disabled
+                    ? BackgroundColor
+                    : pressed
+                        ? SelectedColor
+                        : PlaybackAccentColor);
+            _ = SetBkMode(drawItem.DeviceContext, TransparentBackgroundMode);
+            _ = SetTextColor(
+                drawItem.DeviceContext,
+                disabled ? DisabledTextColor : TextColor);
+            var labelRectangle = drawItem.ItemRectangle;
+            labelRectangle.Left += 4;
+            labelRectangle.Right -= 4;
+            _ = DrawTextW(
+                drawItem.DeviceContext,
+                "追っかけ再生",
                 -1,
                 ref labelRectangle,
                 DrawTextSingleLine |
@@ -2329,6 +2401,9 @@ internal sealed partial class GenesisGuiNextAppShellBridge : IAsyncDisposable
                 _detailsStopRecordingButton,
                 hideRecordingActions || _allowAutomaticShown ? ShowWindowHide : ShowWindowShowNoActivate);
             _ = PresentVisible(
+                _detailsTimeshiftButton,
+                hideRecordingActions || _allowAutomaticShown ? ShowWindowHide : ShowWindowShowNoActivate);
+            _ = PresentVisible(
                 _detailsCopyButton,
                 hideRecordingActions || IsModern ? ShowWindowHide : ShowWindowShowNoActivate);
             _ = PresentVisible(
@@ -2385,6 +2460,7 @@ internal sealed partial class GenesisGuiNextAppShellBridge : IAsyncDisposable
                 _ = PresentEnabled(_detailsCopyButton, false);
                 _ = PresentEnabled(_detailsRecordButton, false);
                 _ = PresentEnabled(_detailsStopRecordingButton, false);
+                _ = PresentEnabled(_detailsTimeshiftButton, false);
                 _ = PresentInvalidation(_detailsRecordingStatus, 0, true);
                 _ = PresentInvalidation(_detailsPane, 0, true);
                 return;
@@ -2400,6 +2476,7 @@ internal sealed partial class GenesisGuiNextAppShellBridge : IAsyncDisposable
                 _ = PresentEnabled(_detailsCopyButton, false);
                 _ = PresentEnabled(_detailsRecordButton, false);
                 _ = PresentEnabled(_detailsStopRecordingButton, false);
+                _ = PresentEnabled(_detailsTimeshiftButton, false);
                 _ = PresentInvalidation(_detailsRecordingStatus, 0, true);
                 _ = PresentInvalidation(_detailsPane, 0, true);
                 return;
@@ -2419,6 +2496,7 @@ internal sealed partial class GenesisGuiNextAppShellBridge : IAsyncDisposable
                 _ = PresentEnabled(_detailsCopyButton, false);
                 _ = PresentEnabled(_detailsRecordButton, false);
                 _ = PresentEnabled(_detailsStopRecordingButton, false);
+                _ = PresentEnabled(_detailsTimeshiftButton, false);
                 _ = PresentInvalidation(_detailsPane, 0, true);
                 return;
             }
@@ -2441,12 +2519,14 @@ internal sealed partial class GenesisGuiNextAppShellBridge : IAsyncDisposable
                 _ = PresentEnabled(_detailsCopyButton, false);
                 _ = PresentEnabled(_detailsRecordButton, false);
                 _ = PresentEnabled(_detailsStopRecordingButton, false);
+                _ = PresentEnabled(_detailsTimeshiftButton, false);
                 _ = PresentInvalidation(_detailsRecordingStatus, 0, true);
                 _ = PresentInvalidation(_detailsPane, 0, true);
                 return;
             }
 
             _ = PresentVisible(_detailsStopRecordingButton, _allowAutomaticShown ? ShowWindowHide : ShowWindowShowNoActivate);
+            _ = PresentVisible(_detailsTimeshiftButton, _allowAutomaticShown ? ShowWindowHide : ShowWindowShowNoActivate);
             if (row?.Suppression is { } suppressed)
             {
                 _ = PresentText(_detailsTitle, "自動録画を抑止中");
@@ -2457,6 +2537,7 @@ internal sealed partial class GenesisGuiNextAppShellBridge : IAsyncDisposable
                 _ = PresentEnabled(_detailsCopyButton, false);
                 _ = PresentEnabled(_detailsRecordButton, (_allowAutomaticOperation is null || _allowAutomaticOperation.IsCompleted) && _viewModel.CanAllowAutomatic(suppressed));
                 _ = PresentEnabled(_detailsStopRecordingButton, false);
+                _ = PresentEnabled(_detailsTimeshiftButton, false);
                 _ = PresentInvalidation(_detailsPane, 0, true);
                 return;
             }
@@ -2476,9 +2557,23 @@ internal sealed partial class GenesisGuiNextAppShellBridge : IAsyncDisposable
             var recording = row?.ActiveRecording is { } activeRecording
                 ? _viewModel.GetActiveRecordingPresentation(activeRecording)
                 : _viewModel.GetManualRecordingPresentation(row?.InteractiveChannel);
+            PeerCast.Nova.Core.Channels.ChannelId? timeshiftChannelId = null;
+            if (row?.ActiveRecording is { } activeForTimeshift)
+            {
+                timeshiftChannelId = activeForTimeshift.ChannelId;
+            }
+            else if (row?.InteractiveChannel is { } interactiveForTimeshift &&
+                GenesisRecordingCandidateAdapter.TryGetChannelId(interactiveForTimeshift, out var resolvedId))
+            {
+                timeshiftChannelId = resolvedId;
+            }
+            var canTimeshift = recording.IsRecording &&
+                !recording.IsTransitioning &&
+                _viewModel.CanStartTimeshiftPlayback(timeshiftChannelId);
             _ = PresentText(_detailsRecordingStatus, recording.DisplayText);
             _ = PresentEnabled(_detailsRecordButton, recording.CanRecord);
             _ = PresentEnabled(_detailsStopRecordingButton, recording.CanStop);
+            _ = PresentEnabled(_detailsTimeshiftButton, canTimeshift);
             _ = PresentInvalidation(_detailsRecordingStatus, 0, true);
             _ = PresentInvalidation(_detailsPane, 0, true);
         }
@@ -2503,6 +2598,7 @@ internal sealed partial class GenesisGuiNextAppShellBridge : IAsyncDisposable
                 _ = PresentBounds(_detailsCopyButton, actions.CopyLeft, 8, DetailsCopyButtonWidth, DetailsCopyButtonHeight, true);
                 _ = PresentBounds(_relayStart, 12, RelayControlsTop, 84, 26, true);
                 _ = PresentBounds(_relayStop, 102, RelayControlsTop, 84, 26, true);
+                _ = PresentBounds(_detailsTimeshiftButton, 192, RelayControlsTop, DetailsTimeshiftButtonWidth, 26, true);
             }
             var titleTop = recordingPage ? 40 : 8;
             var titleHeight = recordingPage ? 20 : 24;
@@ -2670,6 +2766,78 @@ internal sealed partial class GenesisGuiNextAppShellBridge : IAsyncDisposable
                     WindowMessageSynchronizeSelection,
                     0,
                     0);
+            }
+        }
+
+        private void StartSelectedChannelTimeshiftPlayback()
+        {
+            if (Interlocked.CompareExchange(ref _timeshiftCommandInFlight, 1, 0) != 0)
+            {
+                return;
+            }
+
+            var selectedRowIndex = SendMessageW(
+                _listView,
+                ListViewMessageGetNextItem,
+                nuint.MaxValue,
+                (nint)ListViewNextItemSelected).ToInt32();
+            var selectedRow = GenesisChannelListRenderedChannels.FindRow(
+                _listView,
+                selectedRowIndex);
+
+            if (selectedRow is null ||
+                (selectedRow.ActiveRecording is null && selectedRow.InteractiveChannel is null))
+            {
+                Interlocked.Exchange(ref _timeshiftCommandInFlight, 0);
+                SynchronizeDetailsPresentation(selectedRow);
+                return;
+            }
+
+            _ = ObserveSelectedChannelTimeshiftPlaybackAsync(selectedRow);
+        }
+
+        private async Task ObserveSelectedChannelTimeshiftPlaybackAsync(
+            GenesisGuiNextNativeTabRow selectedRow)
+        {
+            try
+            {
+                var outcome = selectedRow.ActiveRecording is { } activeRecording
+                    ? await _viewModel.StartTimeshiftPlaybackAsync(activeRecording).ConfigureAwait(false)
+                    : await _viewModel.StartTimeshiftPlaybackAsync(selectedRow.InteractiveChannel!).ConfigureAwait(false);
+
+                if (outcome.Kind != GenesisTimeshiftPlaybackCommandKind.Started &&
+                    !string.IsNullOrWhiteSpace(outcome.ErrorMessage) &&
+                    Volatile.Read(ref _detached) == 0)
+                {
+                    _ = MessageBoxW(_owner, outcome.ErrorMessage, "追っかけ再生", 0x00000030);
+                }
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            catch (Exception exception)
+            {
+                FileNovaLogger.Default.Log(LogLevel.Warning, "Failed to start timeshift playback.", exception);
+                if (Volatile.Read(ref _detached) == 0)
+                {
+                    _ = MessageBoxW(
+                        _owner,
+                        $"追っかけ再生の開始に失敗しました: {exception.Message}",
+                        "追っかけ再生",
+                        0x00000030);
+                }
+            }
+            finally
+            {
+                Interlocked.Exchange(ref _timeshiftCommandInFlight, 0);
+                if (Volatile.Read(ref _detached) == 0)
+                {
+                    _ = PostMessageW(
+                        _detailsPane,
+                        WindowMessageSynchronizeSelection,
+                        0,
+                        0);
+                }
             }
         }
 

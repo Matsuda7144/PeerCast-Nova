@@ -10,18 +10,23 @@ internal interface ILibMpvPlaybackWindow : IAsyncDisposable
     uint WindowId { get; }
     LibMpvPlaybackAudioState AudioState { get; }
     PlaybackBbsSession? BbsSession => null;
+    bool BbsCommentOverlayEnabled => true;
     event Action<LibMpvPlaybackAudioState>? AudioStateChanged;
     event Action? ScreenshotRequested { add { } remove { } }
     event Action<bool>? PauseChanged { add { } remove { } }
     event Action<double>? SpeedChanged { add { } remove { } }
     event Action? ReloadRequested { add { } remove { } }
     event Action<double>? SeekRequested { add { } remove { } }
+    event Action<double>? SeekAbsoluteRequested { add { } remove { } }
+    event Action? SeekToStartRequested { add { } remove { } }
+    event Action? JumpToLiveRequested { add { } remove { } }
     Func<(IReadOnlyList<LibMpvAudioDevice> Devices, string? CurrentDevice)>? AudioDevicesProvider { get => null; set { } }
     event Action<string>? AudioDeviceSelected { add { } remove { } }
     event Action<LibMpvVideoAdjustment, string>? VideoAdjustmentChanged { add { } remove { } }
     event Action<string, int>? OsdMessageRequested { add { } remove { } }
     void UpdateStatusStats(string? statsText) { }
     void UpdateVideoStats(LibMpvPlaybackStats stats) { }
+    void UpdateTimeshiftProgress(double positionSeconds, double durationSeconds, double? cacheEndSeconds, bool isRecordingActive, bool? isPaused) { }
     Task Closed { get; }
 }
 
@@ -108,6 +113,9 @@ internal sealed class LibMpvPlaybackPlayerLauncher : IDailyPlaybackPlayerLaunche
         _openWindow = openWindow;
     }
 
+    internal static bool ShouldShowBbsPostOsd(bool overlayEnabled, int postCount) =>
+        overlayEnabled && postCount > 0;
+
     internal static bool IsLibraryPath(string path) =>
         Path.IsPathFullyQualified(path) &&
         string.Equals(Path.GetExtension(path), ".dll", StringComparison.OrdinalIgnoreCase);
@@ -127,7 +135,10 @@ internal sealed class LibMpvPlaybackPlayerLauncher : IDailyPlaybackPlayerLaunche
     {
         cancellationToken.ThrowIfCancellationRequested();
         ValidateConfiguration();
-        if (!IsLoopbackStream(source.StreamUrl, source.Container))
+        var validUrl = source.IsTimeshift
+            ? IsTimeshiftLoopbackStream(source.StreamUrl, source.Container)
+            : IsLoopbackStream(source.StreamUrl, source.Container);
+        if (!validUrl)
         {
             throw new LibMpvPlaybackException("Embedded playback requires Nova's loopback HTTP stream URL for the selected format.");
         }
@@ -173,6 +184,43 @@ internal sealed class LibMpvPlaybackPlayerLauncher : IDailyPlaybackPlayerLaunche
             (uri.Port > 0 && url == string.Create(CultureInfo.InvariantCulture, $"http://127.0.0.1:{uri.Port}{uri.AbsolutePath}"));
     }
 
+    internal static bool IsTimeshiftLoopbackStream(string url, PlaybackMediaContainer container)
+    {
+        if (container != PlaybackMediaContainer.FlashVideo ||
+            !Uri.TryCreate(url, UriKind.Absolute, out var uri) ||
+            uri.Scheme != Uri.UriSchemeHttp ||
+            uri.Host != "127.0.0.1" ||
+            uri.Port <= 0 ||
+            uri.UserInfo.Length != 0 ||
+            uri.Fragment.Length != 0)
+        {
+            return false;
+        }
+
+        const string prefix = "/timeshift/";
+        if (!uri.AbsolutePath.StartsWith(prefix, StringComparison.Ordinal) ||
+            uri.AbsolutePath.Length != prefix.Length + 32 ||
+            !Guid.TryParseExact(uri.AbsolutePath.AsSpan(prefix.Length), "N", out var sessionId) ||
+            sessionId == Guid.Empty)
+        {
+            return false;
+        }
+
+        if (string.IsNullOrEmpty(uri.Query))
+        {
+            return true;
+        }
+
+        var query = uri.Query.AsSpan(1);
+        if (query.SequenceEqual("live=1"))
+        {
+            return true;
+        }
+
+        return query.StartsWith("startMs=", StringComparison.Ordinal) &&
+            uint.TryParse(query["startMs=".Length..], NumberStyles.None, CultureInfo.InvariantCulture, out _);
+    }
+
     private static async ValueTask<ILibMpvPlaybackWindow> OpenWindowAsync(
         DailyPlaybackPlayerSource source,
         LibMpvPlaybackAudioState initialAudio,
@@ -180,12 +228,13 @@ internal sealed class LibMpvPlaybackPlayerLauncher : IDailyPlaybackPlayerLaunche
         CancellationToken cancellationToken)
     {
         var format = source.Container == PlaybackMediaContainer.FragmentedMp4 ? "fMP4" : "FLV";
+        var prefix = source.IsTimeshift ? "[追っかけ] " : string.Empty;
         var title = string.IsNullOrWhiteSpace(source.ChannelName)
-            ? $"PeerCast Nova - {format} Playback"
-            : $"PeerCast Nova - {source.ChannelName.Trim()}";
+            ? $"PeerCast Nova - {prefix}{format} Playback"
+            : $"PeerCast Nova - {prefix}{source.ChannelName.Trim()}";
         var statusLabel = string.IsNullOrWhiteSpace(source.ChannelName)
-            ? format
-            : $"{source.ChannelName.Trim()} ({format})";
+            ? $"{prefix}{format}"
+            : $"{prefix}{source.ChannelName.Trim()} ({format})";
         PlaybackBbsSession? bbsSession = BbsUrlParser.TryParse(source.ContactUrl, out var bbsTarget)
             ? new PlaybackBbsSession(bbsTarget!)
             : null;
@@ -200,6 +249,7 @@ internal sealed class LibMpvPlaybackPlayerLauncher : IDailyPlaybackPlayerLaunche
             InitialAudioState = initialWindowState?.AudioState ?? initialAudio,
             InitialWindowState = initialWindowState,
             BbsSession = bbsSession,
+            IsTimeshift = source.IsTimeshift,
         });
         if (windowStateStore is not null)
         {
@@ -257,6 +307,9 @@ internal sealed class LibMpvPlaybackPlayerLauncher : IDailyPlaybackPlayerLaunche
             _host.SpeedChanged += OnSpeedChanged;
             _host.ReloadRequested += OnReloadRequested;
             _host.SeekRequested += OnSeekRequested;
+            _host.SeekAbsoluteRequested += OnSeekAbsoluteRequested;
+            _host.SeekToStartRequested += OnSeekToStartRequested;
+            _host.JumpToLiveRequested += OnJumpToLiveRequested;
             _host.AudioDeviceSelected += OnAudioDeviceSelected;
             _host.VideoAdjustmentChanged += OnVideoAdjustmentChanged;
             _host.OsdMessageRequested += OnOsdMessageRequested;
@@ -265,12 +318,16 @@ internal sealed class LibMpvPlaybackPlayerLauncher : IDailyPlaybackPlayerLaunche
         public uint WindowId { get; }
         public LibMpvPlaybackAudioState AudioState => _host.AudioState;
         public PlaybackBbsSession? BbsSession => _bbsSession;
+        public bool BbsCommentOverlayEnabled => _host.BbsCommentOverlayEnabled;
         public event Action<LibMpvPlaybackAudioState>? AudioStateChanged;
         public event Action? ScreenshotRequested;
         public event Action<bool>? PauseChanged;
         public event Action<double>? SpeedChanged;
         public event Action? ReloadRequested;
         public event Action<double>? SeekRequested;
+        public event Action<double>? SeekAbsoluteRequested;
+        public event Action? SeekToStartRequested;
+        public event Action? JumpToLiveRequested;
         public event Action<string>? AudioDeviceSelected;
         public Func<(IReadOnlyList<LibMpvAudioDevice> Devices, string? CurrentDevice)>? AudioDevicesProvider
         {
@@ -285,6 +342,14 @@ internal sealed class LibMpvPlaybackPlayerLauncher : IDailyPlaybackPlayerLaunche
 
         public void UpdateVideoStats(LibMpvPlaybackStats stats) => _host.UpdateVideoStats(stats);
 
+        public void UpdateTimeshiftProgress(
+            double positionSeconds,
+            double durationSeconds,
+            double? cacheEndSeconds,
+            bool isRecordingActive,
+            bool? isPaused) =>
+            _host.UpdateTimeshiftProgress(positionSeconds, durationSeconds, cacheEndSeconds, isRecordingActive, isPaused);
+
         public async ValueTask DisposeAsync()
         {
             _host.AudioStateChanged -= OnAudioStateChanged;
@@ -293,6 +358,9 @@ internal sealed class LibMpvPlaybackPlayerLauncher : IDailyPlaybackPlayerLaunche
             _host.SpeedChanged -= OnSpeedChanged;
             _host.ReloadRequested -= OnReloadRequested;
             _host.SeekRequested -= OnSeekRequested;
+            _host.SeekAbsoluteRequested -= OnSeekAbsoluteRequested;
+            _host.SeekToStartRequested -= OnSeekToStartRequested;
+            _host.JumpToLiveRequested -= OnJumpToLiveRequested;
             _host.AudioDeviceSelected -= OnAudioDeviceSelected;
             _host.VideoAdjustmentChanged -= OnVideoAdjustmentChanged;
             _host.OsdMessageRequested -= OnOsdMessageRequested;
@@ -327,6 +395,15 @@ internal sealed class LibMpvPlaybackPlayerLauncher : IDailyPlaybackPlayerLaunche
 
         private void OnSeekRequested(double seconds) =>
             SeekRequested?.Invoke(seconds);
+
+        private void OnSeekAbsoluteRequested(double seconds) =>
+            SeekAbsoluteRequested?.Invoke(seconds);
+
+        private void OnSeekToStartRequested() =>
+            SeekToStartRequested?.Invoke();
+
+        private void OnJumpToLiveRequested() =>
+            JumpToLiveRequested?.Invoke();
 
         private void OnAudioDeviceSelected(string deviceName) =>
             AudioDeviceSelected?.Invoke(deviceName);
@@ -451,7 +528,7 @@ internal sealed class LibMpvPlaybackPlayerLauncher : IDailyPlaybackPlayerLaunche
 
             void OnBbsNewPostsReceived(IReadOnlyList<BbsPost> posts)
             {
-                if (posts.Count > 0)
+                if (ShouldShowBbsPostOsd(window.BbsCommentOverlayEnabled, posts.Count))
                 {
                     client.ShowOsdText(LibMpvPlaybackClient.FormatLatestPostOsdAss(posts[^1]), 6000);
                 }
@@ -521,6 +598,102 @@ internal sealed class LibMpvPlaybackPlayerLauncher : IDailyPlaybackPlayerLaunche
                 client.ShowOsdText($"シーク: {LibMpvPlaybackClient.FormatSeekOsd(clamped)}", 1500);
             }
 
+            var timeshiftGate = new object();
+            var streamBaseSeconds = 0.0;
+            double? lastCacheEndSeconds = null;
+
+            void OnSeekAbsoluteRequested(double targetSeconds)
+            {
+                if (!double.IsFinite(targetSeconds))
+                {
+                    return;
+                }
+
+                var duration = source.TimeshiftDurationSecondsProvider?.Invoke() ?? 0.0;
+                var clampedTarget = duration > 0.0
+                    ? Math.Clamp(targetSeconds, 0.0, duration)
+                    : Math.Max(0.0, targetSeconds);
+
+                bool canSeekInCache;
+                lock (timeshiftGate)
+                {
+                    canSeekInCache = clampedTarget >= streamBaseSeconds &&
+                        lastCacheEndSeconds is { } cacheEnd &&
+                        clampedTarget <= cacheEnd + 0.5;
+                }
+
+                if (canSeekInCache || source.TimeshiftSeekUrlBuilder is null)
+                {
+                    client.SeekAbsolute(clampedTarget);
+                }
+                else
+                {
+                    var targetMs = (uint)Math.Max(0, Math.Round(clampedTarget * 1000.0));
+                    var seekUrl = source.TimeshiftSeekUrlBuilder(targetMs);
+                    lock (timeshiftGate)
+                    {
+                        streamBaseSeconds = clampedTarget;
+                        lastCacheEndSeconds = null;
+                    }
+
+                    client.ReloadUrl(seekUrl);
+                }
+
+                client.ShowOsdText($"シーク: {LibMpvPlaybackWindowHost.FormatTimeshiftClock(clampedTarget)}", 1500);
+            }
+
+            void OnSeekToStartRequested()
+            {
+                bool canSeekInCache;
+                lock (timeshiftGate)
+                {
+                    canSeekInCache = streamBaseSeconds <= 0.1 && lastCacheEndSeconds is not null;
+                }
+
+                if (canSeekInCache || source.TimeshiftSeekUrlBuilder is null)
+                {
+                    client.SeekAbsolute(0.0);
+                }
+                else
+                {
+                    var startUrl = source.TimeshiftSeekUrlBuilder(0);
+                    lock (timeshiftGate)
+                    {
+                        streamBaseSeconds = 0.0;
+                        lastCacheEndSeconds = null;
+                    }
+
+                    client.ReloadUrl(startUrl);
+                }
+
+                client.ShowOsdText("先頭から再生", 1500);
+            }
+
+            void OnJumpToLiveRequested()
+            {
+                client.SetPaused(false);
+                client.SetSpeed(1.0);
+                if (source.TimeshiftLiveUrlBuilder is { } buildLiveUrl)
+                {
+                    var liveUrl = buildLiveUrl();
+                    var dur = source.TimeshiftDurationSecondsProvider?.Invoke() ?? 0.0;
+                    lock (timeshiftGate)
+                    {
+                        streamBaseSeconds = Math.Max(0.0, dur - 2.0);
+                        lastCacheEndSeconds = null;
+                    }
+
+                    client.ReloadUrl(liveUrl);
+                }
+                else
+                {
+                    var dur = source.TimeshiftDurationSecondsProvider?.Invoke() ?? 0.0;
+                    client.SeekAbsolute(Math.Max(0.0, dur - 1.5));
+                }
+
+                client.ShowOsdText("最新位置へ移動", 1500);
+            }
+
             void OnAudioDeviceSelected(string deviceName)
             {
                 if (string.IsNullOrWhiteSpace(deviceName))
@@ -543,6 +716,9 @@ internal sealed class LibMpvPlaybackPlayerLauncher : IDailyPlaybackPlayerLaunche
             window.SpeedChanged += OnSpeedChanged;
             window.ReloadRequested += OnReloadRequested;
             window.SeekRequested += OnSeekRequested;
+            window.SeekAbsoluteRequested += OnSeekAbsoluteRequested;
+            window.SeekToStartRequested += OnSeekToStartRequested;
+            window.JumpToLiveRequested += OnJumpToLiveRequested;
             window.AudioDeviceSelected += OnAudioDeviceSelected;
             window.VideoAdjustmentChanged += OnVideoAdjustmentChanged;
             window.OsdMessageRequested += OnOsdMessageRequested;
@@ -552,12 +728,30 @@ internal sealed class LibMpvPlaybackPlayerLauncher : IDailyPlaybackPlayerLaunche
             }
 
             using var statsStop = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
-            var statsTask = PollStatsAsync(client, window, statsStop.Token);
+            var statsTask = PollStatsAsync(
+                client,
+                window,
+                source,
+                cacheEnd =>
+                {
+                    lock (timeshiftGate)
+                    {
+                        lastCacheEndSeconds = cacheEnd;
+                    }
+                },
+                statsStop.Token);
             try
             {
                 var initialAudio = window.AudioState.Normalized();
                 _audioStore.Update(initialAudio);
-                client.LoadFile(source.StreamUrl, source.Container, window.WindowId, initialAudio, _lowLatency);
+                if (source.IsTimeshift)
+                {
+                    client.LoadFile(source.StreamUrl, source.Container, window.WindowId, initialAudio, lowLatency: false, isTimeshift: true);
+                }
+                else
+                {
+                    client.LoadFile(source.StreamUrl, source.Container, window.WindowId, initialAudio, _lowLatency);
+                }
                 var currentAudio = window.AudioState.Normalized();
                 if (currentAudio != initialAudio)
                 {
@@ -600,6 +794,9 @@ internal sealed class LibMpvPlaybackPlayerLauncher : IDailyPlaybackPlayerLaunche
                 window.VideoAdjustmentChanged -= OnVideoAdjustmentChanged;
                 window.AudioDeviceSelected -= OnAudioDeviceSelected;
                 window.AudioDevicesProvider = null;
+                window.JumpToLiveRequested -= OnJumpToLiveRequested;
+                window.SeekToStartRequested -= OnSeekToStartRequested;
+                window.SeekAbsoluteRequested -= OnSeekAbsoluteRequested;
                 window.SeekRequested -= OnSeekRequested;
                 window.ReloadRequested -= OnReloadRequested;
                 window.SpeedChanged -= OnSpeedChanged;
@@ -612,8 +809,29 @@ internal sealed class LibMpvPlaybackPlayerLauncher : IDailyPlaybackPlayerLaunche
         private static async Task PollStatsAsync(
             ILibMpvPlaybackClient client,
             ILibMpvPlaybackWindow window,
+            DailyPlaybackPlayerSource source,
+            Action<double?> updateCacheEnd,
             CancellationToken cancellationToken)
         {
+            static void PublishStats(
+                ILibMpvPlaybackWindow targetWindow,
+                LibMpvPlaybackStats stats,
+                DailyPlaybackPlayerSource playbackSource,
+                Action<double?> onCacheEnd)
+            {
+                targetWindow.UpdateVideoStats(stats);
+                if (!playbackSource.IsTimeshift)
+                {
+                    return;
+                }
+
+                onCacheEnd(stats.CacheEndSeconds);
+                var pos = stats.TimePositionSeconds ?? 0.0;
+                var dur = playbackSource.TimeshiftDurationSecondsProvider?.Invoke() ?? 0.0;
+                var active = playbackSource.TimeshiftRecordingActiveProvider?.Invoke() ?? false;
+                targetWindow.UpdateTimeshiftProgress(pos, dur, stats.CacheEndSeconds, active, stats.IsPaused);
+            }
+
             // Poll quickly at startup so 100% auto-resize triggers immediately when native video dimensions arrive.
             for (var i = 0; i < 15; i++)
             {
@@ -621,7 +839,7 @@ internal sealed class LibMpvPlaybackPlayerLauncher : IDailyPlaybackPlayerLaunche
                 var initialStats = client.TryReadStats();
                 if (initialStats is not null)
                 {
-                    window.UpdateVideoStats(initialStats);
+                    PublishStats(window, initialStats, source, updateCacheEnd);
                     if (initialStats.VideoWidth > 0 && initialStats.VideoHeight > 0)
                     {
                         break;
@@ -629,13 +847,20 @@ internal sealed class LibMpvPlaybackPlayerLauncher : IDailyPlaybackPlayerLaunche
                 }
             }
 
-            using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
+            var interval = source.IsTimeshift ? TimeSpan.FromMilliseconds(250) : TimeSpan.FromSeconds(1);
+            using var timer = new PeriodicTimer(interval);
             while (await timer.WaitForNextTickAsync(cancellationToken).ConfigureAwait(false))
             {
                 var stats = client.TryReadStats();
                 if (stats is not null)
                 {
-                    window.UpdateVideoStats(stats);
+                    PublishStats(window, stats, source, updateCacheEnd);
+                }
+                else if (source.IsTimeshift)
+                {
+                    var dur = source.TimeshiftDurationSecondsProvider?.Invoke() ?? 0.0;
+                    var active = source.TimeshiftRecordingActiveProvider?.Invoke() ?? false;
+                    window.UpdateTimeshiftProgress(0.0, dur, null, active, null);
                 }
             }
         }

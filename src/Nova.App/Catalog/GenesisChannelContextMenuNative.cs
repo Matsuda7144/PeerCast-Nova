@@ -19,6 +19,7 @@ internal enum GenesisChannelContextMenuCommand
     OpenRecordingDirectory = 9,
     CopyDetails = 10,
     PlayInNewWindow = 11,
+    TimeshiftPlayback = 12,
 }
 
 internal static class GenesisChannelContextMenuNative
@@ -464,6 +465,8 @@ internal static class GenesisChannelContextMenuNative
                         "新しいウィンドウで再生"))) ||
                 !AppendMenuW(menu, actions?.CanRecord == true ? MenuFlagString : MenuFlagGrayed,
                     (nuint)GenesisChannelContextMenuCommand.Recording, actions?.RecordingLabel ?? "録画開始") ||
+                !AppendMenuW(menu, actions?.CanTimeshift == true ? MenuFlagString : MenuFlagGrayed,
+                    (nuint)GenesisChannelContextMenuCommand.TimeshiftPlayback, "追っかけ再生") ||
                 !AppendMenuW(menu, MenuFlagSeparator, 0, string.Empty) ||
                 !AppendMenuW(menu, actions?.ContactUrl is not null ? MenuFlagString : MenuFlagGrayed,
                     (nuint)GenesisChannelContextMenuCommand.OpenContact, "コンタクトURLを開く") ||

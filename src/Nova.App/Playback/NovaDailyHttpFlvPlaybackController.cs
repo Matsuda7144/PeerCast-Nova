@@ -2,6 +2,8 @@ using System.Diagnostics;
 using PeerCast.Nova.Core.Channels;
 using PeerCast.Nova.Core.Recording;
 using PeerCast.Nova.Network.Pcp;
+using PeerCast.Nova.Playback;
+using PeerCast.Nova.Windows;
 
 namespace PeerCast.Nova.App;
 
@@ -24,13 +26,16 @@ internal sealed class NovaDailyHttpFlvPlaybackController :
     IGenesisRecordingLibraryController,
     IGenesisRecordingHistoryController,
     IGenesisManualRecordingSessionController,
-    IGenesisAutomaticRecordingCatalogObserver
+    IGenesisAutomaticRecordingCatalogObserver,
+    IGenesisTimeshiftPlaybackController
 {
     private static readonly TimeSpan BootstrapTimeout = TimeSpan.FromSeconds(30);
 
     private readonly object _stateGate = new();
     private readonly SemaphoreSlim _commands = new(1, 1);
+    private readonly SemaphoreSlim _timeshiftGate = new(1, 1);
     private readonly Func<IDailyPlaybackPlayerLauncher> _createPlayerLauncher;
+    private readonly Func<IDailyPlaybackPlayerLauncher?> _createTimeshiftPlayerLauncher;
     private readonly GenesisSharedPcpPlaybackRuntime _sharedPlaybackRuntime;
     private readonly PcpRecordingRuntimeComposition _recordingComposition;
     private readonly GenesisManualRecordingSessionController _manualRecordingController;
@@ -39,6 +44,8 @@ internal sealed class NovaDailyHttpFlvPlaybackController :
     private readonly Action<string> _setStatus;
     private readonly Action<string> _showError;
     private readonly List<ActivePlayback> _additionalPlaybacks = [];
+    private readonly Dictionary<Guid, TimeshiftPlaybackSession> _timeshiftSessions = [];
+    private RecordingTimeshiftHttpHost? _timeshiftHttpHost;
     private ActivePlayback? _active;
     private CancellationTokenSource? _startupCancellation;
     private bool _disposed;
@@ -75,13 +82,16 @@ internal sealed class NovaDailyHttpFlvPlaybackController :
         Action<string> setStatus,
         Action<string> showError,
         PcpRecordingRuntimeComposition recordingComposition,
-        GenesisGuiNextPublicChannelComposition? publicChannels = null)
+        GenesisGuiNextPublicChannelComposition? publicChannels = null,
+        Func<IDailyPlaybackPlayerLauncher?>? createTimeshiftPlayerLauncher = null)
         : this(
             createPlayerLauncher,
             setStatus,
             showError,
             recordingComposition,
-            new GenesisSharedPcpPlaybackRuntime(recordingComposition, publicChannels))
+            new GenesisSharedPcpPlaybackRuntime(recordingComposition, publicChannels),
+            ruleSetProvider: null,
+            createTimeshiftPlayerLauncher: createTimeshiftPlayerLauncher)
     {
     }
 
@@ -91,8 +101,9 @@ internal sealed class NovaDailyHttpFlvPlaybackController :
         Action<string> showError,
         PcpRecordingRuntimeComposition recordingComposition,
         GenesisSharedPcpPlaybackRuntime sharedPlaybackRuntime,
-        IGenesisRecordingRuleSetProvider? ruleSetProvider = null)
-        : this(() => playerLauncher, setStatus, showError, recordingComposition, sharedPlaybackRuntime, ruleSetProvider)
+        IGenesisRecordingRuleSetProvider? ruleSetProvider = null,
+        Func<IDailyPlaybackPlayerLauncher?>? createTimeshiftPlayerLauncher = null)
+        : this(() => playerLauncher, setStatus, showError, recordingComposition, sharedPlaybackRuntime, ruleSetProvider, createTimeshiftPlayerLauncher)
     {
         ArgumentNullException.ThrowIfNull(playerLauncher);
     }
@@ -103,7 +114,8 @@ internal sealed class NovaDailyHttpFlvPlaybackController :
         Action<string> showError,
         PcpRecordingRuntimeComposition recordingComposition,
         GenesisSharedPcpPlaybackRuntime sharedPlaybackRuntime,
-        IGenesisRecordingRuleSetProvider? ruleSetProvider = null)
+        IGenesisRecordingRuleSetProvider? ruleSetProvider = null,
+        Func<IDailyPlaybackPlayerLauncher?>? createTimeshiftPlayerLauncher = null)
     {
         ArgumentNullException.ThrowIfNull(createPlayerLauncher);
         ArgumentNullException.ThrowIfNull(setStatus);
@@ -111,6 +123,7 @@ internal sealed class NovaDailyHttpFlvPlaybackController :
         ArgumentNullException.ThrowIfNull(recordingComposition);
         ArgumentNullException.ThrowIfNull(sharedPlaybackRuntime);
         _createPlayerLauncher = createPlayerLauncher;
+        _createTimeshiftPlayerLauncher = createTimeshiftPlayerLauncher ?? ResolveDefaultTimeshiftLauncher;
         _recordingComposition = recordingComposition;
         _sharedPlaybackRuntime = sharedPlaybackRuntime;
         _manualRecordingController = new(
@@ -122,6 +135,17 @@ internal sealed class NovaDailyHttpFlvPlaybackController :
             ruleSetProvider ?? GenesisRecordingRuleFileProvider.CreateSystem());
         _setStatus = setStatus;
         _showError = showError;
+    }
+
+    private LibMpvPlaybackPlayerLauncher? ResolveDefaultTimeshiftLauncher()
+    {
+        if (_createPlayerLauncher() is LibMpvPlaybackPlayerLauncher configured)
+        {
+            return configured;
+        }
+
+        var path = LibMpvRuntimeProvisioner.TryFindAvailableLibraryPath();
+        return string.IsNullOrWhiteSpace(path) ? null : new LibMpvPlaybackPlayerLauncher(path);
     }
 
     public ValueTask<GenesisAutomaticRecordingEvaluationSummary> ObserveAsync(
@@ -189,13 +213,15 @@ internal sealed class NovaDailyHttpFlvPlaybackController :
         Action<string> showError,
         GenesisRecordingOutputDirectorySettings? recordingSettings = null,
         GenesisRecordingHistoryStore? historyStore = null,
-        GenesisGuiNextPublicChannelComposition? publicChannels = null) =>
+        GenesisGuiNextPublicChannelComposition? publicChannels = null,
+        Func<IDailyPlaybackPlayerLauncher?>? createTimeshiftPlayerLauncher = null) =>
         new(
             createPlayerLauncher,
             setStatus,
             showError,
             CreateProductionRecordingComposition(recordingSettings, historyStore),
-            publicChannels);
+            publicChannels,
+            createTimeshiftPlayerLauncher);
 
     internal static PcpRecordingRuntimeComposition CreateProductionRecordingComposition(
         GenesisRecordingOutputDirectorySettings? settings = null,
@@ -233,6 +259,197 @@ internal sealed class NovaDailyHttpFlvPlaybackController :
     public ValueTask<GenesisManualRecordingSessionSnapshot>
         GetActiveManualRecordingsAsync(CancellationToken cancellationToken = default) =>
         _manualRecordingController.GetActiveManualRecordingsAsync(cancellationToken);
+
+    public bool CanStartTimeshift(ChannelId channelId)
+    {
+        ArgumentNullException.ThrowIfNull(channelId);
+        lock (_stateGate)
+        {
+            if (_disposed)
+            {
+                return false;
+            }
+        }
+
+        return _recordingComposition.Recording.TryGetLiveFileHandle(channelId, out var handle) &&
+            handle is not null &&
+            !handle.GetSnapshot().IsClosed;
+    }
+
+    public async ValueTask<GenesisTimeshiftPlaybackCommandOutcome> StartTimeshiftAsync(
+        ChannelId channelId,
+        string? channelName,
+        string? contactUrl,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(channelId);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        if (!_recordingComposition.Recording.TryGetLiveFileHandle(channelId, out var liveHandle) ||
+            liveHandle is null ||
+            liveHandle.GetSnapshot().IsClosed)
+        {
+            return new(
+                GenesisTimeshiftPlaybackCommandKind.Unavailable,
+                "このチャンネルは現在録画中ではありません。");
+        }
+
+        var launcher = _createTimeshiftPlayerLauncher();
+        if (launcher is null)
+        {
+            return new(
+                GenesisTimeshiftPlaybackCommandKind.LibMpvUnavailable,
+                "追っかけ再生には内蔵プレイヤー（libmpv）が必要です。設定 ＞ 再生 から libmpv を導入してください。");
+        }
+
+        try
+        {
+            launcher.ValidateConfiguration();
+        }
+        catch (LibMpvPlaybackException exception)
+        {
+            return new(GenesisTimeshiftPlaybackCommandKind.LibMpvUnavailable, exception.Message);
+        }
+
+        await _timeshiftGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            lock (_stateGate)
+            {
+                ObjectDisposedException.ThrowIf(_disposed, this);
+            }
+
+            if (_timeshiftSessions.Remove(channelId.Value, out var existing))
+            {
+                _timeshiftHttpHost?.UnregisterSession(existing.SessionId);
+                try
+                {
+                    await existing.Player.DisposeAsync().ConfigureAwait(false);
+                }
+                catch
+                {
+                }
+            }
+
+            if (_timeshiftHttpHost is null)
+            {
+                _timeshiftHttpHost = new RecordingTimeshiftHttpHost();
+                _timeshiftHttpHost.Start();
+            }
+
+            var host = _timeshiftHttpHost;
+            var streamUrl = host.RegisterSession(liveHandle);
+            var source = new DailyPlaybackPlayerSource(
+                streamUrl,
+                string.Empty,
+                string.IsNullOrWhiteSpace(channelName) ? null : channelName.Trim(),
+                contactUrl,
+                PlaybackMediaContainer.FlashVideo)
+            {
+                IsTimeshift = true,
+                TimeshiftDurationSecondsProvider = () => liveHandle.GetSnapshot().LatestTimestampMilliseconds / 1000.0,
+                TimeshiftRecordingActiveProvider = () => !liveHandle.GetSnapshot().IsClosed,
+                TimeshiftSeekUrlBuilder = ms => host.BuildSeekUrl(liveHandle.SessionId, ms),
+                TimeshiftLiveUrlBuilder = () => host.BuildLiveUrl(liveHandle.SessionId),
+            };
+
+            IDailyPlaybackPlayerLifetime player;
+            try
+            {
+                player = await launcher.LaunchAsync(source, cancellationToken).ConfigureAwait(false);
+            }
+            catch (LibMpvPlaybackException exception)
+            {
+                host.UnregisterSession(liveHandle.SessionId);
+                return new(GenesisTimeshiftPlaybackCommandKind.Failed, exception.Message);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                host.UnregisterSession(liveHandle.SessionId);
+                throw;
+            }
+            catch (Exception exception)
+            {
+                host.UnregisterSession(liveHandle.SessionId);
+                return new(
+                    GenesisTimeshiftPlaybackCommandKind.Failed,
+                    $"追っかけ再生の開始に失敗しました: {exception.Message}");
+            }
+
+            var session = new TimeshiftPlaybackSession(channelId.Value, liveHandle.SessionId, player);
+            _timeshiftSessions[channelId.Value] = session;
+            _ = ObserveTimeshiftEndAsync(session);
+            return new(GenesisTimeshiftPlaybackCommandKind.Started);
+        }
+        finally
+        {
+            _timeshiftGate.Release();
+        }
+    }
+
+    private async Task ObserveTimeshiftEndAsync(TimeshiftPlaybackSession session)
+    {
+        try
+        {
+            await session.Player.Completion.ConfigureAwait(false);
+        }
+        catch
+        {
+        }
+
+        await _timeshiftGate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            if (_timeshiftSessions.TryGetValue(session.ChannelKey, out var current) &&
+                ReferenceEquals(current, session))
+            {
+                _ = _timeshiftSessions.Remove(session.ChannelKey);
+            }
+
+            _timeshiftHttpHost?.UnregisterSession(session.SessionId);
+            await session.Player.DisposeAsync().ConfigureAwait(false);
+        }
+        catch
+        {
+        }
+        finally
+        {
+            _timeshiftGate.Release();
+        }
+    }
+
+    private async Task DisposeTimeshiftSessionsAsync()
+    {
+        await _timeshiftGate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            var sessions = _timeshiftSessions.Values.ToArray();
+            _timeshiftSessions.Clear();
+
+            foreach (var session in sessions)
+            {
+                _timeshiftHttpHost?.UnregisterSession(session.SessionId);
+                try
+                {
+                    await session.Player.DisposeAsync().ConfigureAwait(false);
+                }
+                catch
+                {
+                }
+            }
+
+            if (_timeshiftHttpHost is not null)
+            {
+                await _timeshiftHttpHost.DisposeAsync().ConfigureAwait(false);
+                _timeshiftHttpHost = null;
+            }
+        }
+        finally
+        {
+            _timeshiftGate.Release();
+            _timeshiftGate.Dispose();
+        }
+    }
 
     public ValueTask<GenesisManualRecordingCommandOutcome> StartAsync(
         GenesisChannelItem channel,
@@ -551,6 +768,15 @@ internal sealed class NovaDailyHttpFlvPlaybackController :
         {
             _commands.Release();
             _commands.Dispose();
+        }
+
+        try
+        {
+            await DisposeTimeshiftSessionsAsync().ConfigureAwait(false);
+        }
+        catch (Exception exception)
+        {
+            cleanupFailure ??= exception;
         }
 
         try
@@ -982,4 +1208,9 @@ internal sealed class NovaDailyHttpFlvPlaybackController :
 
         public IDailyPlaybackPlayerLifetime? Player { get; set; }
     }
+
+    private sealed record TimeshiftPlaybackSession(
+        Guid ChannelKey,
+        RecordingSessionId SessionId,
+        IDailyPlaybackPlayerLifetime Player);
 }

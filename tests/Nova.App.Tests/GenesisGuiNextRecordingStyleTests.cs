@@ -63,8 +63,9 @@ public sealed class GenesisGuiNextRecordingStyleTests
             {
                 Assert.True(S(layout.Status.Bottom) < S(GenesisGuiNextRecordingLayout.Record(false).Top));
                 Assert.True(GenesisGuiNextRecordingLayout.Record(false).Right < GenesisGuiNextRecordingLayout.Stop.Left);
-                Assert.True(GenesisGuiNextRecordingLayout.Stop.Right < GenesisGuiNextRecordingLayout.Copy.Left);
-                Assert.True(GenesisGuiNextRecordingLayout.Record(true).Right < GenesisGuiNextRecordingLayout.Copy.Left);
+                Assert.True(GenesisGuiNextRecordingLayout.Stop.Right < GenesisGuiNextRecordingLayout.Timeshift.Left);
+                Assert.True(GenesisGuiNextRecordingLayout.Timeshift.Right < GenesisGuiNextRecordingLayout.Copy.Left);
+                Assert.True(GenesisGuiNextRecordingLayout.Record(true).Right < GenesisGuiNextRecordingLayout.Timeshift.Left);
                 Assert.True(GenesisGuiNextRecordingLayout.Copy.Bottom <= GenesisGuiNextAppShellPlacement.DetailsHeight - 12);
             }
         }
@@ -145,7 +146,7 @@ public sealed class GenesisGuiNextRecordingStyleTests
                 }
 
                 var actions = mode == GenesisGuiNextRecordingPageMode.ActiveRecordings
-                    ? new[] { layout.RecordButton(false), layout.StopButton, layout.CopyButton, layout.RelayStartButton, layout.RelayStopButton, layout.RelayStatus }
+                    ? new[] { layout.RecordButton(false), layout.StopButton, layout.TimeshiftButton, layout.CopyButton, layout.RelayStartButton, layout.RelayStopButton, layout.RelayStatus }
                     : new[] { layout.RelayStartButton, layout.RelayStopButton, layout.RelayStatus };
                 foreach (var action in actions)
                 {

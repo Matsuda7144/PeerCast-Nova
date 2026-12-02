@@ -36,6 +36,7 @@ internal sealed partial class GenesisGuiNextAppShellBridge
             Place(_recordingHistoryDetails, layout.History);
             Place(_detailsRecordButton, layout.RecordButton(_allowAutomaticShown));
             Place(_detailsStopRecordingButton, layout.StopButton);
+            Place(_detailsTimeshiftButton, layout.TimeshiftButton);
             Place(_detailsCopyButton, layout.CopyButton);
             Place(_relayStart, layout.RelayStartButton);
             Place(_relayStop, layout.RelayStopButton);
@@ -88,7 +89,7 @@ internal sealed partial class GenesisGuiNextAppShellBridge
             if (!UsesRecordingPanel) return false;
             if (IsOwnerDrawButton(draw.ControlType) &&
                 (RecordingToolbarControls.Contains(draw.ControlWindow) ||
-                    draw.ControlId is DetailsRecordControlId or DetailsStopRecordingControlId or DetailsCopyControlId or RelayStartControlId or RelayStopControlId))
+                    draw.ControlId is DetailsRecordControlId or DetailsStopRecordingControlId or DetailsTimeshiftControlId or DetailsCopyControlId or RelayStartControlId or RelayStopControlId))
             {
                 var selected = draw.ControlId switch
                 {

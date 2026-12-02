@@ -41,7 +41,8 @@ public static class RecordingStreamFileWriter
         Stream source,
         string path,
         Action<RecordingFailureStage, Exception> failureObserver,
-        CancellationToken stoppingToken)
+        CancellationToken stoppingToken,
+        RecordingLiveFileHandle? liveHandle = null)
     {
         ArgumentNullException.ThrowIfNull(failureObserver);
         return WriteCoreAsync(
@@ -50,7 +51,8 @@ public static class RecordingStreamFileWriter
             failureObserver,
             allowNoDecodableVideoStart: true,
             preserveWrittenBytesOnReadFailure: true,
-            stoppingToken);
+            stoppingToken,
+            liveHandle);
     }
 
     private static async ValueTask<RecordingFileWriteResult> WriteFinalizedResultAsync(
@@ -65,7 +67,8 @@ public static class RecordingStreamFileWriter
             failureObserver,
             allowNoDecodableVideoStart: false,
             preserveWrittenBytesOnReadFailure: false,
-            stoppingToken).ConfigureAwait(false);
+            stoppingToken,
+            liveHandle: null).ConfigureAwait(false);
         return outcome.WriteResult ?? throw new InvalidOperationException(
             "The recording file writer did not produce a finalized file.");
     }
@@ -76,7 +79,8 @@ public static class RecordingStreamFileWriter
         Action<RecordingFailureStage, Exception>? failureObserver,
         bool allowNoDecodableVideoStart,
         bool preserveWrittenBytesOnReadFailure,
-        CancellationToken stoppingToken)
+        CancellationToken stoppingToken,
+        RecordingLiveFileHandle? liveHandle = null)
     {
         ArgumentNullException.ThrowIfNull(source);
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
@@ -150,10 +154,11 @@ public static class RecordingStreamFileWriter
                     temporaryPath,
                     FileMode.CreateNew,
                     FileAccess.Write,
-                    FileShare.None,
+                    FileShare.Read | FileShare.Delete,
                     BufferSize,
                     FileOptions.Asynchronous |
                     FileOptions.SequentialScan);
+                liveHandle?.SetActivePath(temporaryPath);
             }
             catch (Exception exception)
             {
@@ -262,6 +267,11 @@ public static class RecordingStreamFileWriter
                         await output.WriteAsync(
                             buffer.AsMemory(0, read),
                             CancellationToken.None).ConfigureAwait(false);
+                        if (liveHandle is not null)
+                        {
+                            // 追っかけ再生リーダーが OS ファイルキャッシュから最新データをすぐ読めるようにフラッシュする。
+                            await output.FlushAsync(CancellationToken.None).ConfigureAwait(false);
+                        }
                     }
                     catch (Exception exception)
                     {
@@ -273,6 +283,7 @@ public static class RecordingStreamFileWriter
                     }
 
                     bytesWritten += read;
+                    liveHandle?.ReportProgress(bytesWritten);
 
                     if (drainingDecodableStartOutput &&
                         source is IRecordingFileWriteOutcomeSource
@@ -318,6 +329,7 @@ public static class RecordingStreamFileWriter
                     temporaryPath,
                     fullPath,
                     overwrite: false);
+                liveHandle?.MarkFinalized(fullPath, bytesWritten);
             }
             catch (Exception exception)
             {
@@ -345,6 +357,7 @@ public static class RecordingStreamFileWriter
         }
         finally
         {
+            liveHandle?.MarkClosed();
             TryDeletePartialFile(temporaryPath);
         }
     }

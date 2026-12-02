@@ -381,6 +381,19 @@ public sealed class LibMpvPlaybackPlayerLauncherTests
 
         Assert.StartsWith("${osd-ass-cc/0}{\\an1", osd, StringComparison.Ordinal);
         Assert.Contains(">>901 初心者大歓迎 \\{テスト\\} 2行目", osd, StringComparison.Ordinal);
+
+        var assArgs = LibMpvPlaybackClient.BuildShowOsdTextCommandArguments(osd, 6000);
+        Assert.Equal(["expand-properties", "show-text", osd, "6000"], assArgs);
+
+        var plainArgs = LibMpvPlaybackClient.BuildShowOsdTextCommandArguments("一時停止", 1500);
+        Assert.Equal(["show-text", "一時停止", "1500"], plainArgs);
+
+        var unrelatedBraceArgs = LibMpvPlaybackClient.BuildShowOsdTextCommandArguments("${volume}", 1500);
+        Assert.Equal(["show-text", "${volume}", "1500"], unrelatedBraceArgs);
+
+        Assert.True(LibMpvPlaybackPlayerLauncher.ShouldShowBbsPostOsd(overlayEnabled: true, postCount: 1));
+        Assert.False(LibMpvPlaybackPlayerLauncher.ShouldShowBbsPostOsd(overlayEnabled: false, postCount: 1));
+        Assert.False(LibMpvPlaybackPlayerLauncher.ShouldShowBbsPostOsd(overlayEnabled: true, postCount: 0));
     }
 
     [Fact]
@@ -413,11 +426,18 @@ public sealed class LibMpvPlaybackPlayerLauncherTests
                 Muted: true,
                 AlwaysOnTop: true,
                 Borderless: true,
-                BbsUseSage: false));
+                BbsUseSage: false,
+                BbsCommentOverlayEnabled: false));
 
             var reloaded = new LibMpvPlaybackWindowStateStore(path);
             Assert.Equal(120, reloaded.Current.Left);
             Assert.Equal(80, reloaded.Current.Top);
+            Assert.False(reloaded.Current.BbsCommentOverlayEnabled);
+
+            // 既存 JSON に BbsCommentOverlayEnabled がない場合はデフォルト true になる。
+            File.WriteAllText(path, """{"VideoWidth":800,"VideoHeight":450}""");
+            var legacyReloaded = new LibMpvPlaybackWindowStateStore(path);
+            Assert.True(legacyReloaded.Current.BbsCommentOverlayEnabled);
             Assert.Equal(1280, reloaded.Current.VideoWidth);
             Assert.Equal(720, reloaded.Current.VideoHeight);
             Assert.Equal(45, reloaded.Current.Volume);

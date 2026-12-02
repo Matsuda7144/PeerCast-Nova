@@ -18,12 +18,16 @@ internal enum LibMpvPlaybackEvent
 internal interface ILibMpvPlaybackClient : IDisposable
 {
     void LoadFile(string streamUrl, PlaybackMediaContainer container, uint windowId, LibMpvPlaybackAudioState initialAudio, bool lowLatency);
+    void LoadFile(string streamUrl, PlaybackMediaContainer container, uint windowId, LibMpvPlaybackAudioState initialAudio, bool lowLatency, bool isTimeshift) =>
+        LoadFile(streamUrl, container, windowId, initialAudio, lowLatency);
     void SetVolume(int volume);
     void SetMuted(bool muted);
     void SetPaused(bool paused);
     void SetSpeed(double speed);
     void Reload() { }
+    void ReloadUrl(string streamUrl) { }
     void SeekRelative(double seconds) { }
+    void SeekAbsolute(double seconds) { }
     IReadOnlyList<LibMpvAudioDevice> GetAudioDevices() => [];
     string? GetCurrentAudioDevice() => null;
     void SetAudioDevice(string deviceName) { }
@@ -145,7 +149,11 @@ internal sealed class LibMpvPlaybackClient : ILibMpvPlaybackClient
     }
 
     public void LoadFile(
-        string streamUrl, PlaybackMediaContainer container, uint windowId, LibMpvPlaybackAudioState initialAudio, bool lowLatency)
+        string streamUrl, PlaybackMediaContainer container, uint windowId, LibMpvPlaybackAudioState initialAudio, bool lowLatency) =>
+        LoadFile(streamUrl, container, windowId, initialAudio, lowLatency, isTimeshift: false);
+
+    public void LoadFile(
+        string streamUrl, PlaybackMediaContainer container, uint windowId, LibMpvPlaybackAudioState initialAudio, bool lowLatency, bool isTimeshift)
     {
         var normalized = initialAudio.Normalized();
         lock (_clientGate)
@@ -158,7 +166,7 @@ internal sealed class LibMpvPlaybackClient : ILibMpvPlaybackClient
             _desiredAudio = normalized;
             _currentStreamUrl = streamUrl;
             _pendingReloadEndFiles = 0;
-            SetStartupOptions(SetOption, container, windowId, normalized, lowLatency);
+            SetStartupOptions(SetOption, container, windowId, normalized, lowLatency, isTimeshift);
             _ = ApplyUserConfigIfPresent(TrySetUserOption);
             Check(_initialize(_client), "initialize playback");
             _initialized = true;
@@ -180,7 +188,11 @@ internal sealed class LibMpvPlaybackClient : ILibMpvPlaybackClient
     }
 
     internal static void SetStartupOptions(
-        Action<string, string> setOption, PlaybackMediaContainer container, uint windowId, LibMpvPlaybackAudioState audio, bool lowLatency)
+        Action<string, string> setOption, PlaybackMediaContainer container, uint windowId, LibMpvPlaybackAudioState audio, bool lowLatency) =>
+        SetStartupOptions(setOption, container, windowId, audio, lowLatency, isTimeshift: false);
+
+    internal static void SetStartupOptions(
+        Action<string, string> setOption, PlaybackMediaContainer container, uint windowId, LibMpvPlaybackAudioState audio, bool lowLatency, bool isTimeshift)
     {
         setOption("config", "no");
         setOption("load-scripts", "no");
@@ -191,6 +203,18 @@ internal sealed class LibMpvPlaybackClient : ILibMpvPlaybackClient
         setOption("demuxer-lavf-format", DemuxerFormatFor(container));
         setOption("volume", audio.Volume.ToString(CultureInfo.InvariantCulture));
         setOption("mute", audio.Muted ? "yes" : "no");
+        if (isTimeshift)
+        {
+            // 追っかけ再生では十分なバック／先読みキャッシュを確保し、末尾到達時もウィンドウを閉じない。
+            setOption("cache", "yes");
+            setOption("force-seekable", "yes");
+            setOption("demuxer-max-bytes", "256MiB");
+            setOption("demuxer-max-back-bytes", "256MiB");
+            setOption("demuxer-readahead-secs", "3600");
+            setOption("keep-open", "yes");
+            return;
+        }
+
         if (!lowLatency)
         {
             return;
@@ -365,6 +389,76 @@ internal sealed class LibMpvPlaybackClient : ILibMpvPlaybackClient
         return true;
     }
 
+    /// <summary>再生位置を指定した URL に差し替えて再読込する。</summary>
+    public void ReloadUrl(string streamUrl)
+    {
+        if (string.IsNullOrWhiteSpace(streamUrl))
+        {
+            return;
+        }
+
+        lock (_clientGate)
+        {
+            if (_disposed || !_initialized)
+            {
+                return;
+            }
+
+            _currentStreamUrl = streamUrl;
+            var arguments = new nint[4];
+            try
+            {
+                arguments[0] = Marshal.StringToCoTaskMemUTF8("loadfile");
+                arguments[1] = Marshal.StringToCoTaskMemUTF8(streamUrl);
+                arguments[2] = Marshal.StringToCoTaskMemUTF8("replace");
+                _pendingReloadEndFiles++;
+                if (_command(_client, ReloadFileReply, arguments) < 0)
+                {
+                    _pendingReloadEndFiles--;
+                }
+            }
+            finally
+            {
+                Marshal.FreeCoTaskMem(arguments[2]);
+                Marshal.FreeCoTaskMem(arguments[1]);
+                Marshal.FreeCoTaskMem(arguments[0]);
+            }
+        }
+    }
+
+    /// <summary>再生位置を指定秒数（絶対位置）へシークする。</summary>
+    public void SeekAbsolute(double seconds)
+    {
+        if (!double.IsFinite(seconds))
+        {
+            return;
+        }
+
+        var clamped = Math.Max(0.0, seconds);
+        lock (_clientGate)
+        {
+            if (_disposed || !_initialized)
+            {
+                return;
+            }
+
+            var arguments = new nint[4];
+            try
+            {
+                arguments[0] = Marshal.StringToCoTaskMemUTF8("seek");
+                arguments[1] = Marshal.StringToCoTaskMemUTF8(clamped.ToString("0.###", CultureInfo.InvariantCulture));
+                arguments[2] = Marshal.StringToCoTaskMemUTF8("absolute");
+                _ = _command(_client, 0, arguments);
+            }
+            finally
+            {
+                Marshal.FreeCoTaskMem(arguments[2]);
+                Marshal.FreeCoTaskMem(arguments[1]);
+                Marshal.FreeCoTaskMem(arguments[0]);
+            }
+        }
+    }
+
     internal static double ClampSeekDelta(double seconds) =>
         double.IsFinite(seconds) ? Math.Clamp(seconds, -MaxRelativeSeekSeconds, MaxRelativeSeekSeconds) : 0.0;
 
@@ -409,6 +503,14 @@ internal sealed class LibMpvPlaybackClient : ILibMpvPlaybackClient
         }
     }
 
+    internal static string[] BuildShowOsdTextCommandArguments(string text, int clampedDuration)
+    {
+        var durationText = clampedDuration.ToString(CultureInfo.InvariantCulture);
+        return text.Contains("${osd-ass-cc/", StringComparison.Ordinal)
+            ? ["expand-properties", "show-text", text, durationText]
+            : ["show-text", text, durationText];
+    }
+
     public void ShowOsdText(string text, int durationMs)
     {
         if (string.IsNullOrEmpty(text))
@@ -417,6 +519,7 @@ internal sealed class LibMpvPlaybackClient : ILibMpvPlaybackClient
         }
 
         var clampedDuration = Math.Clamp(durationMs, 500, 30_000);
+        var commandArgs = BuildShowOsdTextCommandArguments(text, clampedDuration);
         lock (_clientGate)
         {
             if (_disposed || !_initialized)
@@ -424,19 +527,25 @@ internal sealed class LibMpvPlaybackClient : ILibMpvPlaybackClient
                 return;
             }
 
-            var arguments = new nint[4];
+            var arguments = new nint[commandArgs.Length + 1];
             try
             {
-                arguments[0] = Marshal.StringToCoTaskMemUTF8("show-text");
-                arguments[1] = Marshal.StringToCoTaskMemUTF8(text);
-                arguments[2] = Marshal.StringToCoTaskMemUTF8(clampedDuration.ToString(CultureInfo.InvariantCulture));
+                for (var i = 0; i < commandArgs.Length; i++)
+                {
+                    arguments[i] = Marshal.StringToCoTaskMemUTF8(commandArgs[i]);
+                }
+
                 _ = _command(_client, 0, arguments);
             }
             finally
             {
-                Marshal.FreeCoTaskMem(arguments[2]);
-                Marshal.FreeCoTaskMem(arguments[1]);
-                Marshal.FreeCoTaskMem(arguments[0]);
+                for (var i = commandArgs.Length - 1; i >= 0; i--)
+                {
+                    if (arguments[i] != 0)
+                    {
+                        Marshal.FreeCoTaskMem(arguments[i]);
+                    }
+                }
             }
         }
     }
@@ -515,8 +624,17 @@ internal sealed class LibMpvPlaybackClient : ILibMpvPlaybackClient
             double? cacheSecs = _getPropertyDouble(_client, "demuxer-cache-duration", FormatDouble, out var cache) == 0 && cache >= 0
                 ? cache
                 : null;
+            double? timePos = _getPropertyDouble(_client, "time-pos", FormatDouble, out var pos) == 0 && pos >= 0
+                ? pos
+                : null;
+            double? cacheEnd = _getPropertyDouble(_client, "demuxer-cache-time", FormatDouble, out var end) == 0 && end >= 0
+                ? end
+                : null;
+            bool? isPaused = _getPropertyInt64(_client, "pause", FormatFlag, out var pauseFlag) == 0
+                ? pauseFlag != 0
+                : null;
 
-            return new LibMpvPlaybackStats(width, height, fps, totalBitrate, cacheSecs);
+            return new LibMpvPlaybackStats(width, height, fps, totalBitrate, cacheSecs, timePos, cacheEnd, isPaused);
         }
     }
 

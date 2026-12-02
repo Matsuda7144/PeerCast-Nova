@@ -14,6 +14,7 @@ internal sealed class GuiNextDailyPlaybackSessionController :
     IGenesisRecordingLibraryController,
     IGenesisRecordingHistoryController,
     IGenesisManualRecordingSessionController,
+    IGenesisTimeshiftPlaybackController,
     IPlaybackSessionSnapshotNotifications,
     IAsyncDisposable
 {
@@ -150,11 +151,26 @@ internal sealed class GuiNextDailyPlaybackSessionController :
         Func<IDailyPlaybackPlayerLauncher> createPlayerLauncher,
         GenesisRecordingOutputDirectorySettings? recordingSettings = null,
         GenesisRecordingHistoryStore? historyStore = null,
-        GenesisGuiNextPublicChannelComposition? publicChannels = null) =>
+        GenesisGuiNextPublicChannelComposition? publicChannels = null,
+        Func<IDailyPlaybackPlayerLauncher?>? createTimeshiftPlayerLauncher = null) =>
         new(NovaDailyHttpFlvPlaybackController.CreateWithPlayerLauncherFactory(
             createPlayerLauncher,
             static _ => { },
-            static _ => { }, recordingSettings, historyStore, publicChannels));
+            static _ => { }, recordingSettings, historyStore, publicChannels, createTimeshiftPlayerLauncher));
+
+    public bool CanStartTimeshift(ChannelId channelId) =>
+        (_dailyController as IGenesisTimeshiftPlaybackController)?.CanStartTimeshift(channelId) ?? false;
+
+    public ValueTask<GenesisTimeshiftPlaybackCommandOutcome> StartTimeshiftAsync(
+        ChannelId channelId,
+        string? channelName,
+        string? contactUrl,
+        CancellationToken cancellationToken = default) =>
+        _dailyController is IGenesisTimeshiftPlaybackController timeshift
+            ? timeshift.StartTimeshiftAsync(channelId, channelName, contactUrl, cancellationToken)
+            : ValueTask.FromResult(new GenesisTimeshiftPlaybackCommandOutcome(
+                GenesisTimeshiftPlaybackCommandKind.Unavailable,
+                "追っかけ再生は利用できません。"));
 
     public ValueTask<PlaybackSessionCommandOutcome> PlayAsync(
         string source,
