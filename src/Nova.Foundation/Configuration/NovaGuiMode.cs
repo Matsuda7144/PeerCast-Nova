@@ -18,12 +18,18 @@ public sealed class NovaGuiModeJsonConverter : JsonConverter<NovaGuiMode>
 
     public override NovaGuiMode Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
     {
-        if (reader.TokenType == JsonTokenType.String && reader.GetString() == nameof(NovaGuiMode.Modern))
-            return NovaGuiMode.Modern;
+        if (reader.TokenType == JsonTokenType.String)
+        {
+            var value = reader.GetString();
+            if (value == nameof(NovaGuiMode.Classic))
+                return NovaGuiMode.Classic;
+            if (value == nameof(NovaGuiMode.Modern))
+                return NovaGuiMode.Modern;
+        }
         reader.Skip();
-        return NovaGuiMode.Classic;
+        return NovaGuiMode.Modern;
     }
 
     public override void Write(Utf8JsonWriter writer, NovaGuiMode value, JsonSerializerOptions options) =>
-        writer.WriteStringValue(value == NovaGuiMode.Modern ? nameof(NovaGuiMode.Modern) : nameof(NovaGuiMode.Classic));
+        writer.WriteStringValue(value == NovaGuiMode.Classic ? nameof(NovaGuiMode.Classic) : nameof(NovaGuiMode.Modern));
 }

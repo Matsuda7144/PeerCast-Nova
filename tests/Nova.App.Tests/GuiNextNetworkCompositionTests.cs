@@ -461,7 +461,7 @@ public sealed class GuiNextNetworkCompositionTests
         using var dir = new TempDir();
         var store = new NovaSettingsStore(Path.Combine(dir.Path, "settings.json"));
         var appearance = new GenesisAppearanceSettings(store);
-        Assert.Equal(PeerCast.Nova.Foundation.Configuration.NovaGuiMode.Classic, appearance.CurrentRuntimeMode);
+        Assert.Equal(PeerCast.Nova.Foundation.Configuration.NovaGuiMode.Modern, appearance.CurrentRuntimeMode);
 
         var events = new List<string>();
         var openedModes = new List<PeerCast.Nova.Foundation.Configuration.NovaGuiMode>();
@@ -487,14 +487,14 @@ public sealed class GuiNextNetworkCompositionTests
                 {
                     Assert.Equal(0, countedOwner.Disposals);
                     Assert.False(playback.Disposed);
-                    Assert.True(appearance.Save(PeerCast.Nova.Foundation.Configuration.NovaGuiMode.Modern));
+                    Assert.True(appearance.Save(PeerCast.Nova.Foundation.Configuration.NovaGuiMode.Classic));
                     try { await Task.Delay(Timeout.Infinite, token); }
                     catch (OperationCanceledException) { }
                     return PlaybackWindowsPhysicalRunnerResult.Cancelled;
                 }
 
                 secondHostEntered.TrySetResult();
-                Assert.Equal(PeerCast.Nova.Foundation.Configuration.NovaGuiMode.Modern, appearance.CurrentRuntimeMode);
+                Assert.Equal(PeerCast.Nova.Foundation.Configuration.NovaGuiMode.Classic, appearance.CurrentRuntimeMode);
                 Assert.Equal(0, countedOwner.Disposals);
                 Assert.False(playback.Disposed);
                 return PlaybackWindowsPhysicalRunnerResult.Stopped;
@@ -512,13 +512,13 @@ public sealed class GuiNextNetworkCompositionTests
 
         await Await(secondHostEntered.Task);
         Assert.Equal(NovaWindowsStartupResult.Completed, result);
-        Assert.Equal([PeerCast.Nova.Foundation.Configuration.NovaGuiMode.Classic, PeerCast.Nova.Foundation.Configuration.NovaGuiMode.Modern], openedModes);
+        Assert.Equal([PeerCast.Nova.Foundation.Configuration.NovaGuiMode.Modern, PeerCast.Nova.Foundation.Configuration.NovaGuiMode.Classic], openedModes);
         Assert.Equal(2, hostCreates);
         Assert.Equal(1, ownerCreates);
         Assert.Equal(1, playbackCreates);
         Assert.Equal(1, countedOwner.Disposals);
         Assert.True(playback.Disposed);
-        Assert.Equal(PeerCast.Nova.Foundation.Configuration.NovaGuiMode.Modern, appearance.CurrentRuntimeMode);
+        Assert.Equal(PeerCast.Nova.Foundation.Configuration.NovaGuiMode.Classic, appearance.CurrentRuntimeMode);
     }
 
     private static TaskCompletionSource Signal() => new(TaskCreationOptions.RunContinuationsAsynchronously);

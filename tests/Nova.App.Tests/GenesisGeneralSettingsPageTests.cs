@@ -22,25 +22,25 @@ public sealed class GenesisGeneralSettingsPageTests : IDisposable
         var appearance = new GenesisAppearanceSettings(Store);
         var page = new GenesisGeneralSettingsPage(appearance);
         Assert.True(page.Open());
-        page.Select(NovaGuiMode.Modern);
+        page.Select(NovaGuiMode.Classic);
         Assert.True(page.IsDirty);
         Assert.True(page.Open()); // Repeated navigation to Settings preserves the draft.
-        Assert.Equal(NovaGuiMode.Modern, page.Draft);
-        page.Cancel();
         Assert.Equal(NovaGuiMode.Classic, page.Draft);
+        page.Cancel();
+        Assert.Equal(NovaGuiMode.Modern, page.Draft);
         Assert.False(page.IsDirty);
-        page.Select(NovaGuiMode.Modern);
+        page.Select(NovaGuiMode.Classic);
         page.Close();
         Assert.False(page.IsOpen);
         Assert.False(page.Save());
         Assert.True(page.Open());
-        Assert.Equal(NovaGuiMode.Classic, page.Draft);
+        Assert.Equal(NovaGuiMode.Modern, page.Draft);
         page.Release();
-        page.Select(NovaGuiMode.Modern);
+        page.Select(NovaGuiMode.Classic);
         Assert.False(page.Open());
         Assert.False(page.Save());
         Assert.False(File.Exists(SettingsPath));
-        Assert.Equal(NovaGuiMode.Classic, appearance.ConfiguredMode);
+        Assert.Equal(NovaGuiMode.Modern, appearance.ConfiguredMode);
     }
 
     [Theory]
