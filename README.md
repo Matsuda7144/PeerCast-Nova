@@ -74,7 +74,7 @@ PeerCast Nova は、既存の PeerCast / PeerCastStation ネットワークと�
    - **保存** を押すとチャンネル一覧に取得されたチャンネルが表示されます。
 2. **再生プレイヤーを準備する**
    - **設定 → 再生** を開きます。
-   - **内蔵プレイヤー** を使う場合は、**公式 libmpv を自動導入** を押すか、入手済みの `libmpv-2.dll` を **参照…** で指定します（詳細手順: [内蔵 FLV プレイヤーのセットアップ（Windows x64）](docs/internal-flv-player-setup-ja.md)）。
+   - **内蔵プレイヤー** を使う場合は、**公式 libmpv を自動導入** を押すか、入手済みの `libmpv-2.dll` を **参照…** で指定します（`libmpv` のみで動作し、FFmpeg の別途導入は不要です。詳細手順: [内蔵 FLV プレイヤーのセットアップ（Windows x64）](docs/internal-flv-player-setup-ja.md)）。
    - 外部プレイヤーを使う場合は **外部プレイヤー** を選び、`PCRPlayer64.exe` や `DSPlayer` 等の実行ファイルを **参照…** で指定します（必要に応じてカスタム引数も設定可能）。
    - 設定後、**保存** を押します。
 
@@ -200,4 +200,5 @@ dotnet publish src/Nova.App/Nova.App.csproj -p:PublishProfile=WindowsSelfContain
 
 PeerCast Nova のソースコードは [Apache License 2.0](LICENSE)（および [NOTICE](NOTICE)）の下で提供されています。
 
-FFmpeg および `libmpv` は外部ランタイムとして扱われ、既定の Nova 配布物にはバイナリを同梱しません。法務・ライセンス境界の詳細は [FFmpeg External Runtime Compliance Policy](docs/legal/FFMPEG-EXTERNAL-RUNTIME-COMPLIANCE.md) および [THIRD-PARTY-LICENSES/FFmpeg/NOTICE.md](THIRD-PARTY-LICENSES/FFmpeg/NOTICE.md) を参照してください。
+- **内蔵プレイヤー（`libmpv`）**: 外部ランタイムとして扱い、既定の Nova 配布物にはバイナリを同梱しません。利用時は **設定 → 再生** から公式 LGPL 版 `libmpv` を自動導入するか、手元の `libmpv-2.dll` を指定してください（詳細: [内蔵 FLV プレイヤーのセットアップ（Windows x64）](docs/internal-flv-player-setup-ja.md)）。
+- **FFmpeg について**: 通常の視聴・追っかけ再生・録画・配信では **FFmpeg の別途導入は不要**です（`libmpv` 単体でデコードまで完結します）。リポジトリ内および配布物に含まれる FFmpeg 関連の法務資料は、外部ランタイム利用時のライセンス境界を定める方針文書です（[FFmpeg External Runtime Compliance Policy](docs/legal/FFMPEG-EXTERNAL-RUNTIME-COMPLIANCE.md) / [THIRD-PARTY-LICENSES/FFmpeg/NOTICE.md](THIRD-PARTY-LICENSES/FFmpeg/NOTICE.md)）。
