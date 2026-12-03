@@ -11,12 +11,25 @@ public sealed class GenesisAppearanceSettingsTests : IDisposable
     public GenesisAppearanceSettingsTests() => Directory.CreateDirectory(_root);
 
     [Fact]
-    public void AbsentSettingsUseClassicWithoutWriting()
+    public void AbsentSettingsUseModernWithoutWriting()
     {
         var settings = new GenesisAppearanceSettings(Store);
-        Assert.Equal(NovaGuiMode.Classic, settings.CurrentRuntimeMode);
+        Assert.Equal(NovaGuiMode.Modern, settings.CurrentRuntimeMode);
+        Assert.Equal(NovaGuiMode.Modern, settings.ConfiguredMode);
         Assert.Null(settings.Error);
         Assert.False(File.Exists(SettingsPath));
+    }
+
+    [Fact]
+    public void ExplicitClassicSettingIsPreserved()
+    {
+        const string json = "{\"GuiMode\":\"Classic\"}";
+        File.WriteAllText(SettingsPath, json);
+        var settings = new GenesisAppearanceSettings(Store);
+        Assert.Equal(NovaGuiMode.Classic, settings.CurrentRuntimeMode);
+        Assert.Equal(NovaGuiMode.Classic, settings.ConfiguredMode);
+        Assert.Null(settings.Error);
+        Assert.Equal(json, File.ReadAllText(SettingsPath));
     }
 
     [Theory]
@@ -53,7 +66,7 @@ public sealed class GenesisAppearanceSettingsTests : IDisposable
     {
         File.WriteAllText(SettingsPath, json);
         var settings = new GenesisAppearanceSettings(Store);
-        Assert.Equal(NovaGuiMode.Classic, settings.CurrentRuntimeMode);
+        Assert.Equal(NovaGuiMode.Modern, settings.CurrentRuntimeMode);
         Assert.Null(settings.Error);
         Assert.Equal(json, File.ReadAllText(SettingsPath));
     }
@@ -62,15 +75,17 @@ public sealed class GenesisAppearanceSettingsTests : IDisposable
     [InlineData("not-json")]
     [InlineData("null")]
     [InlineData("{\"GuiMode\":\"Modern\",\"ListenPort\":\"bad\"}")]
+    [InlineData("{\"GuiMode\":\"Classic\",\"ListenPort\":\"bad\"}")]
     public void BrokenDocumentsAreReportedAndCannotBeOverwrittenByAppearanceSave(string json)
     {
         File.WriteAllText(SettingsPath, json);
         var settings = new GenesisAppearanceSettings(Store);
-        Assert.Equal(NovaGuiMode.Classic, settings.CurrentRuntimeMode);
+        Assert.Equal(NovaGuiMode.Modern, settings.CurrentRuntimeMode);
         Assert.NotNull(settings.Error);
-        Assert.False(settings.Save(NovaGuiMode.Modern));
+        Assert.Contains("モダン表示", settings.Error);
+        Assert.False(settings.Save(NovaGuiMode.Classic));
         Assert.NotNull(settings.Error);
-        Assert.Equal(NovaGuiMode.Classic, settings.ConfiguredMode);
+        Assert.Equal(NovaGuiMode.Modern, settings.ConfiguredMode);
         Assert.Equal(json, File.ReadAllText(SettingsPath));
     }
 
@@ -79,9 +94,9 @@ public sealed class GenesisAppearanceSettingsTests : IDisposable
     {
         var settings = new GenesisAppearanceSettings(Store);
         Directory.CreateDirectory(SettingsPath);
-        Assert.False(settings.Save(NovaGuiMode.Modern));
-        Assert.Equal(NovaGuiMode.Classic, settings.CurrentRuntimeMode);
-        Assert.Equal(NovaGuiMode.Classic, settings.ConfiguredMode);
+        Assert.False(settings.Save(NovaGuiMode.Classic));
+        Assert.Equal(NovaGuiMode.Modern, settings.CurrentRuntimeMode);
+        Assert.Equal(NovaGuiMode.Modern, settings.ConfiguredMode);
         Assert.NotNull(settings.Error);
     }
 

@@ -16,5 +16,5 @@ public sealed record NovaOptions
 
     public int? TimeshiftMaxTotalGigabytes { get; init; }
 
-    public NovaGuiMode GuiMode { get; init; } = NovaGuiMode.Classic;
+    public NovaGuiMode GuiMode { get; init; } = NovaGuiMode.Modern;
 }

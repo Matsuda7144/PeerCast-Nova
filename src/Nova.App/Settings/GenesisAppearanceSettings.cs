@@ -19,17 +19,18 @@ internal sealed class GenesisAppearanceSettings
         }
         catch (Exception exception) when (IsSettingsFailure(exception))
         {
-            Error = "設定を読み込めませんでした。今回はクラシック表示を使用します。設定ファイルを確認してください。";
+            ConfiguredMode = NovaGuiMode.Modern;
+            Error = "設定を読み込めませんでした。今回はモダン表示を使用します。設定ファイルを確認してください。";
         }
         _currentRuntimeMode = ConfiguredMode;
     }
 
     internal NovaGuiMode CurrentRuntimeMode => _currentRuntimeMode;
-    internal NovaGuiMode ConfiguredMode { get; private set; }
+    internal NovaGuiMode ConfiguredMode { get; private set; } = NovaGuiMode.Modern;
     internal string? Error { get; private set; }
     internal bool HasLiveSwitchHandler => ModeSwitchRequested is not null;
     internal static NovaGuiMode Normalize(NovaGuiMode mode) =>
-        mode == NovaGuiMode.Modern ? NovaGuiMode.Modern : NovaGuiMode.Classic;
+        mode == NovaGuiMode.Classic ? NovaGuiMode.Classic : NovaGuiMode.Modern;
 
     internal void ApplyPendingRuntimeMode() => _currentRuntimeMode = ConfiguredMode;
 
