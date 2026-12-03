@@ -34,7 +34,7 @@ public sealed class GenesisAggregatingYellowPageConfigurationMutationTests
         var detailed = await readTask.WaitAsync(TimeSpan.FromSeconds(1));
 
         Assert.Equal(
-            secondChannel with { YellowPage = "second" },
+            secondChannel with { YellowPage = "second", YellowPageUrl = "https://second.example/index.txt" },
             Assert.Single(detailed.Catalog.Channels));
         Assert.DoesNotContain(
             detailed.Catalog.Channels,

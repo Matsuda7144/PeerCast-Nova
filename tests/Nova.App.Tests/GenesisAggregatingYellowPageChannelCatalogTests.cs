@@ -34,13 +34,13 @@ public sealed class GenesisAggregatingYellowPageChannelCatalogTests
 
         Assert.Equal(3, detailed.Catalog.Channels.Count);
         Assert.Equal(
-            firstShared with { YellowPage = "first, second" },
+            firstShared with { YellowPage = "first, second", YellowPageUrl = "https://first.example/index.txt, https://second.example/index.txt" },
             detailed.Catalog.Channels[0]);
         Assert.Equal(
-            firstOnly with { YellowPage = "first" },
+            firstOnly with { YellowPage = "first", YellowPageUrl = "https://first.example/index.txt" },
             detailed.Catalog.Channels[1]);
         Assert.Equal(
-            secondOnly with { YellowPage = "second" },
+            secondOnly with { YellowPage = "second", YellowPageUrl = "https://second.example/index.txt" },
             detailed.Catalog.Channels[2]);
 
         var shared = Assert.Single(
@@ -50,7 +50,7 @@ public sealed class GenesisAggregatingYellowPageChannelCatalogTests
                 sharedId,
                 StringComparison.Ordinal));
         Assert.Equal(
-            firstShared with { YellowPage = "first, second" },
+            firstShared with { YellowPage = "first, second", YellowPageUrl = "https://first.example/index.txt, https://second.example/index.txt" },
             shared.Channel);
         Assert.Equal("first, second", shared.Channel.YellowPageText);
         Assert.Collection(
@@ -126,7 +126,7 @@ public sealed class GenesisAggregatingYellowPageChannelCatalogTests
 
         Assert.Single(detailed.Catalog.Channels);
         Assert.Equal(
-            channel with { YellowPage = "first" },
+            channel with { YellowPage = "first", YellowPageUrl = "https://first.example/index.txt" },
             detailed.Catalog.Channels[0]);
         Assert.Equal(
             GenesisYellowPageCatalogReadState.Succeeded,
@@ -166,7 +166,7 @@ public sealed class GenesisAggregatingYellowPageChannelCatalogTests
 
         var firstSnapshot = await catalog.ReadAsync();
         Assert.Equal(
-            firstChannel with { YellowPage = "first" },
+            firstChannel with { YellowPage = "first", YellowPageUrl = "https://first.example/index.txt" },
             Assert.Single(firstSnapshot.Channels));
 
         Assert.True(configuration.SetEnabled("first", false));
@@ -174,7 +174,7 @@ public sealed class GenesisAggregatingYellowPageChannelCatalogTests
 
         var secondSnapshot = await catalog.ReadAsync();
         Assert.Equal(
-            secondChannel with { YellowPage = "second" },
+            secondChannel with { YellowPage = "second", YellowPageUrl = "https://second.example/index.txt" },
             Assert.Single(secondSnapshot.Channels));
     }
 

@@ -10,6 +10,14 @@ internal sealed partial class GenesisGuiNextAppShellBridge
     internal const int RelayTreeRefreshControlId = 1140;
     internal const int RelayTreeMaskControlId = 1141;
     internal const int DetailsTimeshiftControlId = 1143;
+    internal const int NgNavigationControlId = 1144;
+    internal const int FiltersNavigationControlId = 1145;
+    internal const int CreateFilterControlId = 1146;
+    internal const int EditFilterControlId = 1147;
+    internal const int ToggleFilterControlId = 1148;
+    internal const int DeleteFilterControlId = 1149;
+    internal const int MoveFilterUpControlId = 1150;
+    internal const int MoveFilterDownControlId = 1151;
 
     // 統合設定コントローラー用 ID・メッセージ定数
     internal const int GeneralCategoryId = 1180;

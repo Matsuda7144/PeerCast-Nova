@@ -96,7 +96,7 @@ public sealed class GenesisChannelNotificationCatalogIntegrationTests
             GenesisChannelCatalogRefreshResult.Completed,
             await coordinator.RefreshAsync());
 
-        var expected = firstChannel with { YellowPage = "first, second" };
+        var expected = firstChannel with { YellowPage = "first, second", YellowPageUrl = "https://first.example/index.txt, https://second.example/index.txt" };
         var notification = Assert.Single(presenter.Notifications);
         Assert.Equal(expected, notification.Channel);
         Assert.Equal(
@@ -162,7 +162,7 @@ public sealed class GenesisChannelNotificationCatalogIntegrationTests
             GenesisChannelCatalogRefreshResult.Completed,
             await coordinator.RefreshAsync());
 
-        var expected = channel with { YellowPage = "first" };
+        var expected = channel with { YellowPage = "first", YellowPageUrl = "https://first.example/index.txt" };
         var notification = Assert.Single(presenter.Notifications);
         Assert.Equal(expected, notification.Channel);
         Assert.Equal(
@@ -241,7 +241,7 @@ public sealed class GenesisChannelNotificationCatalogIntegrationTests
             GenesisChannelCatalogRefreshResult.Completed,
             await coordinator.RefreshAsync());
 
-        var expectedReturned = returned with { YellowPage = "first" };
+        var expectedReturned = returned with { YellowPage = "first", YellowPageUrl = "https://first.example/index.txt" };
         var notification = Assert.Single(presenter.Notifications);
         Assert.Equal(expectedReturned, notification.Channel);
         Assert.Equal(

@@ -376,7 +376,8 @@ internal sealed class GenesisFavoriteChannelCollection
 
 internal sealed record GenesisFavoriteChannelProjectionEntry(
     GenesisFavoriteChannel Favorite,
-    GenesisChannelItem? CurrentChannel)
+    GenesisChannelItem? CurrentChannel,
+    bool IsFilterMatched = false)
 {
     public bool IsOnline => CurrentChannel is not null;
 

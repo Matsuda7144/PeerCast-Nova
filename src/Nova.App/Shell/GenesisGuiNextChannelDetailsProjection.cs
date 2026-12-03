@@ -123,8 +123,8 @@ internal static class GenesisGuiNextChannelDetailsProjection
     public static GenesisChannelDetailsPresentation FromRow(GenesisGuiNextNativeTabRow? row)
     {
         // The saved identity still supports removal and selection. Present only
-        // the name and availability notice while the favorite is unobserved.
-        return row is { IsUnobservedFavorite: true }
+        // the name and availability notice while the favorite or NG channel is unobserved.
+        return row is { IsUnobservedFavorite: true } or { IsUnobservedNg: true }
             ? FromChannel(new GenesisChannelItem(
                 row.DisplayChannel.Name,
                 string.Empty,

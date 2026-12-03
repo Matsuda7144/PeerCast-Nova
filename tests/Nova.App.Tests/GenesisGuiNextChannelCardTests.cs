@@ -9,9 +9,9 @@ public sealed class GenesisGuiNextChannelCardTests
         {
             Assert.False(GenesisGuiNextChannelCardLayout.Applies(false, tab));
             Assert.Equal(tab is GenesisGuiNextTab.Channels or GenesisGuiNextTab.New or GenesisGuiNextTab.Favorites or
-                GenesisGuiNextTab.Playing or GenesisGuiNextTab.Logs,
+                GenesisGuiNextTab.Ng or GenesisGuiNextTab.Playing or GenesisGuiNextTab.Logs,
                 GenesisGuiNextChannelCardLayout.Applies(true, tab));
-            Assert.Equal(tab is GenesisGuiNextTab.Channels or GenesisGuiNextTab.New or GenesisGuiNextTab.Favorites,
+            Assert.Equal(tab is GenesisGuiNextTab.Channels or GenesisGuiNextTab.New or GenesisGuiNextTab.Favorites or GenesisGuiNextTab.Ng,
                 GenesisGuiNextChannelCardLayout.StylesSidebarPlayback(tab));
         }
     }
@@ -23,6 +23,7 @@ public sealed class GenesisGuiNextChannelCardTests
         {
             Assert.False(GenesisGuiNextChannelListStyle.FrameApplies(false, tab));
             Assert.Equal(tab is GenesisGuiNextTab.Channels or GenesisGuiNextTab.New or GenesisGuiNextTab.Favorites or
+                GenesisGuiNextTab.Ng or GenesisGuiNextTab.Filters or
                 GenesisGuiNextTab.Playing or GenesisGuiNextTab.Recording or GenesisGuiNextTab.Logs,
                 GenesisGuiNextChannelListStyle.FrameApplies(true, tab));
         }
@@ -123,6 +124,7 @@ public sealed class GenesisGuiNextChannelCardTests
         {
             Assert.False(GenesisGuiNextChannelListStyle.Applies(false, tab));
             Assert.Equal(tab is GenesisGuiNextTab.Channels or GenesisGuiNextTab.New or GenesisGuiNextTab.Favorites or
+                GenesisGuiNextTab.Ng or GenesisGuiNextTab.Filters or
                 GenesisGuiNextTab.Playing or GenesisGuiNextTab.Recording or GenesisGuiNextTab.Logs,
                 GenesisGuiNextChannelListStyle.Applies(true, tab));
         }

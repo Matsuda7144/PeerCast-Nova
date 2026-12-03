@@ -408,6 +408,8 @@ internal sealed partial class GenesisGuiNextAppShellBridge
                     break;
                 case 8: Box(2, 0, 16, 18); L(5, 5, 13, 5); L(5, 9, 13, 9); L(5, 13, 11, 13); break;
                 case 10: Box(0, 0, 6, 5); L(3, 5, 3, 15); L(3, 9, 11, 9); L(3, 15, 11, 15); Box(11, 6, 18, 11); Box(11, 13, 18, 18); break;
+                case 11: Circle(1, 1, 17, 17); L(4, 14, 14, 4); break;
+                case 12: L(1, 2, 17, 2); L(1, 2, 7, 10); L(17, 2, 11, 10); L(7, 10, 7, 17); L(11, 10, 11, 15); L(7, 17, 11, 15); break;
                 default: Circle(0, 0, 18, 18); L(9, 7, 9, 14); L(9, 3, 9, 4); break;
             }
         }

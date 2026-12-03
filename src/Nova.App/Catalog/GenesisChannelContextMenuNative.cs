@@ -20,6 +20,18 @@ internal enum GenesisChannelContextMenuCommand
     CopyDetails = 10,
     PlayInNewWindow = 11,
     TimeshiftPlayback = 12,
+    ToggleNg = 13,
+    CreateFilterFromChannel = 14,
+}
+
+internal enum GenesisChannelFilterContextMenuCommand
+{
+    None = 0,
+    Edit = 1,
+    ToggleEnabled = 2,
+    MoveUp = 3,
+    MoveDown = 4,
+    Delete = 5,
 }
 
 internal static class GenesisChannelContextMenuNative
@@ -98,7 +110,9 @@ internal static class GenesisChannelContextMenuNative
         nint owner,
         bool canPlay,
         string? favoriteText,
-        GenesisChannelContextTarget? actions = null)
+        GenesisChannelContextTarget? actions = null,
+        string? ngText = null,
+        bool canCreateFilter = false)
     {
         if (owner == 0)
         {
@@ -117,7 +131,7 @@ internal static class GenesisChannelContextMenuNative
         GenesisChannelContextMenuDiagnostics.Write(
             "show",
             $"owner=0x{owner:X} canPlay={canPlay} favorite={(!string.IsNullOrWhiteSpace(favoriteText))} x={cursor.X} y={cursor.Y}");
-        return ShowAt(owner, cursor, canPlay, favoriteText, actions);
+        return ShowAt(owner, cursor, canPlay, favoriteText, actions, ngText, canCreateFilter);
     }
 
     internal static GenesisRecordingFileContextCommand ShowRecordingFile(
@@ -239,7 +253,9 @@ internal static class GenesisChannelContextMenuNative
         int row,
         bool canPlay,
         string? favoriteText,
-        GenesisChannelContextTarget? actions = null)
+        GenesisChannelContextTarget? actions = null,
+        string? ngText = null,
+        bool canCreateFilter = false)
     {
         if (owner == 0 || listView == 0 || row < 0)
         {
@@ -251,7 +267,82 @@ internal static class GenesisChannelContextMenuNative
             return FailMenuOpen(owner);
         }
 
-        return ShowAt(owner, anchor, canPlay, favoriteText, actions);
+        return ShowAt(owner, anchor, canPlay, favoriteText, actions, ngText, canCreateFilter);
+    }
+
+    internal static GenesisChannelFilterContextMenuCommand ShowChannelFilter(
+        nint owner,
+        bool isEnabled,
+        bool canMoveUp,
+        bool canMoveDown)
+    {
+        if (owner == 0 || !GetCursorPos(out var cursor))
+        {
+            return GenesisChannelFilterContextMenuCommand.None;
+        }
+
+        return ShowChannelFilterAt(owner, cursor, isEnabled, canMoveUp, canMoveDown);
+    }
+
+    internal static GenesisChannelFilterContextMenuCommand ShowChannelFilterForRow(
+        nint owner,
+        nint listView,
+        int row,
+        bool isEnabled,
+        bool canMoveUp,
+        bool canMoveDown)
+    {
+        if (owner == 0 || listView == 0 || row < 0)
+        {
+            return GenesisChannelFilterContextMenuCommand.None;
+        }
+
+        return TryGetRowAnchor(listView, row, out var anchor)
+            ? ShowChannelFilterAt(owner, anchor, isEnabled, canMoveUp, canMoveDown)
+            : GenesisChannelFilterContextMenuCommand.None;
+    }
+
+    private static GenesisChannelFilterContextMenuCommand ShowChannelFilterAt(
+        nint owner,
+        Win32Point anchor,
+        bool isEnabled,
+        bool canMoveUp,
+        bool canMoveDown)
+    {
+        var menu = CreatePopupMenu();
+        if (menu == 0)
+        {
+            return GenesisChannelFilterContextMenuCommand.None;
+        }
+
+        try
+        {
+            if (!AppendMenuW(menu, MenuFlagString, (nuint)GenesisChannelFilterContextMenuCommand.Edit, "編集…") ||
+                !AppendMenuW(menu, MenuFlagString, (nuint)GenesisChannelFilterContextMenuCommand.ToggleEnabled, isEnabled ? "無効化" : "有効化") ||
+                !AppendMenuW(menu, MenuFlagSeparator, 0, string.Empty) ||
+                !AppendMenuW(menu, canMoveUp ? MenuFlagString : MenuFlagGrayed, (nuint)GenesisChannelFilterContextMenuCommand.MoveUp, "上へ") ||
+                !AppendMenuW(menu, canMoveDown ? MenuFlagString : MenuFlagGrayed, (nuint)GenesisChannelFilterContextMenuCommand.MoveDown, "下へ") ||
+                !AppendMenuW(menu, MenuFlagSeparator, 0, string.Empty) ||
+                !AppendMenuW(menu, MenuFlagString, (nuint)GenesisChannelFilterContextMenuCommand.Delete, "削除"))
+            {
+                return GenesisChannelFilterContextMenuCommand.None;
+            }
+
+            var selected = TrackPopupMenuEx(
+                menu,
+                TrackPopupMenuReturnCommand | TrackPopupMenuRightButton,
+                anchor.X,
+                anchor.Y,
+                owner,
+                0);
+            return Enum.IsDefined(typeof(GenesisChannelFilterContextMenuCommand), (int)selected)
+                ? (GenesisChannelFilterContextMenuCommand)selected
+                : GenesisChannelFilterContextMenuCommand.None;
+        }
+        finally
+        {
+            _ = DestroyMenu(menu);
+        }
     }
 
     private static bool TryGetRowAnchor(nint listView, int row, out Win32Point anchor)
@@ -478,7 +569,9 @@ internal static class GenesisChannelContextMenuNative
         Win32Point anchor,
         bool canPlay,
         string? favoriteText,
-        GenesisChannelContextTarget? actions)
+        GenesisChannelContextTarget? actions,
+        string? ngText = null,
+        bool canCreateFilter = false)
     {
         var menu = CreatePopupMenu();
         if (menu == 0)
@@ -536,6 +629,26 @@ internal static class GenesisChannelContextMenuNative
                 GenesisChannelContextMenuDiagnostics.Write(
                     "popup",
                     $"append-favorite-failed error={Marshal.GetLastWin32Error()}");
+                return FailMenuOpen(owner);
+            }
+
+            if (!string.IsNullOrWhiteSpace(ngText) &&
+                !AppendMenuW(
+                    menu,
+                    MenuFlagString,
+                    (nuint)GenesisChannelContextMenuCommand.ToggleNg,
+                    ngText))
+            {
+                return FailMenuOpen(owner);
+            }
+
+            if (canCreateFilter &&
+                !AppendMenuW(
+                    menu,
+                    MenuFlagString,
+                    (nuint)GenesisChannelContextMenuCommand.CreateFilterFromChannel,
+                    "このチャンネルからフィルタを作成…"))
+            {
                 return FailMenuOpen(owner);
             }
 

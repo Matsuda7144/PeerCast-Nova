@@ -9,7 +9,7 @@ internal sealed record GenesisGuiNextChannelCardLayout(
         (StylesSidebarPlayback(tab) || tab is GenesisGuiNextTab.Playing or GenesisGuiNextTab.Logs);
 
     internal static bool StylesSidebarPlayback(GenesisGuiNextTab tab) =>
-        tab is GenesisGuiNextTab.Channels or GenesisGuiNextTab.New or GenesisGuiNextTab.Favorites;
+        tab is GenesisGuiNextTab.Channels or GenesisGuiNextTab.New or GenesisGuiNextTab.Favorites or GenesisGuiNextTab.Ng;
 
     private int EffectiveHeight => Math.Max(GenesisGuiNextAppShellPlacement.MinimumDetailsHeight, Height);
     private int ExtraHeight => Math.Max(0, EffectiveHeight - GenesisGuiNextAppShellPlacement.DetailsHeight);

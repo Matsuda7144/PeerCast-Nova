@@ -34,7 +34,7 @@ public sealed class GenesisYellowPageConfigurationRaceTests
         var snapshot = await readTask.WaitAsync(TimeSpan.FromSeconds(1));
 
         var channel = Assert.Single(snapshot.Channels);
-        Assert.Equal(currentChannel with { YellowPage = "second" }, channel);
+        Assert.Equal(currentChannel with { YellowPage = "second", YellowPageUrl = "https://second.example/index.txt" }, channel);
         Assert.Collection(
             factory.CreatedIds,
             id => Assert.Equal("first", id),
@@ -70,7 +70,7 @@ public sealed class GenesisYellowPageConfigurationRaceTests
         var snapshot = await readTask.WaitAsync(TimeSpan.FromSeconds(1));
 
         var channel = Assert.Single(snapshot.Channels);
-        Assert.Equal(currentChannel with { YellowPage = "second" }, channel);
+        Assert.Equal(currentChannel with { YellowPage = "second", YellowPageUrl = "https://second.example/index.txt" }, channel);
         Assert.Collection(
             factory.CreatedIds,
             id => Assert.Equal("first", id),

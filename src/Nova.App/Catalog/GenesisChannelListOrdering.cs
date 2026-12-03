@@ -14,26 +14,38 @@ internal static class GenesisChannelListOrdering
 {
     public static IReadOnlyList<GenesisChannelItem> Apply(
         IEnumerable<GenesisChannelItem> channels,
-        GenesisChannelSort? sort) =>
-        Apply(channels, static channel => channel, sort);
+        GenesisChannelSort? sort,
+        Func<GenesisChannelItem, int?>? filterRankSelector = null) =>
+        Apply(channels, static channel => channel, sort, filterRankSelector);
 
     public static IReadOnlyList<T> Apply<T>(
         IEnumerable<T> items,
         Func<T, GenesisChannelItem> selector,
-        GenesisChannelSort? sort)
+        GenesisChannelSort? sort,
+        Func<GenesisChannelItem, int?>? filterRankSelector = null)
     {
         ArgumentNullException.ThrowIfNull(items);
         ArgumentNullException.ThrowIfNull(selector);
         var snapshot = items.ToArray();
-        if (sort is null || snapshot.Length < 2)
+        if (snapshot.Length < 2 || (sort is null && filterRankSelector is null))
         {
             return Array.AsReadOnly(snapshot);
+        }
+
+        if (filterRankSelector is not null)
+        {
+            var ordered = snapshot.OrderBy(item => filterRankSelector(selector(item)) ?? int.MaxValue);
+            return Array.AsReadOnly(
+                (sort is not null
+                    ? ordered.ThenBy(selector, new ChannelComparer(sort))
+                    : ordered)
+                .ToArray());
         }
 
         return Array.AsReadOnly(
             snapshot.OrderBy(
                     selector,
-                    new ChannelComparer(sort))
+                    new ChannelComparer(sort!))
                 .ToArray());
     }
 

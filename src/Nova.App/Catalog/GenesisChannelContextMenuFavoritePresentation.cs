@@ -11,12 +11,12 @@ internal static class GenesisChannelContextMenuFavoritePresentation
     {
         ArgumentNullException.ThrowIfNull(row);
         if (tabs is null || tabs.SelectedTab is GenesisGuiNextTab.Playing or
-            GenesisGuiNextTab.Recording)
+            GenesisGuiNextTab.Recording or GenesisGuiNextTab.Filters)
         {
             return null;
         }
 
-        if (tabs.IsFavorite(row.DisplayChannel))
+        if (tabs.IsManualFavorite(row.DisplayChannel))
         {
             return RemoveFavoriteText;
         }
@@ -24,5 +24,32 @@ internal static class GenesisChannelContextMenuFavoritePresentation
         return row.InteractiveChannel is null
             ? null
             : AddFavoriteText;
+    }
+}
+
+internal static class GenesisChannelContextMenuNgPresentation
+{
+    internal const string AddNgText = "NGに追加";
+    internal const string RemoveNgText = "NGから削除";
+
+    public static string? Resolve(
+        GenesisGuiNextTabsViewModel? tabs,
+        GenesisGuiNextNativeTabRow row)
+    {
+        ArgumentNullException.ThrowIfNull(row);
+        if (tabs is null || tabs.SelectedTab is GenesisGuiNextTab.Playing or
+            GenesisGuiNextTab.Recording or GenesisGuiNextTab.Filters)
+        {
+            return null;
+        }
+
+        if (tabs.IsManualNg(row.DisplayChannel))
+        {
+            return RemoveNgText;
+        }
+
+        return row.InteractiveChannel is null
+            ? null
+            : AddNgText;
     }
 }

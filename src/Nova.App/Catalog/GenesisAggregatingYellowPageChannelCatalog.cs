@@ -432,6 +432,9 @@ internal sealed class GenesisAggregatingYellowPageChannelCatalog :
         private readonly List<string> _yellowPageNames = [];
         private readonly HashSet<string> _seenYellowPageNames =
             new(StringComparer.Ordinal);
+        private readonly List<string> _yellowPageUrls = [];
+        private readonly HashSet<string> _seenYellowPageUrls =
+            new(StringComparer.Ordinal);
 
         public EntryBuilder(GenesisChannelItem channel)
         {
@@ -452,6 +455,12 @@ internal sealed class GenesisAggregatingYellowPageChannelCatalog :
             {
                 _yellowPageNames.Add(definition.Name);
             }
+
+            var url = definition.IndexUri.AbsoluteUri;
+            if (_seenYellowPageUrls.Add(url))
+            {
+                _yellowPageUrls.Add(url);
+            }
         }
 
         public GenesisAggregatedChannelCatalogEntry Build()
@@ -460,8 +469,12 @@ internal sealed class GenesisAggregatingYellowPageChannelCatalog :
                 _yellowPageNames.Count == 0
                     ? null
                     : string.Join(", ", _yellowPageNames));
+            var yellowPageUrl = GenesisChannelCatalogSanitizer.NormalizeYellowPage(
+                _yellowPageUrls.Count == 0
+                    ? null
+                    : string.Join(", ", _yellowPageUrls));
             return new(
-                Channel with { YellowPage = yellowPage },
+                Channel with { YellowPage = yellowPage, YellowPageUrl = yellowPageUrl },
                 Array.AsReadOnly(_yellowPageIds.ToArray()));
         }
     }

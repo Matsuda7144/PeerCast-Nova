@@ -49,6 +49,16 @@ internal static class GenesisChannelCatalogSanitizer
             var type = NormalizeOptional(channel.Type, MaximumTypeCharacters);
             var channelId = NormalizeChannelId(channel.ChannelId);
             var contactUrl = GenesisContactUrl.Normalize(channel.ContactUrl);
+            var genre = NormalizeOptional(channel.Genre, MaximumDescriptionCharacters);
+            var detail = NormalizeOptional(channel.Detail, MaximumDescriptionCharacters);
+            var comment = NormalizeOptional(channel.Comment, MaximumDescriptionCharacters);
+            var trackArtist = NormalizeOptional(channel.TrackArtist, MaximumDescriptionCharacters);
+            var trackTitle = NormalizeOptional(channel.TrackTitle, MaximumDescriptionCharacters);
+            var trackAlbum = NormalizeOptional(channel.TrackAlbum, MaximumDescriptionCharacters);
+            var trackContactUrl = GenesisContactUrl.Normalize(channel.TrackContactUrl);
+            var yellowPageUrl = NormalizeOptional(channel.YellowPageUrl, MaximumYellowPageCharacters);
+            var status = NormalizeOptional(channel.Status, MaximumTypeCharacters);
+            var trackerIp = NormalizeOptional(channel.TrackerIp, MaximumSourceCharacters);
 
             channels.Add(IsUnchanged(
                     channel,
@@ -60,7 +70,18 @@ internal static class GenesisChannelCatalogSanitizer
                     bitrateKbps,
                     uptime,
                     type,
-                    channelId) && string.Equals(channel.ContactUrl, contactUrl, StringComparison.Ordinal)
+                    channelId) &&
+                string.Equals(channel.ContactUrl, contactUrl, StringComparison.Ordinal) &&
+                string.Equals(channel.Genre, genre, StringComparison.Ordinal) &&
+                string.Equals(channel.Detail, detail, StringComparison.Ordinal) &&
+                string.Equals(channel.Comment, comment, StringComparison.Ordinal) &&
+                string.Equals(channel.TrackArtist, trackArtist, StringComparison.Ordinal) &&
+                string.Equals(channel.TrackTitle, trackTitle, StringComparison.Ordinal) &&
+                string.Equals(channel.TrackAlbum, trackAlbum, StringComparison.Ordinal) &&
+                string.Equals(channel.TrackContactUrl, trackContactUrl, StringComparison.Ordinal) &&
+                string.Equals(channel.YellowPageUrl, yellowPageUrl, StringComparison.Ordinal) &&
+                string.Equals(channel.Status, status, StringComparison.Ordinal) &&
+                string.Equals(channel.TrackerIp, trackerIp, StringComparison.Ordinal)
                 ? channel
                 : new GenesisChannelItem(
                     name,
@@ -75,6 +96,16 @@ internal static class GenesisChannelCatalogSanitizer
                 {
                     ContactUrl = contactUrl,
                     YellowPage = channel.YellowPage,
+                    YellowPageUrl = yellowPageUrl,
+                    Genre = genre,
+                    Detail = detail,
+                    Comment = comment,
+                    TrackArtist = trackArtist,
+                    TrackTitle = trackTitle,
+                    TrackAlbum = trackAlbum,
+                    TrackContactUrl = trackContactUrl,
+                    Status = status,
+                    TrackerIp = trackerIp,
                 });
         }
 

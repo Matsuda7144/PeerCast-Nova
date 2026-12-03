@@ -91,7 +91,9 @@ internal static class GenesisChannelNotificationProjection
     public static IReadOnlyList<GenesisChannelNotification> Create(
         GenesisChannelPresenceSnapshot presence,
         IReadOnlyList<GenesisFavoriteChannel> favorites,
-        GenesisChannelNotificationPreferences preferences)
+        GenesisChannelNotificationPreferences preferences,
+        IReadOnlyList<GenesisNgChannel>? ngChannels = null,
+        IReadOnlyList<GenesisChannelFilterRule>? filters = null)
     {
         ArgumentNullException.ThrowIfNull(presence);
         ArgumentNullException.ThrowIfNull(favorites);
@@ -109,10 +111,57 @@ internal static class GenesisChannelNotificationProjection
             }
         }
 
+        var ngKeys = new HashSet<string>(StringComparer.Ordinal);
+        var ngNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (ngChannels is not null)
+        {
+            foreach (var ng in ngChannels)
+            {
+                ArgumentNullException.ThrowIfNull(ng);
+                ngKeys.Add(ng.StableKey);
+                if (GenesisFavoriteChannel.NormalizeMatchName(ng.Name) is { } normalizedName)
+                {
+                    ngNames.Add(normalizedName);
+                }
+            }
+        }
+
         var notifications = new List<GenesisChannelNotification>();
         foreach (var transition in presence.Transitions)
         {
             if (transition.Kind != GenesisChannelPresenceTransitionKind.BecameActive)
+            {
+                continue;
+            }
+
+            var isManualFavorite =
+                favoriteKeys.Contains(transition.Entry.StableKey) ||
+                (GenesisFavoriteChannel.NormalizeMatchName(transition.Entry.Channel.Name) is { } channelName &&
+                    favoriteNames.Contains(channelName));
+
+            var isManualNg =
+                ngKeys.Contains(transition.Entry.StableKey) ||
+                (GenesisFavoriteChannel.NormalizeMatchName(transition.Entry.Channel.Name) is { } ngChannelName &&
+                    ngNames.Contains(ngChannelName));
+
+            var filterEval = filters is { Count: > 0 }
+                ? GenesisChannelFilterEvaluator.Evaluate(
+                    transition.Entry.Channel,
+                    transition.Entry.IsNew,
+                    filters,
+                    isManualFavorite,
+                    isManualNg)
+                : new GenesisChannelFilterEvaluationResult(
+                    IsFavorite: !isManualNg && isManualFavorite,
+                    IsNg: isManualNg,
+                    IsMatchedFavoriteFilter: false,
+                    IsMatchedNgFilter: false,
+                    SuppressNotification: isManualNg,
+                    TextColorRef: null,
+                    BackgroundColorRef: null,
+                    FilterSortRank: null);
+
+            if (filterEval.IsNg || filterEval.SuppressNotification)
             {
                 continue;
             }
@@ -123,12 +172,7 @@ internal static class GenesisChannelNotificationProjection
                 reasons |= GenesisChannelNotificationReason.NewChannel;
             }
 
-            var isFavoriteMatch =
-                favoriteKeys.Contains(transition.Entry.StableKey) ||
-                (GenesisFavoriteChannel.NormalizeMatchName(transition.Entry.Channel.Name) is { } channelName &&
-                    favoriteNames.Contains(channelName));
-
-            if (preferences.NotifyFavoriteChannels && isFavoriteMatch)
+            if (preferences.NotifyFavoriteChannels && filterEval.IsFavorite)
             {
                 reasons |= GenesisChannelNotificationReason.FavoriteChannel;
             }

@@ -100,7 +100,17 @@ public sealed record GenesisChannelItem(
     string? ChannelId = null)
 {
     public string? YellowPage { get; init; }
+    public string? YellowPageUrl { get; init; }
     public string? ContactUrl { get; init; }
+    public string? Genre { get; init; }
+    public string? Detail { get; init; }
+    public string? Comment { get; init; }
+    public string? TrackArtist { get; init; }
+    public string? TrackTitle { get; init; }
+    public string? TrackAlbum { get; init; }
+    public string? TrackContactUrl { get; init; }
+    public string? Status { get; init; }
+    public string? TrackerIp { get; init; }
 
     public string DetailsText => Description ?? string.Empty;
 

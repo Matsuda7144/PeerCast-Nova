@@ -331,8 +331,9 @@ internal sealed partial class GenesisGuiNextAppShellBridge
                     Pane(_settings.PaneWindow, new(list.Left, list.Top, list.Right, details.Bottom));
                     _settings.Place(list.Width, details.Bottom - list.Top);
                 }
+                var entries = GenesisGuiNextNavigationPresentation.NavigationEntriesFor(IsModern);
                 for (var i = 0; i < _navigationButtons.Length; i++)
-                    Place(_navigationButtons[i], 0, NavigationItemTop + GenesisGuiNextNavigationPresentation.Row(i, IsModern) * GenesisGuiNextNavigationPresentation.RowHeight(IsModern),
+                    Place(_navigationButtons[i], 0, NavigationItemTop + GenesisGuiNextNavigationPresentation.Row(entries[i].TabIndex, IsModern) * GenesisGuiNextNavigationPresentation.RowHeight(IsModern),
                         sidebar.Width, GenesisGuiNextNavigationPresentation.RowHeight(IsModern) - 2);
                 Place(_playButton, playLeft, playbackTop, playbackWidth, playbackHeight);
                 Place(_stopButton, stopLeft, playbackTop, playbackWidth, playbackHeight);
@@ -354,6 +355,10 @@ internal sealed partial class GenesisGuiNextAppShellBridge
                 var slots = new[] { 0, 1, 2, 3, 4, 4, 4, 5, 6, 7, 8, 9 };
                 for (var i = 0; i < modeButtons.Length; i++)
                     Place(modeButtons[i], RecordingToolbarLeft(slots[i]), 8, RecordingModeButtonWidth, 26);
+                var filterButtons = new[] { _createFilterButton, _editFilterButton, _toggleFilterButton,
+                    _deleteFilterButton, _moveFilterUpButton, _moveFilterDownButton };
+                for (var i = 0; i < filterButtons.Length; i++)
+                    Place(filterButtons[i], RecordingToolbarLeft(i), 8, RecordingModeButtonWidth, 26);
                 Place(_relayStart, 12, RelayControlsTop, 84, 26);
                 Place(_relayStop, 102, RelayControlsTop, 84, 26);
                 Place(_detailsTimeshiftButton, 192, RelayControlsTop, DetailsTimeshiftButtonWidth, 26);
