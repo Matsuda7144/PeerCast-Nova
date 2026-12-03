@@ -19,9 +19,13 @@ internal sealed record GenesisGuiNextNativeTabRow(
     string? StableSelectionKey = null,
     GenesisGuiNextLogRow? Log = null,
     NovaObsPublishingReadOnlySnapshot? Publishing = null,
-    bool IsUnobservedFavorite = false)
+    bool IsUnobservedFavorite = false,
+    GenesisGuiNextChannelFilterRow? ChannelFilter = null,
+    bool IsUnobservedNg = false,
+    int? TextColorRef = null,
+    int? BackgroundColorRef = null)
 {
-    public bool IsInteractive => InteractiveChannel is not null && RecordingRule is null && Suppression is null && RecordingLibrary is null && RecordingHistory is null && Log is null && Publishing is null;
+    public bool IsInteractive => InteractiveChannel is not null && RecordingRule is null && Suppression is null && RecordingLibrary is null && RecordingHistory is null && Log is null && Publishing is null && ChannelFilter is null;
 
     public GenesisGuiNextActiveRecording? ActiveManualRecording =>
         ActiveRecording?.Origin == PeerCast.Nova.Core.Recording.RecordingSessionOrigin.Manual
@@ -64,8 +68,10 @@ internal static class GenesisGuiNextNativeTabProjection
         {
             GenesisGuiNextTab.Channels => ProjectChannels(tabs),
             GenesisGuiNextTab.RelayTree => Array.AsReadOnly(Array.Empty<GenesisGuiNextNativeTabRow>()),
-            GenesisGuiNextTab.New => CreateLiveChannels(tabs.VisibleNewChannels),
-            GenesisGuiNextTab.Favorites => ProjectFavorites(tabs.VisibleFavoriteChannels),
+            GenesisGuiNextTab.New => CreateLiveChannels(tabs.VisibleNewChannels, tabs),
+            GenesisGuiNextTab.Favorites => ProjectFavorites(tabs.VisibleFavoriteChannels, tabs),
+            GenesisGuiNextTab.Ng => ProjectNg(tabs.VisibleNgChannels, tabs),
+            GenesisGuiNextTab.Filters => ProjectFilters(tabs.FilterRows),
             GenesisGuiNextTab.Playing => ProjectPlaying(tabs.Playing),
             GenesisGuiNextTab.Publishing => Array.AsReadOnly(tabs.PublishingRows.Select(static row =>
                 new GenesisGuiNextNativeTabRow(new(string.Empty, string.Empty), null, Publishing: row)).ToArray()),
@@ -109,13 +115,21 @@ internal static class GenesisGuiNextNativeTabProjection
     }
 
     internal static ReadOnlyCollection<GenesisGuiNextNativeTabRow> CreateLiveChannels(
-        IReadOnlyList<GenesisChannelItem> channels)
+        IReadOnlyList<GenesisChannelItem> channels,
+        GenesisGuiNextTabsViewModel? tabs = null)
     {
         ArgumentNullException.ThrowIfNull(channels);
         return Array.AsReadOnly(
             channels
-                .Select(static channel =>
-                    new GenesisGuiNextNativeTabRow(channel, channel))
+                .Select(channel =>
+                {
+                    var eval = tabs?.EvaluateChannelFilter(channel) ?? GenesisChannelFilterEvaluationResult.None;
+                    return new GenesisGuiNextNativeTabRow(
+                        channel,
+                        channel,
+                        TextColorRef: eval.TextColorRef,
+                        BackgroundColorRef: eval.BackgroundColorRef);
+                })
                 .ToArray());
     }
 
@@ -146,24 +160,32 @@ internal static class GenesisGuiNextNativeTabProjection
     private static ReadOnlyCollection<GenesisGuiNextNativeTabRow> ProjectChannels(
         GenesisGuiNextTabsViewModel tabs)
     {
+        var ordered = GenesisChannelListOrdering.Apply(
+            tabs.VisibleChannels,
+            sort: null,
+            ch => tabs.EvaluateChannelFilter(ch).FilterSortRank);
         var rows = new List<GenesisGuiNextNativeTabRow>(
-            tabs.VisibleChannels.Count + tabs.VisibleNotices.Count);
-        rows.AddRange(CreateLiveChannels(tabs.VisibleChannels));
+            ordered.Count + tabs.VisibleNotices.Count);
+        rows.AddRange(CreateLiveChannels(ordered, tabs));
         rows.AddRange(CreateNoticeRows(tabs.VisibleNotices));
         return Array.AsReadOnly(rows.ToArray());
     }
 
     private static ReadOnlyCollection<GenesisGuiNextNativeTabRow> ProjectFavorites(
-        IReadOnlyList<GenesisFavoriteChannelProjectionEntry> favorites) =>
+        IReadOnlyList<GenesisFavoriteChannelProjectionEntry> favorites,
+        GenesisGuiNextTabsViewModel? tabs = null) =>
         Array.AsReadOnly(
             favorites
-                .Select(static favorite =>
+                .Select(favorite =>
                 {
                     if (favorite.CurrentChannel is { } currentChannel)
                     {
+                        var eval = tabs?.EvaluateChannelFilter(currentChannel) ?? GenesisChannelFilterEvaluationResult.None;
                         return new GenesisGuiNextNativeTabRow(
                             currentChannel,
-                            currentChannel);
+                            currentChannel,
+                            TextColorRef: eval.TextColorRef,
+                            BackgroundColorRef: eval.BackgroundColorRef);
                     }
 
                     var saved = favorite.Favorite;
@@ -179,6 +201,46 @@ internal static class GenesisGuiNextNativeTabProjection
                         StableSelectionKey: saved.StableKey,
                         IsUnobservedFavorite: true);
                 })
+                .ToArray());
+
+    private static ReadOnlyCollection<GenesisGuiNextNativeTabRow> ProjectNg(
+        IReadOnlyList<GenesisNgChannelProjectionEntry> ngChannels,
+        GenesisGuiNextTabsViewModel? tabs = null) =>
+        Array.AsReadOnly(
+            ngChannels
+                .Select(ng =>
+                {
+                    if (ng.CurrentChannel is { } currentChannel)
+                    {
+                        var eval = tabs?.EvaluateChannelFilter(currentChannel) ?? GenesisChannelFilterEvaluationResult.None;
+                        return new GenesisGuiNextNativeTabRow(
+                            currentChannel,
+                            currentChannel,
+                            TextColorRef: eval.TextColorRef,
+                            BackgroundColorRef: eval.BackgroundColorRef);
+                    }
+
+                    var saved = ng.NgChannel;
+                    return new GenesisGuiNextNativeTabRow(
+                        new GenesisChannelItem(
+                            saved.Name,
+                            saved.LastKnownSource,
+                            Description: UnobservedFavoriteDescription,
+                            ChannelId: saved.ChannelId),
+                        InteractiveChannel: null,
+                        StableSelectionKey: saved.StableKey,
+                        IsUnobservedNg: true);
+                })
+                .ToArray());
+
+    private static ReadOnlyCollection<GenesisGuiNextNativeTabRow> ProjectFilters(
+        IReadOnlyList<GenesisGuiNextChannelFilterRow> filters) =>
+        Array.AsReadOnly(
+            filters
+                .Select(static filter => new GenesisGuiNextNativeTabRow(
+                    DisplayChannel: new GenesisChannelItem(string.Empty, string.Empty),
+                    InteractiveChannel: null,
+                    ChannelFilter: filter))
                 .ToArray());
 
     private static ReadOnlyCollection<GenesisGuiNextNativeTabRow> ProjectPlaying(

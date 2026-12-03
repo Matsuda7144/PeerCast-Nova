@@ -24,6 +24,8 @@ internal enum GenesisGuiNextApplicationStateLoadFailure
     YellowPages = 1 << 2,
     PlaybackPreferences = 1 << 3,
     ConnectionPreferences = 1 << 4,
+    NgChannels = 1 << 5,
+    ChannelFilters = 1 << 6,
 }
 
 /// <summary>
@@ -238,6 +240,8 @@ internal sealed class GenesisChannelNotificationSettings
 internal sealed class GenesisGuiNextApplicationState : IAsyncDisposable
 {
     private readonly IGenesisFavoriteChannelStore _favoriteStore;
+    private readonly IGenesisNgChannelStore _ngStore;
+    private readonly IGenesisChannelFilterStore _filterStore;
     private readonly IGenesisChannelNotificationPreferenceStore _notificationStore;
     private readonly IGenesisYellowPageConfigurationStore _yellowPageStore;
     private readonly IGenesisGuiNextPlaybackPreferencesStore _playbackPreferencesStore;
@@ -246,11 +250,15 @@ internal sealed class GenesisGuiNextApplicationState : IAsyncDisposable
 
     private GenesisGuiNextApplicationState(
         GenesisFavoriteChannelCollection favorites,
+        GenesisNgChannelCollection ngChannels,
+        GenesisChannelFilterCollection channelFilters,
         GenesisChannelNotificationSettings notifications,
         GenesisYellowPageConfiguration yellowPages,
         GenesisGuiNextPlaybackSettings playback,
         GenesisGuiNextConnectionSettings connection,
         IGenesisFavoriteChannelStore favoriteStore,
+        IGenesisNgChannelStore ngStore,
+        IGenesisChannelFilterStore filterStore,
         IGenesisChannelNotificationPreferenceStore notificationStore,
         IGenesisYellowPageConfigurationStore yellowPageStore,
         IGenesisGuiNextPlaybackPreferencesStore playbackPreferencesStore,
@@ -261,6 +269,8 @@ internal sealed class GenesisGuiNextApplicationState : IAsyncDisposable
     {
         AnnounceOwner = announceOwner ?? new();
         Favorites = favorites;
+        NgChannels = ngChannels;
+        ChannelFilters = channelFilters;
         Notifications = notifications;
         YellowPages = yellowPages;
         Playback = playback;
@@ -275,13 +285,17 @@ internal sealed class GenesisGuiNextApplicationState : IAsyncDisposable
         RelayActivation = new GenesisGuiNextRelayActivation(PublicChannels, envSmartRelay);
         ArgumentNullException.ThrowIfNull(recordingRuleRepository);
         _recordingRuleRepository = recordingRuleRepository;
-        Tabs = new(favorites, recordingRuleRepository);
+        Tabs = new(favorites, recordingRuleRepository, ngChannels: ngChannels, channelFilters: channelFilters);
         _favoriteStore = favoriteStore;
+        _ngStore = ngStore;
+        _filterStore = filterStore;
         _notificationStore = notificationStore;
         _yellowPageStore = yellowPageStore;
         _playbackPreferencesStore = playbackPreferencesStore;
         LoadFailures = loadFailures;
         Favorites.BindPersistence(TryPersistFavorites);
+        NgChannels.BindPersistence(TryPersistNgChannels);
+        ChannelFilters.BindPersistence(TryPersistChannelFilters);
         Notifications.BindPersistence(TryPersistNotifications);
         YellowPages.BindPersistence(TryPersistYellowPages);
         Playback.BindPersistence(TryPersistPlaybackPreferences);
@@ -317,6 +331,10 @@ internal sealed class GenesisGuiNextApplicationState : IAsyncDisposable
     }
 
     public GenesisFavoriteChannelCollection Favorites { get; }
+
+    public GenesisNgChannelCollection NgChannels { get; }
+
+    public GenesisChannelFilterCollection ChannelFilters { get; }
 
     public GenesisChannelNotificationSettings Notifications { get; }
 
@@ -469,6 +487,33 @@ internal sealed class GenesisGuiNextApplicationState : IAsyncDisposable
             cancellationToken,
             announceOwner: announceOwner);
 
+    internal static ValueTask<GenesisGuiNextApplicationState> LoadWithRecordingRuleRepositoryAndAnnounceOwnerAsync(
+        IGenesisFavoriteChannelStore favoriteStore,
+        IGenesisChannelNotificationPreferenceStore notificationStore,
+        IGenesisYellowPageConfigurationStore yellowPageStore,
+        IGenesisGuiNextPlaybackPreferencesStore playbackPreferencesStore,
+        IGenesisSystemNotificationSoundPlayer soundPlayer,
+        GenesisGuiNextPlaybackPreferencesSource? pathSource,
+        Func<GenesisRecordingRuleRepository> recordingRuleRepositoryFactory,
+        IGenesisGuiNextConnectionPreferencesStore connectionPreferencesStore,
+        PeerCast.Nova.Network.Publishing.PublishingAnnounceOwner? announceOwner,
+        IGenesisNgChannelStore? ngStore,
+        IGenesisChannelFilterStore? filterStore,
+        CancellationToken cancellationToken = default) =>
+        LoadCoreAsync(
+            favoriteStore,
+            notificationStore,
+            yellowPageStore,
+            playbackPreferencesStore,
+            soundPlayer,
+            pathSource,
+            (Func<GenesisRecordingRuleRepository>?)recordingRuleRepositoryFactory,
+            connectionPreferencesStore,
+            cancellationToken,
+            announceOwner: announceOwner,
+            ngStore: ngStore,
+            filterStore: filterStore);
+
     private static async ValueTask<GenesisGuiNextApplicationState> LoadCoreAsync(
         IGenesisFavoriteChannelStore favoriteStore,
         IGenesisChannelNotificationPreferenceStore notificationStore,
@@ -480,7 +525,9 @@ internal sealed class GenesisGuiNextApplicationState : IAsyncDisposable
         IGenesisGuiNextConnectionPreferencesStore connectionPreferencesStore,
         CancellationToken cancellationToken,
         Func<string, string?>? readEnvironment = null,
-        PeerCast.Nova.Network.Publishing.PublishingAnnounceOwner? announceOwner = null)
+        PeerCast.Nova.Network.Publishing.PublishingAnnounceOwner? announceOwner = null,
+        IGenesisNgChannelStore? ngStore = null,
+        IGenesisChannelFilterStore? filterStore = null)
     {
         ArgumentNullException.ThrowIfNull(favoriteStore);
         ArgumentNullException.ThrowIfNull(notificationStore);
@@ -488,6 +535,8 @@ internal sealed class GenesisGuiNextApplicationState : IAsyncDisposable
         ArgumentNullException.ThrowIfNull(playbackPreferencesStore);
         ArgumentNullException.ThrowIfNull(connectionPreferencesStore);
         ArgumentNullException.ThrowIfNull(soundPlayer);
+        ngStore ??= SystemGenesisGuiNextApplicationState.EmptyNgStore.Instance;
+        filterStore ??= SystemGenesisGuiNextApplicationState.EmptyFilterStore.Instance;
         cancellationToken.ThrowIfCancellationRequested();
 
         var loadFailures = GenesisGuiNextApplicationStateLoadFailure.None;
@@ -506,6 +555,40 @@ internal sealed class GenesisGuiNextApplicationState : IAsyncDisposable
             FileNovaLogger.Default.Log(LogLevel.Warning, "Failed to load favorite channels.", exception);
             loadFailures |= GenesisGuiNextApplicationStateLoadFailure.Favorites;
             loadedFavorites = Array.Empty<GenesisFavoriteChannel>();
+        }
+
+        IReadOnlyList<GenesisNgChannel> loadedNgChannels;
+        try
+        {
+            loadedNgChannels = await ngStore.LoadAsync(cancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception exception)
+        {
+            FileNovaLogger.Default.Log(LogLevel.Warning, "Failed to load NG channels.", exception);
+            loadFailures |= GenesisGuiNextApplicationStateLoadFailure.NgChannels;
+            loadedNgChannels = Array.Empty<GenesisNgChannel>();
+        }
+
+        IReadOnlyList<GenesisChannelFilterRule> loadedChannelFilters;
+        try
+        {
+            loadedChannelFilters = await filterStore.LoadAsync(cancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception exception)
+        {
+            FileNovaLogger.Default.Log(LogLevel.Warning, "Failed to load channel filters.", exception);
+            loadFailures |= GenesisGuiNextApplicationStateLoadFailure.ChannelFilters;
+            loadedChannelFilters = Array.Empty<GenesisChannelFilterRule>();
         }
 
         GenesisChannelNotificationPreferences loadedNotifications;
@@ -585,12 +668,16 @@ internal sealed class GenesisGuiNextApplicationState : IAsyncDisposable
         {
             return new(
                 new GenesisFavoriteChannelCollection(loadedFavorites),
+                new GenesisNgChannelCollection(loadedNgChannels),
+                new GenesisChannelFilterCollection(loadedChannelFilters),
                 new GenesisChannelNotificationSettings(loadedNotifications, soundPlayer),
                 loadedYellowPages,
                 new GenesisGuiNextPlaybackSettings(loadedPlaybackPreferences, pathSource),
                 new GenesisGuiNextConnectionSettings(loadedConnectionPreferences, connectionPreferencesStore,
                     (loadFailures & GenesisGuiNextApplicationStateLoadFailure.ConnectionPreferences) != 0),
                 favoriteStore,
+                ngStore,
+                filterStore,
                 notificationStore,
                 yellowPageStore,
                 playbackPreferencesStore,
@@ -643,6 +730,32 @@ internal sealed class GenesisGuiNextApplicationState : IAsyncDisposable
             {
                 // Persistence is auxiliary to finite application shutdown.
                 FileNovaLogger.Default.Log(LogLevel.Warning, "Failed to flush favorite channels on shutdown.", exception);
+            }
+        }
+
+        if (LoadedSuccessfully(GenesisGuiNextApplicationStateLoadFailure.NgChannels))
+        {
+            try
+            {
+                await _ngStore.SaveAsync(NgChannels.Snapshot, CancellationToken.None)
+                    .ConfigureAwait(false);
+            }
+            catch (Exception exception)
+            {
+                FileNovaLogger.Default.Log(LogLevel.Warning, "Failed to flush NG channels on shutdown.", exception);
+            }
+        }
+
+        if (LoadedSuccessfully(GenesisGuiNextApplicationStateLoadFailure.ChannelFilters))
+        {
+            try
+            {
+                await _filterStore.SaveAsync(ChannelFilters.Snapshot, CancellationToken.None)
+                    .ConfigureAwait(false);
+            }
+            catch (Exception exception)
+            {
+                FileNovaLogger.Default.Log(LogLevel.Warning, "Failed to flush channel filters on shutdown.", exception);
             }
         }
 
@@ -722,6 +835,44 @@ internal sealed class GenesisGuiNextApplicationState : IAsyncDisposable
         }
     }
 
+    private bool TryPersistNgChannels(
+        IReadOnlyList<GenesisNgChannel> ngChannels)
+    {
+        ArgumentNullException.ThrowIfNull(ngChannels);
+        try
+        {
+            _ngStore.SaveAsync(ngChannels, CancellationToken.None)
+                .AsTask()
+                .GetAwaiter()
+                .GetResult();
+            return true;
+        }
+        catch (Exception exception)
+        {
+            FileNovaLogger.Default.Log(LogLevel.Warning, "Failed to persist NG channels.", exception);
+            return false;
+        }
+    }
+
+    private bool TryPersistChannelFilters(
+        IReadOnlyList<GenesisChannelFilterRule> filters)
+    {
+        ArgumentNullException.ThrowIfNull(filters);
+        try
+        {
+            _filterStore.SaveAsync(filters, CancellationToken.None)
+                .AsTask()
+                .GetAwaiter()
+                .GetResult();
+            return true;
+        }
+        catch (Exception exception)
+        {
+            FileNovaLogger.Default.Log(LogLevel.Warning, "Failed to persist channel filters.", exception);
+            return false;
+        }
+    }
+
     private bool TryPersistNotifications(
         GenesisChannelNotificationPreferences preferences)
     {
@@ -789,6 +940,8 @@ internal static class SystemGenesisGuiNextApplicationState
 {
     internal const string ApplicationDirectoryName = PeerCast.Nova.Foundation.Configuration.NovaAppDataPaths.PrimaryDirectoryName;
     private const string FavoriteFileName = "favorites.json";
+    private const string NgChannelFileName = "ng-channels.json";
+    private const string ChannelFilterFileName = "channel-filters.json";
     private const string NotificationPreferenceFileName =
         "notification-preferences.json";
     private const string YellowPageConfigurationFileName = "yellow-pages.json";
@@ -844,6 +997,10 @@ internal static class SystemGenesisGuiNextApplicationState
                     new JsonGenesisGuiNextConnectionPreferencesStore(
                         Path.Combine(applicationDirectory, ConnectionPreferencesFileName)),
                     announceOwner,
+                    new JsonGenesisNgChannelStore(
+                        Path.Combine(applicationDirectory, NgChannelFileName)),
+                    new JsonGenesisChannelFilterStore(
+                        Path.Combine(applicationDirectory, ChannelFilterFileName)),
                     cancellationToken)
                 .ConfigureAwait(false);
         }
@@ -930,6 +1087,58 @@ internal static class SystemGenesisGuiNextApplicationState
             CancellationToken cancellationToken = default)
         {
             ArgumentNullException.ThrowIfNull(favorites);
+            cancellationToken.ThrowIfCancellationRequested();
+            return ValueTask.CompletedTask;
+        }
+    }
+
+    internal sealed class EmptyNgStore : IGenesisNgChannelStore
+    {
+        public static EmptyNgStore Instance { get; } = new();
+
+        private EmptyNgStore()
+        {
+        }
+
+        public ValueTask<IReadOnlyList<GenesisNgChannel>> LoadAsync(
+            CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return ValueTask.FromResult<IReadOnlyList<GenesisNgChannel>>(
+                Array.Empty<GenesisNgChannel>());
+        }
+
+        public ValueTask SaveAsync(
+            IReadOnlyList<GenesisNgChannel> ngChannels,
+            CancellationToken cancellationToken = default)
+        {
+            ArgumentNullException.ThrowIfNull(ngChannels);
+            cancellationToken.ThrowIfCancellationRequested();
+            return ValueTask.CompletedTask;
+        }
+    }
+
+    internal sealed class EmptyFilterStore : IGenesisChannelFilterStore
+    {
+        public static EmptyFilterStore Instance { get; } = new();
+
+        private EmptyFilterStore()
+        {
+        }
+
+        public ValueTask<IReadOnlyList<GenesisChannelFilterRule>> LoadAsync(
+            CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return ValueTask.FromResult<IReadOnlyList<GenesisChannelFilterRule>>(
+                Array.Empty<GenesisChannelFilterRule>());
+        }
+
+        public ValueTask SaveAsync(
+            IReadOnlyList<GenesisChannelFilterRule> filters,
+            CancellationToken cancellationToken = default)
+        {
+            ArgumentNullException.ThrowIfNull(filters);
             cancellationToken.ThrowIfCancellationRequested();
             return ValueTask.CompletedTask;
         }

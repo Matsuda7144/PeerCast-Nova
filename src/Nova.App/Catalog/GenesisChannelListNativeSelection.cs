@@ -87,6 +87,9 @@ internal static class GenesisChannelListRenderedChannels
     public static void AnchorRecordingRule(nint listView, Guid ruleId) =>
         SelectionKeysByListView[listView] = $"recording-rule:{ruleId:N}";
 
+    public static void AnchorChannelFilter(nint listView, Guid filterId) =>
+        SelectionKeysByListView[listView] = $"channel-filter:{filterId:N}";
+
     internal static int FindAnchoredRow(
         nint listView,
         IReadOnlyList<GenesisGuiNextNativeTabRow> rows)
@@ -139,6 +142,10 @@ internal static class GenesisChannelListRenderedChannels
         if (row.RecordingRule is { } rule)
         {
             return $"recording-rule:{rule.RuleId:N}";
+        }
+        if (row.ChannelFilter is { } filter)
+        {
+            return $"channel-filter:{filter.FilterId:N}";
         }
 
         if (row.ActiveRecording is { } recording)

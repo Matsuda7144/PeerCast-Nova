@@ -18,7 +18,9 @@ internal static class PeerCastIndexChannelCatalogParser
     private const int TrackArtistField = 10;
     private const int TrackAlbumField = 11;
     private const int TrackTitleField = 12;
+    private const int TrackContactUrlField = 13;
     private const int BroadcastTimeField = 15;
+    private const int StatusField = 16;
     private const int CommentField = 17;
     private const int MinimumFieldCount = 18;
     private const int ChannelIdCharacters = 32;
@@ -78,6 +80,7 @@ internal static class PeerCastIndexChannelCatalogParser
                 continue;
             }
 
+            var trackerIp = NormalizeOptionalText(fields[TrackerField]);
             channels.Add(new GenesisChannelItem(
                 name,
                 source,
@@ -90,6 +93,15 @@ internal static class PeerCastIndexChannelCatalogParser
                 channelId)
             {
                 ContactUrl = GenesisContactUrl.Normalize(Decode(fields[ContactUrlField])),
+                Genre = NormalizeOptionalText(fields[GenreField]),
+                Detail = NormalizeOptionalText(fields[DetailField]),
+                Comment = NormalizeOptionalText(fields[CommentField]),
+                TrackArtist = NormalizeOptionalText(fields[TrackArtistField]),
+                TrackTitle = NormalizeOptionalText(fields[TrackTitleField]),
+                TrackAlbum = NormalizeOptionalText(fields[TrackAlbumField]),
+                TrackContactUrl = GenesisContactUrl.Normalize(Decode(fields[TrackContactUrlField])),
+                Status = NormalizeOptionalText(fields[StatusField]),
+                TrackerIp = trackerIp,
             });
         }
 

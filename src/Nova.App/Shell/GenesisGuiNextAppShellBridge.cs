@@ -15,8 +15,15 @@ internal sealed partial class GenesisGuiNextAppShellBridge : IAsyncDisposable
     internal const int MinimumStatusTextWidth = 300;
     private const int NavigationControlIdBase = 1100;
     private const int RelayTreeNavigationControlId = 1142;
-    internal static int NavigationControlIdFor(int index) => index == (int)GenesisGuiNextTab.RelayTree ? RelayTreeNavigationControlId : NavigationControlIdBase + index;
-    internal static int NavigationIndexFor(int id) => id == RelayTreeNavigationControlId ? (int)GenesisGuiNextTab.RelayTree :
+    internal static int NavigationControlIdFor(int index) =>
+        index == (int)GenesisGuiNextTab.RelayTree ? RelayTreeNavigationControlId :
+        index == (int)GenesisGuiNextTab.Ng ? NgNavigationControlId :
+        index == (int)GenesisGuiNextTab.Filters ? FiltersNavigationControlId :
+        NavigationControlIdBase + index;
+    internal static int NavigationIndexFor(int id) =>
+        id == RelayTreeNavigationControlId ? (int)GenesisGuiNextTab.RelayTree :
+        id == NgNavigationControlId ? (int)GenesisGuiNextTab.Ng :
+        id == FiltersNavigationControlId ? (int)GenesisGuiNextTab.Filters :
         id >= NavigationControlIdBase && id < NavigationControlIdBase + 10 ? id - NavigationControlIdBase : -1;
     private const int FavoriteControlId = 1110;
     internal const int RefreshControlId = 1111;
@@ -391,25 +398,26 @@ internal sealed partial class GenesisGuiNextAppShellBridge : IAsyncDisposable
             return null;
         }
 
-        var navigationItems = GenesisGuiNextNavigationPresentation.ItemsFor(viewModel.UsesModernAppearance);
+        var navigationEntries = GenesisGuiNextNavigationPresentation.NavigationEntriesFor(viewModel.UsesModernAppearance);
         var navigationRowHeight = GenesisGuiNextNavigationPresentation.RowHeight(viewModel.UsesModernAppearance);
-        var navigationButtons = new nint[navigationItems.Count];
+        var navigationButtons = new nint[navigationEntries.Count];
         for (var index = 0; index < navigationButtons.Length; index++)
         {
+            var entry = navigationEntries[index];
             navigationButtons[index] = CreateWindowExW(
                 0,
                 "BUTTON",
-                navigationItems[index],
+                entry.Label,
                 WindowStyleChild |
                     WindowStyleVisible |
                     WindowStyleTabStop |
                     ButtonStyleOwnerDraw,
                 0,
-                NavigationItemTop + GenesisGuiNextNavigationPresentation.Row(index, viewModel.UsesModernAppearance) * navigationRowHeight,
+                NavigationItemTop + GenesisGuiNextNavigationPresentation.Row(entry.TabIndex, viewModel.UsesModernAppearance) * navigationRowHeight,
                 sidebarRectangle.Width,
                 navigationRowHeight - 2,
                 sidebar,
-                (nint)NavigationControlIdFor(index),
+                (nint)NavigationControlIdFor(entry.TabIndex),
                 instance,
                 0);
             if (navigationButtons[index] == 0)
@@ -425,7 +433,7 @@ internal sealed partial class GenesisGuiNextAppShellBridge : IAsyncDisposable
             ApplyDefaultFont(navigationButtons[index]);
             _ = EnableWindow(
                 navigationButtons[index],
-                GenesisGuiNextNavigationPresentation.IsImplemented(index));
+                GenesisGuiNextNavigationPresentation.IsImplemented(entry.TabIndex));
         }
 
         var playButton = CreatePlaybackButton(
@@ -880,11 +888,19 @@ internal sealed partial class GenesisGuiNextAppShellBridge : IAsyncDisposable
     internal static bool TryFocusSearchForOwner(nint owner) =>
         StatesByOwner.TryGetValue(owner, out var state) && state.FocusSearch();
 
+    internal static bool TryEditChannelFilterForListView(nint listView, Guid filterId) =>
+        StatesByListView.TryGetValue(listView, out var state) && state.EditChannelFilter(filterId);
+
+    internal static bool TryCreateFilterFromChannelForListView(nint listView, GenesisChannelItem channel, bool asNg = false) =>
+        StatesByListView.TryGetValue(listView, out var state) && state.CreateFilterFromChannel(channel, asNg);
+
     private static string AccessibleListTitle(GenesisGuiNextTab tab) =>
         tab switch
         {
             GenesisGuiNextTab.New => "新着チャンネル一覧",
             GenesisGuiNextTab.Favorites => "お気に入りチャンネル一覧",
+            GenesisGuiNextTab.Ng => "NGチャンネル一覧",
+            GenesisGuiNextTab.Filters => "チャンネルフィルタ一覧",
             GenesisGuiNextTab.Playing => "再生中チャンネル一覧",
             GenesisGuiNextTab.Recording => "録画一覧",
             GenesisGuiNextTab.Publishing => "配信設定",
@@ -1175,6 +1191,13 @@ internal sealed partial class GenesisGuiNextAppShellBridge : IAsyncDisposable
         private readonly nint _moveRuleUpButton;
         private readonly nint _moveRuleDownButton;
         private string _toggleRuleLabel = "有効化";
+        private readonly nint _createFilterButton;
+        private readonly nint _editFilterButton;
+        private readonly nint _toggleFilterButton;
+        private readonly nint _deleteFilterButton;
+        private readonly nint _moveFilterUpButton;
+        private readonly nint _moveFilterDownButton;
+        private string _toggleFilterLabel = "有効化";
         private readonly nint _detailsDescription;
         private readonly nint _detailsMetadata;
         private readonly nint _detailsIdentity;
@@ -1285,6 +1308,24 @@ internal sealed partial class GenesisGuiNextAppShellBridge : IAsyncDisposable
             ApplyDefaultFont(_deleteRuleButton);
             ApplyDefaultFont(_moveRuleUpButton);
             ApplyDefaultFont(_moveRuleDownButton);
+            _createFilterButton = CreateRecordingModeButton("新規", detailsPane,
+                CreateFilterControlId, RecordingToolbarLeft(0), GetModuleHandleW(null));
+            _editFilterButton = CreateRecordingModeButton("編集", detailsPane,
+                EditFilterControlId, RecordingToolbarLeft(1), GetModuleHandleW(null));
+            _toggleFilterButton = CreateRecordingModeButton("有効化", detailsPane,
+                ToggleFilterControlId, RecordingToolbarLeft(2), GetModuleHandleW(null));
+            _deleteFilterButton = CreateRecordingModeButton("削除", detailsPane,
+                DeleteFilterControlId, RecordingToolbarLeft(3), GetModuleHandleW(null));
+            _moveFilterUpButton = CreateRecordingModeButton("上へ", detailsPane,
+                MoveFilterUpControlId, RecordingToolbarLeft(4), GetModuleHandleW(null));
+            _moveFilterDownButton = CreateRecordingModeButton("下へ", detailsPane,
+                MoveFilterDownControlId, RecordingToolbarLeft(5), GetModuleHandleW(null));
+            ApplyDefaultFont(_createFilterButton);
+            ApplyDefaultFont(_editFilterButton);
+            ApplyDefaultFont(_toggleFilterButton);
+            ApplyDefaultFont(_deleteFilterButton);
+            ApplyDefaultFont(_moveFilterUpButton);
+            ApplyDefaultFont(_moveFilterDownButton);
             _detailsDescription = detailsDescription;
             _detailsMetadata = detailsMetadata;
             _detailsIdentity = detailsIdentity;
@@ -1579,6 +1620,46 @@ internal sealed partial class GenesisGuiNextAppShellBridge : IAsyncDisposable
                 return;
             }
 
+            if ((lParam == _createFilterButton && commandId == CreateFilterControlId) ||
+                (lParam == _editFilterButton && commandId == EditFilterControlId))
+            {
+                if (commandId == CreateFilterControlId)
+                {
+                    _ = CreateNewChannelFilter();
+                }
+                else
+                {
+                    var rowIndex = SendMessageW(_listView, ListViewMessageGetNextItem,
+                        nuint.MaxValue, (nint)ListViewNextItemSelected).ToInt32();
+                    if (GenesisChannelListRenderedChannels.FindRow(_listView, rowIndex)?.ChannelFilter is { } filterRow)
+                    {
+                        _ = EditChannelFilter(filterRow.FilterId);
+                    }
+                }
+                return;
+            }
+
+            if ((lParam == _toggleFilterButton && commandId == ToggleFilterControlId) ||
+                (lParam == _deleteFilterButton && commandId == DeleteFilterControlId) ||
+                (lParam == _moveFilterUpButton && commandId == MoveFilterUpControlId) ||
+                (lParam == _moveFilterDownButton && commandId == MoveFilterDownControlId))
+            {
+                var rowIndex = SendMessageW(_listView, ListViewMessageGetNextItem,
+                    nuint.MaxValue, (nint)ListViewNextItemSelected).ToInt32();
+                if (GenesisChannelListRenderedChannels.FindRow(_listView, rowIndex)?.ChannelFilter is { } filterRow)
+                {
+                    _ = commandId switch
+                    {
+                        DeleteFilterControlId => _tabs.RemoveFilter(filterRow.FilterId),
+                        MoveFilterUpControlId => _tabs.MoveFilterUp(filterRow.FilterId),
+                        MoveFilterDownControlId => _tabs.MoveFilterDown(filterRow.FilterId),
+                        _ => _tabs.ToggleFilterEnabled(filterRow.FilterId),
+                    };
+                    SynchronizeNativeSelection();
+                }
+                return;
+            }
+
             if (lParam == _favoriteButton && commandId == FavoriteControlId)
             {
                 var selectedRow = SendMessageW(
@@ -1743,6 +1824,21 @@ internal sealed partial class GenesisGuiNextAppShellBridge : IAsyncDisposable
             }
 
             if (IsOwnerDrawButton(drawItem.ControlType) &&
+                drawItem.ControlId is CreateFilterControlId or EditFilterControlId or ToggleFilterControlId or DeleteFilterControlId or MoveFilterUpControlId or MoveFilterDownControlId)
+            {
+                var label = drawItem.ControlId switch
+                {
+                    CreateFilterControlId => "新規",
+                    EditFilterControlId => "編集",
+                    ToggleFilterControlId => _toggleFilterLabel,
+                    MoveFilterUpControlId => "上へ",
+                    MoveFilterDownControlId => "下へ",
+                    _ => "削除",
+                };
+                return DrawRecordingModeButton(drawItem, label, false);
+            }
+
+            if (IsOwnerDrawButton(drawItem.ControlType) &&
                 drawItem.ControlId is DetailsRecordControlId or DetailsStopRecordingControlId)
             {
                 return DrawManualRecordingButton(drawItem);
@@ -1817,9 +1913,11 @@ internal sealed partial class GenesisGuiNextAppShellBridge : IAsyncDisposable
             DrawNavigationIcon(drawItem.DeviceContext, itemIndex, drawItem.ItemRectangle, disabled);
             labelRectangle.Left += Scale(38);
             labelRectangle.Right -= Scale(6);
+            var navLabel = GenesisGuiNextNavigationPresentation.NavigationEntriesFor(IsModern)
+                .FirstOrDefault(e => e.TabIndex == itemIndex).Label ?? string.Empty;
             _ = DrawTextW(
                 drawItem.DeviceContext,
-                GenesisGuiNextNavigationPresentation.ItemsFor(IsModern)[itemIndex],
+                navLabel,
                 -1,
                 ref labelRectangle,
                 DrawTextSingleLine |
@@ -2257,6 +2355,46 @@ internal sealed partial class GenesisGuiNextAppShellBridge : IAsyncDisposable
             return focused;
         }
 
+        internal bool CreateNewChannelFilter()
+        {
+            var initial = new GenesisChannelFilterRule(
+                Guid.NewGuid(),
+                string.Empty,
+                IsEnabled: true,
+                AddToFavorites: true,
+                BasicSearch: new GenesisChannelFilterTextCondition(string.Empty));
+            return GenesisChannelFilterEditorWindow.ShowModal(_owner, initial, rule =>
+            {
+                var saved = _tabs.AddFilter(rule, out var error);
+                return (saved, error);
+            });
+        }
+
+        internal bool EditChannelFilter(Guid filterId)
+        {
+            var existing = _tabs.FilterRules.FirstOrDefault(r => r.Id == filterId);
+            if (existing is null)
+            {
+                return false;
+            }
+
+            return GenesisChannelFilterEditorWindow.ShowModal(_owner, existing, rule =>
+            {
+                var saved = _tabs.UpdateFilter(rule, out var error);
+                return (saved, error);
+            });
+        }
+
+        internal bool CreateFilterFromChannel(GenesisChannelItem channel, bool asNg)
+        {
+            var draft = GenesisChannelFilterRule.CreateDraftFromChannel(channel, asNg);
+            return GenesisChannelFilterEditorWindow.ShowModal(_owner, draft, rule =>
+            {
+                var saved = _tabs.AddFilter(rule, out var error);
+                return (saved, error);
+            });
+        }
+
         public void SynchronizeFavoriteButtonPresentation()
         {
             if (Volatile.Read(ref _detached) != 0)
@@ -2333,6 +2471,7 @@ internal sealed partial class GenesisGuiNextAppShellBridge : IAsyncDisposable
 
             var isRecordingPage = _tabs.SelectedTab == GenesisGuiNextTab.Recording;
             var isRulesPage = IsRulesPageActive();
+            var isFiltersPage = _tabs.SelectedTab == GenesisGuiNextTab.Filters;
             var isLibraryPage = _tabs.IsRecordingLibraryPage;
             var isHistoryPage = _tabs.IsRecordingHistoryPage;
             var isLogPage = _tabs.SelectedTab == GenesisGuiNextTab.Logs;
@@ -2346,7 +2485,7 @@ internal sealed partial class GenesisGuiNextAppShellBridge : IAsyncDisposable
             _ = PresentEnabled(_publishingInterruptButton, isPublishingPage && _tabs.PublishingCommands.CanInterrupt);
             _ = PresentInvalidation(_publishingStartButton, 0, true);
             _ = PresentInvalidation(_publishingInterruptButton, 0, true);
-            var hideRecordingActions = isRulesPage || isLibraryPage || isHistoryPage || isLogPage || isPublishingPage;
+            var hideRecordingActions = isRulesPage || isFiltersPage || isLibraryPage || isHistoryPage || isLogPage || isPublishingPage;
             _allowAutomaticShown = row?.Suppression is not null;
             _ = PresentBounds(_detailsRecordButton, _detailsTextWidth + 20, 8,
                 _allowAutomaticShown ? DetailsRecordButtonWidth + DetailsRecordingButtonGap + DetailsStopRecordingButtonWidth : DetailsRecordButtonWidth,
@@ -2372,6 +2511,27 @@ internal sealed partial class GenesisGuiNextAppShellBridge : IAsyncDisposable
             _ = PresentInvalidation(_deleteRuleButton, 0, true);
             _ = PresentInvalidation(_moveRuleUpButton, 0, true);
             _ = PresentInvalidation(_moveRuleDownButton, 0, true);
+            var selectedFilterId = row?.ChannelFilter?.FilterId;
+            _ = PresentVisible(_createFilterButton, isFiltersPage ? ShowWindowShowNoActivate : ShowWindowHide);
+            _ = PresentVisible(_editFilterButton, isFiltersPage ? ShowWindowShowNoActivate : ShowWindowHide);
+            _ = PresentVisible(_toggleFilterButton, isFiltersPage ? ShowWindowShowNoActivate : ShowWindowHide);
+            _ = PresentVisible(_deleteFilterButton, isFiltersPage ? ShowWindowShowNoActivate : ShowWindowHide);
+            _ = PresentVisible(_moveFilterUpButton, isFiltersPage ? ShowWindowShowNoActivate : ShowWindowHide);
+            _ = PresentVisible(_moveFilterDownButton, isFiltersPage ? ShowWindowShowNoActivate : ShowWindowHide);
+            _ = PresentEnabled(_createFilterButton, isFiltersPage);
+            _ = PresentEnabled(_editFilterButton, isFiltersPage && selectedFilterId is not null);
+            _toggleFilterLabel = _tabs.FilterToggleLabel(selectedFilterId);
+            _ = PresentText(_toggleFilterButton, _toggleFilterLabel);
+            _ = PresentEnabled(_toggleFilterButton, isFiltersPage && selectedFilterId is not null);
+            _ = PresentEnabled(_deleteFilterButton, isFiltersPage && selectedFilterId is not null);
+            _ = PresentEnabled(_moveFilterUpButton, isFiltersPage && _tabs.CanMoveFilterUp(selectedFilterId));
+            _ = PresentEnabled(_moveFilterDownButton, isFiltersPage && _tabs.CanMoveFilterDown(selectedFilterId));
+            _ = PresentInvalidation(_createFilterButton, 0, true);
+            _ = PresentInvalidation(_editFilterButton, 0, true);
+            _ = PresentInvalidation(_toggleFilterButton, 0, true);
+            _ = PresentInvalidation(_deleteFilterButton, 0, true);
+            _ = PresentInvalidation(_moveFilterUpButton, 0, true);
+            _ = PresentInvalidation(_moveFilterDownButton, 0, true);
             _ = PresentVisible(
                 _activeRecordingsModeButton,
                 isRecordingPage ? ShowWindowShowNoActivate : ShowWindowHide);
@@ -2393,7 +2553,7 @@ internal sealed partial class GenesisGuiNextAppShellBridge : IAsyncDisposable
             foreach (var textControl in new[] { _detailsTitle, _detailsDescription, _detailsMetadata, _detailsIdentity })
                 _ = PresentVisible(textControl, isHistoryPage || isLogPage && UsesChannelCard && textControl == _detailsIdentity
                     ? ShowWindowHide : ShowWindowShowNoActivate);
-            MoveDetailsTextControls(isRecordingPage, isLibraryPage || isHistoryPage);
+            MoveDetailsTextControls(isRecordingPage || isFiltersPage, isLibraryPage || isHistoryPage);
             _ = PresentVisible(
                 _detailsRecordButton,
                 hideRecordingActions ? ShowWindowHide : ShowWindowShowNoActivate);
@@ -2408,7 +2568,7 @@ internal sealed partial class GenesisGuiNextAppShellBridge : IAsyncDisposable
                 hideRecordingActions || IsModern ? ShowWindowHide : ShowWindowShowNoActivate);
             _ = PresentVisible(
                 _detailsRecordingStatus,
-                !isLogPage && !isPublishingPage && IsRecordingStatusVisible(isRulesPage) ? ShowWindowShowNoActivate : ShowWindowHide);
+                !isLogPage && !isPublishingPage && !isFiltersPage && IsRecordingStatusVisible(isRulesPage) ? ShowWindowShowNoActivate : ShowWindowHide);
 
             _publishing.SynchronizeGuide(isPublishingPage);
             if (isPublishingPage)
@@ -2478,6 +2638,26 @@ internal sealed partial class GenesisGuiNextAppShellBridge : IAsyncDisposable
                 _ = PresentEnabled(_detailsStopRecordingButton, false);
                 _ = PresentEnabled(_detailsTimeshiftButton, false);
                 _ = PresentInvalidation(_detailsRecordingStatus, 0, true);
+                _ = PresentInvalidation(_detailsPane, 0, true);
+                return;
+            }
+
+            if (isFiltersPage)
+            {
+                var filterRow = row?.ChannelFilter;
+                _ = PresentText(_detailsTitle, filterRow is null ? "チャンネルフィルタ" : filterRow.Rule.Name);
+                _ = PresentText(_detailsDescription, filterRow is null ? _tabs.FilterStatusText : $"{filterRow.ActionSummary} · {filterRow.CriteriaSummary}");
+                _ = PresentText(_detailsMetadata, filterRow is null
+                    ? "お気に入り追加・NG（無視）・色分け・通知抑止を上から優先して適用します。"
+                    : $"状態: {(filterRow.Rule.IsEnabled ? "有効" : "無効")} / ソート対象: {(filterRow.Rule.IncludeInFilterSort ? "あり" : "なし")} / 通知抑止: {(filterRow.Rule.SuppressNotification ? "あり" : "なし")}");
+                _ = PresentText(_detailsIdentity, filterRow is null
+                    ? string.Empty
+                    : $"文字色: {filterRow.Rule.TextColorHex ?? "標準"} / 背景色: {filterRow.Rule.BackgroundColorHex ?? "標準"}");
+                _ = PresentText(_detailsRecordingStatus, string.Empty);
+                _ = PresentEnabled(_detailsCopyButton, false);
+                _ = PresentEnabled(_detailsRecordButton, false);
+                _ = PresentEnabled(_detailsStopRecordingButton, false);
+                _ = PresentEnabled(_detailsTimeshiftButton, false);
                 _ = PresentInvalidation(_detailsPane, 0, true);
                 return;
             }

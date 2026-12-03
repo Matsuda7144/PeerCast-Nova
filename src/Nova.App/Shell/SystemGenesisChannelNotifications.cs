@@ -36,7 +36,9 @@ internal static class SystemGenesisChannelNotificationRuntime
     internal static GenesisChannelNotificationRuntime Create(
         long windowToken,
         GenesisFavoriteChannelCollection favorites,
-        Func<GenesisChannelNotificationPreferences> preferencesProvider)
+        Func<GenesisChannelNotificationPreferences> preferencesProvider,
+        GenesisNgChannelCollection? ngChannels = null,
+        GenesisChannelFilterCollection? channelFilters = null)
     {
         ArgumentNullException.ThrowIfNull(favorites);
         ArgumentNullException.ThrowIfNull(preferencesProvider);
@@ -54,7 +56,9 @@ internal static class SystemGenesisChannelNotificationRuntime
             new GenesisChannelNotificationPublisher(
                 favorites,
                 preferencesProvider,
-                dispatcher),
+                dispatcher,
+                ngChannels,
+                channelFilters),
             presenter);
     }
 }

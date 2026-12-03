@@ -77,7 +77,8 @@ internal static class GenesisChannelDirectContextMenuDispatch
 
         return guiNextTabs.SelectedTab is GenesisGuiNextTab.Channels or
             GenesisGuiNextTab.New or
-            GenesisGuiNextTab.Favorites;
+            GenesisGuiNextTab.Favorites or
+            GenesisGuiNextTab.Ng;
     }
 }
 
@@ -343,7 +344,8 @@ internal sealed class GenesisChannelDirectContextMenuBridge : IAsyncDisposable
             if (_guiNextTabs is null ||
                 _guiNextTabs.SelectedTab == GenesisGuiNextTab.Channels ||
                 _guiNextTabs.SelectedTab == GenesisGuiNextTab.New ||
-                _guiNextTabs.SelectedTab == GenesisGuiNextTab.Favorites)
+                _guiNextTabs.SelectedTab == GenesisGuiNextTab.Favorites ||
+                _guiNextTabs.SelectedTab == GenesisGuiNextTab.Ng)
             {
                 _ = _interaction.SortChannelColumn(notification.Item);
             }
@@ -416,6 +418,13 @@ internal sealed class GenesisChannelDirectContextMenuBridge : IAsyncDisposable
                 return;
             }
 
+            if (registeredRow?.ChannelFilter is { } filterRow)
+            {
+                _ = SynchronizeSelection(rowIndex, registeredRow);
+                OpenChannelFilterMenu(filterRow, listViewRow: -1);
+                return;
+            }
+
             if (registeredRow?.RecordingRule is not null || registeredRow?.RecordingLibrary is not null || registeredRow?.RecordingHistory is not null || registeredRow?.Publishing is not null)
             {
                 return;
@@ -485,6 +494,12 @@ internal sealed class GenesisChannelDirectContextMenuBridge : IAsyncDisposable
                 return;
             }
 
+            if (row.ChannelFilter is { } filterRow)
+            {
+                OpenChannelFilterMenu(filterRow, resolvedTarget.Row);
+                return;
+            }
+
             if (_interaction.IsRecordingHistoryView || row.RecordingRule is not null || row.RecordingLibrary is not null || row.RecordingHistory is not null || row.Log is not null || row.Publishing is not null)
             {
                 return;
@@ -501,7 +516,11 @@ internal sealed class GenesisChannelDirectContextMenuBridge : IAsyncDisposable
                 GenesisChannelContextMenuFavoritePresentation.Resolve(
                     _guiNextTabs,
                     row),
-                actions);
+                actions,
+                GenesisChannelContextMenuNgPresentation.Resolve(
+                    _guiNextTabs,
+                    row),
+                row.IsInteractive);
             ProcessCommand(command, row, owner, actions);
         }
 
@@ -574,8 +593,56 @@ internal sealed class GenesisChannelDirectContextMenuBridge : IAsyncDisposable
                 GenesisChannelContextMenuFavoritePresentation.Resolve(
                     _guiNextTabs,
                     row),
-                actions);
+                actions,
+                GenesisChannelContextMenuNgPresentation.Resolve(
+                    _guiNextTabs,
+                    row),
+                row.IsInteractive);
             ProcessCommand(command, row, owner, actions);
+        }
+
+        private void OpenChannelFilterMenu(GenesisGuiNextChannelFilterRow filterRow, int listViewRow)
+        {
+            if (_guiNextTabs is null)
+            {
+                return;
+            }
+
+            var owner = ResolveOwner();
+            _ = SetForegroundWindow(owner);
+            var canMoveUp = _guiNextTabs.CanMoveFilterUp(filterRow.FilterId);
+            var canMoveDown = _guiNextTabs.CanMoveFilterDown(filterRow.FilterId);
+            var command = listViewRow >= 0
+                ? GenesisChannelContextMenuNative.ShowChannelFilterForRow(
+                    owner,
+                    _listView,
+                    listViewRow,
+                    filterRow.Rule.IsEnabled,
+                    canMoveUp,
+                    canMoveDown)
+                : GenesisChannelContextMenuNative.ShowChannelFilter(
+                    owner,
+                    filterRow.Rule.IsEnabled,
+                    canMoveUp,
+                    canMoveDown);
+            switch (command)
+            {
+                case GenesisChannelFilterContextMenuCommand.Edit:
+                    _ = GenesisGuiNextAppShellBridge.TryEditChannelFilterForListView(_listView, filterRow.FilterId);
+                    break;
+                case GenesisChannelFilterContextMenuCommand.ToggleEnabled:
+                    _ = _guiNextTabs.ToggleFilterEnabled(filterRow.FilterId);
+                    break;
+                case GenesisChannelFilterContextMenuCommand.MoveUp:
+                    _ = _guiNextTabs.MoveFilterUp(filterRow.FilterId);
+                    break;
+                case GenesisChannelFilterContextMenuCommand.MoveDown:
+                    _ = _guiNextTabs.MoveFilterDown(filterRow.FilterId);
+                    break;
+                case GenesisChannelFilterContextMenuCommand.Delete:
+                    _ = _guiNextTabs.RemoveFilter(filterRow.FilterId);
+                    break;
+            }
         }
 
         private nint ResolveOwner()
@@ -690,6 +757,26 @@ internal sealed class GenesisChannelDirectContextMenuBridge : IAsyncDisposable
                 _guiNextTabs is not null)
             {
                 _ = GenesisGuiNextFavoriteToggle.Apply(_guiNextTabs, row);
+            }
+            else if (command == GenesisChannelContextMenuCommand.ToggleNg &&
+                _guiNextTabs is not null)
+            {
+                if (_guiNextTabs.IsManualNg(row.DisplayChannel))
+                {
+                    _ = _guiNextTabs.RemoveNg(row.DisplayChannel);
+                }
+                else if (row.InteractiveChannel is { } ngTarget)
+                {
+                    _ = _guiNextTabs.AddNg(ngTarget);
+                }
+            }
+            else if (command == GenesisChannelContextMenuCommand.CreateFilterFromChannel &&
+                row.InteractiveChannel is { } filterTarget)
+            {
+                _ = GenesisGuiNextAppShellBridge.TryCreateFilterFromChannelForListView(
+                    _listView,
+                    filterTarget,
+                    _guiNextTabs?.SelectedTab == GenesisGuiNextTab.Ng);
             }
             else if (command == GenesisChannelContextMenuCommand.Refresh &&
                 _commandLanes.CanStartRefresh &&

@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace PeerCast.Nova.App;
 
 /// <summary>Mode-specific native schema. All transformations remain I/O-free.</summary>
@@ -10,7 +12,8 @@ internal static class GenesisGuiNextRecordingListPresentation
     public static IReadOnlyList<GenesisNativeListColumnPresentation> Columns(
         GenesisGuiNextTab tab, GenesisGuiNextRecordingPageMode mode) =>
         tab == GenesisGuiNextTab.Publishing ? GenesisGuiNextPublishingPresentation.Columns :
-        tab == GenesisGuiNextTab.Logs ? GenesisGuiNextLogProjection.Columns
+        tab == GenesisGuiNextTab.Logs ? GenesisGuiNextLogProjection.Columns :
+        tab == GenesisGuiNextTab.Filters ? GenesisChannelFiltersListPresentation.Columns
         : tab != GenesisGuiNextTab.Recording ? ChannelColumns : mode switch
         {
             GenesisGuiNextRecordingPageMode.History => GenesisRecordingHistoryListPresentation.Columns,
@@ -24,7 +27,8 @@ internal static class GenesisGuiNextRecordingListPresentation
 
     public static string[] Values(GenesisGuiNextNativeTabRow row) =>
         row.Publishing is { } publishing ? GenesisGuiNextPublishingPresentation.Values(publishing) :
-        row.Log is { } log ? GenesisGuiNextLogProjection.Values(log)
+        row.Log is { } log ? GenesisGuiNextLogProjection.Values(log) :
+        row.ChannelFilter is { } filter ? GenesisChannelFiltersListPresentation.CreateRowValues(filter)
         : row.RecordingHistory is { } history ? GenesisRecordingHistoryListPresentation.CreateRowValues(history)
         : row.RecordingLibrary is { } library ? GenesisRecordingLibraryListPresentation.CreateRowValues(library)
         : row.RecordingRule is { } rule ? GenesisRecordingRulesListPresentation.CreateRowValues(rule)
@@ -98,5 +102,32 @@ internal sealed class GenesisNativeColumnWidthMemory
         }
 
         return Array.AsReadOnly(adjusted);
+    }
+}
+
+internal static class GenesisChannelFiltersListPresentation
+{
+    public static IReadOnlyList<GenesisNativeListColumnPresentation> Columns { get; } =
+        Array.AsReadOnly(
+            new GenesisNativeListColumnPresentation[]
+            {
+                new("状態", 64, GenesisChannelColumnAlignment.Left),
+                new("フィルタ名", 200, GenesisChannelColumnAlignment.Left),
+                new("処理", 160, GenesisChannelColumnAlignment.Left),
+                new("優先順", 72, GenesisChannelColumnAlignment.Right),
+                new("条件概要", 640, GenesisChannelColumnAlignment.Left),
+            });
+
+    public static string[] CreateRowValues(GenesisGuiNextChannelFilterRow row)
+    {
+        ArgumentNullException.ThrowIfNull(row);
+        return
+        [
+            row.Rule.IsEnabled ? "有効" : "無効",
+            row.Rule.Name,
+            row.ActionSummary,
+            row.PersistedIndex.ToString(CultureInfo.InvariantCulture),
+            row.CriteriaSummary,
+        ];
     }
 }

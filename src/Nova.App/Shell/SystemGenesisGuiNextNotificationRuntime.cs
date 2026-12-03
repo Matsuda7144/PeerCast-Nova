@@ -17,7 +17,9 @@ internal static class SystemGenesisGuiNextNotificationRuntime
             () => SystemGenesisChannelNotificationRuntime.Create(
                 windowToken,
                 state.Favorites,
-                () => state.Notifications.Current));
+                () => state.Notifications.Current,
+                state.NgChannels,
+                state.ChannelFilters));
     }
 
     internal static GenesisChannelNotificationRuntime Create(

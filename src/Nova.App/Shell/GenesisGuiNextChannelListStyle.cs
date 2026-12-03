@@ -9,6 +9,7 @@ internal static class GenesisGuiNextChannelListStyle
 {
     internal static bool Applies(bool modern, GenesisGuiNextTab tab) => modern &&
         tab is GenesisGuiNextTab.Channels or GenesisGuiNextTab.New or GenesisGuiNextTab.Favorites or
+            GenesisGuiNextTab.Ng or GenesisGuiNextTab.Filters or
             GenesisGuiNextTab.Playing or GenesisGuiNextTab.Recording or GenesisGuiNextTab.Logs;
     internal static bool FrameApplies(bool modern, GenesisGuiNextTab tab) => Applies(modern, tab);
     internal const int RowHeight = 32;
@@ -106,13 +107,20 @@ internal sealed partial class GenesisGuiNextAppShellBridge
             // Subitem zero's BOUNDS covers the whole row; restrict it to the first column.
             if (draw.SubItem == 0) box.Right = box.Left + (int)SendMessageW(_listView, 0x101D, 0, 0);
             var selected = (int)draw.Draw.ItemSpec == _paintSelectedRow;
-            FillRectangle(draw.Draw.DeviceContext, box, GenesisGuiNextDesign.RowBackground(selected, (int)draw.Draw.ItemSpec == _hoverRow));
+            var hovered = (int)draw.Draw.ItemSpec == _hoverRow;
+            var renderedRow = GenesisChannelListRenderedChannels.FindRow(_listView, (int)draw.Draw.ItemSpec);
+            var rowBg = !selected && !hovered && renderedRow?.BackgroundColorRef is { } customBg
+                ? customBg
+                : GenesisGuiNextDesign.RowBackground(selected, hovered);
+            FillRectangle(draw.Draw.DeviceContext, box, rowBg);
             box.Left += Scale(10); box.Right -= Scale(10);
             var channelName = draw.SubItem == 0 && GenesisGuiNextRecordingListPresentation.UsesChannelColumns(columns);
             var numeric = columns[draw.SubItem].Alignment == GenesisChannelColumnAlignment.Right;
             var color = selected || channelName ? GenesisGuiNextDesign.Text : GenesisGuiNextDesign.SecondaryText;
-            if (!selected && _tabs.SelectedTab == GenesisGuiNextTab.Logs && draw.SubItem == 1 &&
-                GenesisChannelListRenderedChannels.FindRow(_listView, (int)draw.Draw.ItemSpec)?.Log is { Kind: not GenesisGuiNextLogKind.Information } log)
+            if (!selected && renderedRow?.TextColorRef is { } customText)
+                color = customText;
+            else if (!selected && _tabs.SelectedTab == GenesisGuiNextTab.Logs && draw.SubItem == 1 &&
+                renderedRow?.Log is { Kind: not GenesisGuiNextLogKind.Information } log)
                 color = GenesisGuiNextLogProjection.TextColor(log.Kind);
             DrawCardLabel(draw.Draw.DeviceContext, box, values[draw.SubItem],
                 color, channelName ? _channelNameFont?.Handle ?? 0 : _visualFont?.Handle ?? 0, _listView,

@@ -60,6 +60,23 @@ internal static class GenesisChannelSearchFilter
                 .ToArray());
     }
 
+    public static IReadOnlyList<GenesisNgChannelProjectionEntry> ApplyNg(
+        IReadOnlyList<GenesisNgChannelProjectionEntry> ngChannels,
+        string? query)
+    {
+        ArgumentNullException.ThrowIfNull(ngChannels);
+        var terms = ParseTerms(query);
+        if (terms.Length == 0)
+        {
+            return Array.AsReadOnly(ngChannels.ToArray());
+        }
+
+        return Array.AsReadOnly(
+            ngChannels
+                .Where(ng => MatchesAll(ng, terms))
+                .ToArray());
+    }
+
     private static ParsedTerm[] ParseTerms(string? query)
     {
         var rawTerms = (query ?? string.Empty).Split(
@@ -131,6 +148,22 @@ internal static class GenesisChannelSearchFilter
         return true;
     }
 
+    private static bool MatchesAll(
+        GenesisNgChannelProjectionEntry ng,
+        ParsedTerm[] terms)
+    {
+        foreach (var term in terms)
+        {
+            var matched = Matches(ng, term.Text);
+            if (term.Excluded ? matched : !matched)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     private static bool Matches(GenesisChannelItem channel, string term) =>
         Contains(channel.Name, term) ||
         Contains(channel.Description, term) ||
@@ -155,6 +188,17 @@ internal static class GenesisChannelSearchFilter
         Contains(favorite.Favorite.LastKnownYellowPage, term) ||
         Contains(favorite.Favorite.LastKnownSource, term) ||
         Contains(favorite.Favorite.ChannelId, term);
+
+    private static bool Matches(
+        GenesisNgChannelProjectionEntry ng,
+        string term) =>
+        ng.CurrentChannel is { } currentChannel && Matches(currentChannel, term) ||
+        Contains(ng.NgChannel.Name, term) ||
+        Contains(ng.NgChannel.Description, term) ||
+        Contains(ng.NgChannel.Type, term) ||
+        Contains(ng.NgChannel.LastKnownYellowPage, term) ||
+        Contains(ng.NgChannel.LastKnownSource, term) ||
+        Contains(ng.NgChannel.ChannelId, term);
 
     private static bool Contains(string? value, string term) =>
         value?.Contains(term, StringComparison.OrdinalIgnoreCase) == true;

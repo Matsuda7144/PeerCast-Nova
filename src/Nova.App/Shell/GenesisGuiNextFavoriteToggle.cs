@@ -31,7 +31,7 @@ internal static class GenesisGuiNextFavoriteToggle
             return Publish(tabs, GenesisGuiNextFavoriteToggleResult.Unavailable);
         }
 
-        if (tabs.IsFavorite(row.DisplayChannel))
+        if (tabs.IsManualFavorite(row.DisplayChannel))
         {
             if (tabs.RemoveFavorite(row.DisplayChannel))
             {

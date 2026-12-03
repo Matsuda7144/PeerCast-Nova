@@ -31,9 +31,11 @@ internal sealed partial class GenesisGuiNextAppShellBridge
             var labelRectangle = drawItem.ItemRectangle;
             labelRectangle.Left += 16;
             labelRectangle.Right -= 4;
+            var label = GenesisGuiNextNavigationPresentation.NavigationEntriesFor(false)
+                .FirstOrDefault(e => e.TabIndex == itemIndex).Label ?? string.Empty;
             _ = DrawTextW(
                 drawItem.DeviceContext,
-                GenesisGuiNextNavigationPresentation.Items[itemIndex],
+                label,
                 -1,
                 ref labelRectangle,
                 DrawTextSingleLine |
@@ -110,6 +112,22 @@ internal sealed partial class GenesisGuiNextAppShellBridge
                     var colorOffset = Marshal.OffsetOf<Win32ListViewCustomDraw>(nameof(Win32ListViewCustomDraw.TextColor)).ToInt32();
                     Marshal.WriteInt32(notificationPointer, colorOffset, GenesisGuiNextLogProjection.TextColor(log.Kind));
                     result = (nint)0x00000002; // CDRF_NEWFONT, apply row COLORREF.
+                }
+                else if (draw.ItemSpec <= int.MaxValue &&
+                    GenesisChannelListRenderedChannels.FindRow(_listView, (int)draw.ItemSpec) is { } renderedRow &&
+                    (renderedRow.TextColorRef is not null || renderedRow.BackgroundColorRef is not null))
+                {
+                    if (renderedRow.TextColorRef is { } textColor)
+                    {
+                        var colorOffset = Marshal.OffsetOf<Win32ListViewCustomDraw>(nameof(Win32ListViewCustomDraw.TextColor)).ToInt32();
+                        Marshal.WriteInt32(notificationPointer, colorOffset, textColor);
+                    }
+                    if (renderedRow.BackgroundColorRef is { } bgColor)
+                    {
+                        var bgOffset = Marshal.OffsetOf<Win32ListViewCustomDraw>(nameof(Win32ListViewCustomDraw.TextBackgroundColor)).ToInt32();
+                        Marshal.WriteInt32(notificationPointer, bgOffset, bgColor);
+                    }
+                    result = (nint)0x00000002;
                 }
                 if ((draw.ItemState & CustomDrawStateSelected) != 0)
                 {

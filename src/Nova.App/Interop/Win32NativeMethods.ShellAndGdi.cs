@@ -255,6 +255,24 @@ internal static partial class Win32NativeMethods
     [return: MarshalAs(UnmanagedType.Bool)]
     internal static extern bool GetOpenFileNameW(ref GenesisGuiNextPlaybackSettingsWindow.OpenFileName openFileName);
 
+    [DllImport("comdlg32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool ChooseColorW(ref Win32ChooseColor chooseColor);
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    internal struct Win32ChooseColor
+    {
+        public uint StructSize;
+        public nint Owner;
+        public nint Instance;
+        public int ResultColor;
+        public nint CustomColors;
+        public uint Flags;
+        public nint CustData;
+        public nint Hook;
+        public string? TemplateName;
+    }
+
     [DllImport("comdlg32.dll", ExactSpelling = true)]
     internal static extern uint CommDlgExtendedError();
 

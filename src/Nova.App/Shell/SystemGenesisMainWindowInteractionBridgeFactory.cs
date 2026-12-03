@@ -71,14 +71,20 @@ internal sealed class SystemGenesisMainWindowInteractionBridgeFactory :
         var visibleKeys = guiNextTabs.VisibleChannels
             .Select(static channel => GenesisChannelIdentity.GetStableKey(channel))
             .ToHashSet(StringComparer.Ordinal);
+        var filtered = channels
+            .Where(channel => visibleKeys.Contains(
+                GenesisChannelIdentity.GetStableKey(channel)))
+            .ToArray();
+        var ordered = GenesisChannelListOrdering.Apply(
+            filtered,
+            sort: null,
+            ch => guiNextTabs.EvaluateChannelFilter(ch).FilterSortRank);
         var rows = new List<GenesisGuiNextNativeTabRow>(
-            guiNextTabs.VisibleChannels.Count + guiNextTabs.VisibleNotices.Count);
+            ordered.Count + guiNextTabs.VisibleNotices.Count);
         rows.AddRange(
             GenesisGuiNextNativeTabProjection.CreateLiveChannels(
-                channels
-                    .Where(channel => visibleKeys.Contains(
-                        GenesisChannelIdentity.GetStableKey(channel)))
-                    .ToArray()));
+                ordered,
+                guiNextTabs));
         rows.AddRange(
             GenesisGuiNextNativeTabProjection.CreateNoticeRows(guiNextTabs.VisibleNotices));
         return Array.AsReadOnly(rows.ToArray());
@@ -86,11 +92,15 @@ internal sealed class SystemGenesisMainWindowInteractionBridgeFactory :
 
     internal static IReadOnlyList<GenesisGuiNextNativeTabRow> CreateNewRowsForNativeList(
         IReadOnlyList<GenesisChannelItem> visibleNewChannels,
-        GenesisChannelSort? sort)
+        GenesisChannelSort? sort,
+        GenesisGuiNextTabsViewModel? guiNextTabs = null)
     {
         ArgumentNullException.ThrowIfNull(visibleNewChannels);
-        return GenesisGuiNextNativeTabProjection.CreateLiveChannels(
-            GenesisChannelListOrdering.Apply(visibleNewChannels, sort));
+        var ordered = GenesisChannelListOrdering.Apply(
+            visibleNewChannels,
+            sort,
+            guiNextTabs is null ? null : ch => guiNextTabs.EvaluateChannelFilter(ch).FilterSortRank);
+        return GenesisGuiNextNativeTabProjection.CreateLiveChannels(ordered, guiNextTabs);
     }
 
     internal static IReadOnlyList<GenesisGuiNextNativeTabRow> CreateFavoriteRowsForNativeList(
@@ -101,6 +111,21 @@ internal sealed class SystemGenesisMainWindowInteractionBridgeFactory :
         var rows = GenesisGuiNextNativeTabProjection.Create(
             guiNextTabs,
             GenesisGuiNextTab.Favorites);
+        return GenesisChannelListOrdering.Apply(
+            rows,
+            static row => row.DisplayChannel,
+            sort,
+            ch => guiNextTabs.EvaluateChannelFilter(ch).FilterSortRank);
+    }
+
+    internal static IReadOnlyList<GenesisGuiNextNativeTabRow> CreateNgRowsForNativeList(
+        GenesisGuiNextTabsViewModel guiNextTabs,
+        GenesisChannelSort? sort)
+    {
+        ArgumentNullException.ThrowIfNull(guiNextTabs);
+        var rows = GenesisGuiNextNativeTabProjection.Create(
+            guiNextTabs,
+            GenesisGuiNextTab.Ng);
         return GenesisChannelListOrdering.Apply(
             rows,
             static row => row.DisplayChannel,
@@ -362,6 +387,7 @@ internal sealed class SystemGenesisMainWindowInteractionBridgeFactory :
         private GenesisGuiNextNativeRowRebuildIdentity? _renderedRowIdentity;
         private object? _renderedChannelFilterRows;
         private object? _renderedNoticeFilterRows;
+        private object? _renderedFilterEvaluations;
         private GenesisChannelSort? _renderedChannelSort;
         private IReadOnlyList<GenesisNativeListColumnPresentation>? _renderedColumns =
             GenesisGuiNextRecordingListPresentation.Columns(GenesisGuiNextTab.Channels,
@@ -504,7 +530,8 @@ internal sealed class SystemGenesisMainWindowInteractionBridgeFactory :
                 if (_guiNextTabs is null ||
                     _guiNextTabs.SelectedTab is GenesisGuiNextTab.Channels or
                         GenesisGuiNextTab.New or
-                        GenesisGuiNextTab.Favorites)
+                        GenesisGuiNextTab.Favorites or
+                        GenesisGuiNextTab.Ng)
                 {
                     var notification = Marshal.PtrToStructure<Win32ListViewNotify>(lParam);
                     _ = _interaction.SortChannelColumn(notification.SubItem);
@@ -532,6 +559,14 @@ internal sealed class SystemGenesisMainWindowInteractionBridgeFactory :
             // NMITEMACTIVATE shares this prefix with NMLISTVIEW. iItem is the
             // actual double-click hit (-1 for blank space), not the selected row.
             var activation = Marshal.PtrToStructure<Win32ListViewNotify>(lParam);
+            if (_guiNextTabs?.SelectedTab == GenesisGuiNextTab.Filters &&
+                activation.Item >= 0 &&
+                activation.Item < _renderedRows.Count &&
+                _renderedRows[activation.Item].ChannelFilter is { } filterRow)
+            {
+                _ = GenesisGuiNextAppShellBridge.TryEditChannelFilterForListView(_channelList, filterRow.FilterId);
+                return;
+            }
             _pendingCommand = ObserveActivationAsync(GenesisChannelListActivation.ActivateAsync(
                 code, activation.Item, _renderedRows, _interaction,
                 _pendingCommand.IsCompleted && Volatile.Read(ref _selectionChangesSuppressed) == 0));
@@ -563,12 +598,15 @@ internal sealed class SystemGenesisMainWindowInteractionBridgeFactory :
             var noticeFilterRows = selectedTab == GenesisGuiNextTab.Channels
                 ? _guiNextTabs?.VisibleNotices
                 : null;
+            var filterEvaluations = _guiNextTabs?.FilterEvaluations;
             var channelsFilterChanged =
-                selectedTab == GenesisGuiNextTab.Channels &&
-                (!ReferenceEquals(_renderedChannelFilterRows, channelFilterRows) ||
-                    !ReferenceEquals(_renderedNoticeFilterRows, noticeFilterRows));
+                (selectedTab == GenesisGuiNextTab.Channels &&
+                 (!ReferenceEquals(_renderedChannelFilterRows, channelFilterRows) ||
+                  !ReferenceEquals(_renderedNoticeFilterRows, noticeFilterRows))) ||
+                (selectedTab is GenesisGuiNextTab.Channels or GenesisGuiNextTab.New or GenesisGuiNextTab.Favorites or GenesisGuiNextTab.Ng &&
+                 !ReferenceEquals(_renderedFilterEvaluations, filterEvaluations));
             var sortChanged =
-                selectedTab is GenesisGuiNextTab.New or GenesisGuiNextTab.Favorites &&
+                selectedTab is GenesisGuiNextTab.New or GenesisGuiNextTab.Favorites or GenesisGuiNextTab.Ng &&
                 !Equals(_renderedChannelSort, _viewModel.ChannelSort);
             if (rowIdentity.RequiresRebuild(_renderedRowIdentity) || channelsFilterChanged || sortChanged)
             {
@@ -589,11 +627,18 @@ internal sealed class SystemGenesisMainWindowInteractionBridgeFactory :
                 {
                     rows = CreateNewRowsForNativeList(
                         _guiNextTabs.VisibleNewChannels,
-                        _viewModel.ChannelSort);
+                        _viewModel.ChannelSort,
+                        _guiNextTabs);
                 }
                 else if (selectedTab == GenesisGuiNextTab.Favorites)
                 {
                     rows = CreateFavoriteRowsForNativeList(
+                        _guiNextTabs,
+                        _viewModel.ChannelSort);
+                }
+                else if (selectedTab == GenesisGuiNextTab.Ng)
+                {
+                    rows = CreateNgRowsForNativeList(
                         _guiNextTabs,
                         _viewModel.ChannelSort);
                 }
@@ -666,6 +711,7 @@ internal sealed class SystemGenesisMainWindowInteractionBridgeFactory :
                         _renderedRowIdentity = rowsReplaced ? rowIdentity : null;
                         _renderedChannelFilterRows = channelFilterRows;
                         _renderedNoticeFilterRows = noticeFilterRows;
+                        _renderedFilterEvaluations = filterEvaluations;
                         _renderedChannelSort = rowsReplaced ? _viewModel.ChannelSort : null;
                         _renderedRows = rowsReplaced
                             ? rows
@@ -676,6 +722,12 @@ internal sealed class SystemGenesisMainWindowInteractionBridgeFactory :
                         {
                             GenesisChannelListRenderedChannels.AnchorRecordingRule(_channelList, ruleId);
                             _guiNextTabs.ClearRecordingRuleSelectionAfterSave();
+                        }
+                        if (_guiNextTabs is { FilterSelectionAfterSave: { } filterId } &&
+                            selectedTab == GenesisGuiNextTab.Filters)
+                        {
+                            GenesisChannelListRenderedChannels.AnchorChannelFilter(_channelList, filterId);
+                            _guiNextTabs.ClearFilterSelectionAfterSave();
                         }
                         GenesisChannelListRenderedChannels.SetRows(
                             _channelList,
@@ -731,6 +783,8 @@ internal sealed class SystemGenesisMainWindowInteractionBridgeFactory :
             {
                 GenesisGuiNextTab.New => _guiNextTabs.VisibleNewChannels,
                 GenesisGuiNextTab.Favorites => _guiNextTabs.VisibleFavoriteChannels,
+                GenesisGuiNextTab.Ng => _guiNextTabs.VisibleNgChannels,
+                GenesisGuiNextTab.Filters => _guiNextTabs.FilterRows,
                 GenesisGuiNextTab.Playing => _guiNextTabs.Playing,
                 GenesisGuiNextTab.Publishing => _guiNextTabs.PublishingRows,
                 GenesisGuiNextTab.Logs => _guiNextTabs.LogRows,

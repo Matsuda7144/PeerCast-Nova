@@ -24,6 +24,8 @@ internal sealed class NovaValidationProfilePaths
     internal string Root { get; }
     internal string Settings => Resolve("settings", "settings.json");
     internal string Favorites => Resolve("preferences", "favorites.json");
+    internal string NgChannels => Resolve("preferences", "ng-channels.json");
+    internal string ChannelFilters => Resolve("preferences", "channel-filters.json");
     internal string Notifications => Resolve("preferences", "notification-preferences.json");
     internal string YellowPages => Resolve("preferences", "yellow-pages.json");
     internal string Playback => Resolve("preferences", "playback-preferences.json");
@@ -58,7 +60,7 @@ internal sealed class NovaValidationProfilePaths
     {
         Check(Root);
         foreach (var directory in Directories) _ = Resolve(directory);
-        foreach (var path in new[] { Settings, Favorites, Notifications, YellowPages, Playback, Connection, History, Rules })
+        foreach (var path in new[] { Settings, Favorites, NgChannels, ChannelFilters, Notifications, YellowPages, Playback, Connection, History, Rules })
             Check(path);
         Check(History + ".lock");
         _ = Resolve(Marker);

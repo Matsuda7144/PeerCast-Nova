@@ -164,18 +164,24 @@ internal sealed class GenesisChannelNotificationPublisher :
     IGenesisChannelPresenceNotificationPublisher
 {
     private readonly GenesisFavoriteChannelCollection _favorites;
+    private readonly GenesisNgChannelCollection? _ngChannels;
+    private readonly GenesisChannelFilterCollection? _channelFilters;
     private readonly Func<GenesisChannelNotificationPreferences> _preferencesProvider;
     private readonly GenesisChannelNotificationDispatcher _dispatcher;
 
     public GenesisChannelNotificationPublisher(
         GenesisFavoriteChannelCollection favorites,
         Func<GenesisChannelNotificationPreferences> preferencesProvider,
-        GenesisChannelNotificationDispatcher dispatcher)
+        GenesisChannelNotificationDispatcher dispatcher,
+        GenesisNgChannelCollection? ngChannels = null,
+        GenesisChannelFilterCollection? channelFilters = null)
     {
         ArgumentNullException.ThrowIfNull(favorites);
         ArgumentNullException.ThrowIfNull(preferencesProvider);
         ArgumentNullException.ThrowIfNull(dispatcher);
         _favorites = favorites;
+        _ngChannels = ngChannels;
+        _channelFilters = channelFilters;
         _preferencesProvider = preferencesProvider;
         _dispatcher = dispatcher;
     }
@@ -191,7 +197,9 @@ internal sealed class GenesisChannelNotificationPublisher :
         var notifications = GenesisChannelNotificationProjection.Create(
             presence,
             _favorites.Snapshot,
-            preferences);
+            preferences,
+            _ngChannels?.Snapshot,
+            _channelFilters?.Snapshot);
 
         var playedSoundInGeneration = false;
         foreach (var notification in notifications)
