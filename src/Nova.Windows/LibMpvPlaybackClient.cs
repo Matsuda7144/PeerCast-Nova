@@ -22,6 +22,7 @@ internal interface ILibMpvPlaybackClient : IDisposable
         LoadFile(streamUrl, container, windowId, initialAudio, lowLatency);
     void SetVolume(int volume);
     void SetMuted(bool muted);
+    bool SetLoudnessNormalization(LibMpvLoudnessNormalizationMode mode) => false;
     void SetPaused(bool paused);
     void SetSpeed(double speed);
     void Reload() { }
@@ -60,6 +61,8 @@ internal sealed class LibMpvPlaybackClient : ILibMpvPlaybackClient
     private const uint ClientApiMajor = 2;
     private const ulong LoadFileReply = 1;
     private const ulong ReloadFileReply = 2;
+    private const ulong LoudnessNormalizationReply = 3;
+    internal const string LoudnessNormalizationFilterLabel = "nova_loudnorm";
     internal const int EndFileStop = 2;
     internal const int EndFileQuit = 3;
     internal const int EndFileError = 4;
@@ -282,6 +285,75 @@ internal sealed class LibMpvPlaybackClient : ILibMpvPlaybackClient
 
             int value = muted ? 1 : 0;
             _ = _setPropertyFlagAsync(_client, 0, "mute", FormatFlag, ref value);
+        }
+    }
+
+    internal static string? GetLoudnessNormalizationFilterSpec(LibMpvLoudnessNormalizationMode mode) => mode switch
+    {
+        LibMpvLoudnessNormalizationMode.Standard => $"@{LoudnessNormalizationFilterLabel}:lavfi=[dynaudnorm=f=150:g=15:p=0.9:m=10:s=12]",
+        LibMpvLoudnessNormalizationMode.Strong => $"@{LoudnessNormalizationFilterLabel}:lavfi=[dynaudnorm=f=100:g=11:p=0.85:m=15:s=20]",
+        _ => null,
+    };
+
+    internal static IReadOnlyList<string[]> BuildLoudnessNormalizationCommands(LibMpvLoudnessNormalizationMode mode)
+    {
+        string[] removeCommand = ["af", "remove", $"@{LoudnessNormalizationFilterLabel}"];
+        var spec = GetLoudnessNormalizationFilterSpec(mode);
+        return spec is null
+            ? [removeCommand]
+            : [removeCommand, ["af", "add", spec]];
+    }
+
+    internal static string FormatLoudnessNormalizationModeLabel(LibMpvLoudnessNormalizationMode mode) => mode switch
+    {
+        LibMpvLoudnessNormalizationMode.Standard => "標準",
+        LibMpvLoudnessNormalizationMode.Strong => "強め",
+        _ => "オフ",
+    };
+
+    /// <summary>リアルタイム音量自動調整（ラウドネス正規化）を切り替える。</summary>
+    public bool SetLoudnessNormalization(LibMpvLoudnessNormalizationMode mode)
+    {
+        var commands = BuildLoudnessNormalizationCommands(mode);
+        lock (_clientGate)
+        {
+            if (_disposed || !_initialized)
+            {
+                return false;
+            }
+
+            var allSucceeded = true;
+            foreach (var commandArgs in commands)
+            {
+                var replyUserdata = commandArgs.Length >= 2 && string.Equals(commandArgs[1], "add", StringComparison.Ordinal)
+                    ? LoudnessNormalizationReply
+                    : 0;
+                var arguments = new nint[commandArgs.Length + 1];
+                try
+                {
+                    for (var i = 0; i < commandArgs.Length; i++)
+                    {
+                        arguments[i] = Marshal.StringToCoTaskMemUTF8(commandArgs[i]);
+                    }
+
+                    if (_command(_client, replyUserdata, arguments) < 0)
+                    {
+                        allSucceeded = false;
+                    }
+                }
+                finally
+                {
+                    for (var i = commandArgs.Length - 1; i >= 0; i--)
+                    {
+                        if (arguments[i] != 0)
+                        {
+                            Marshal.FreeCoTaskMem(arguments[i]);
+                        }
+                    }
+                }
+            }
+
+            return allSucceeded;
         }
     }
 
@@ -786,6 +858,12 @@ internal sealed class LibMpvPlaybackClient : ILibMpvPlaybackClient
                             _pendingReloadEndFiles--;
                         }
                     }
+                }
+                break;
+            case EventId.CommandReply when notification.ReplyUserdata == LoudnessNormalizationReply:
+                if (notification.Error < 0)
+                {
+                    ShowOsdText("音量自動調整: この libmpv では利用できません", 2500);
                 }
                 break;
             case EventId.EndFile:

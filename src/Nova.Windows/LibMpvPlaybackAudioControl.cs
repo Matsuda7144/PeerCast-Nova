@@ -2,6 +2,13 @@ using System.Globalization;
 
 namespace PeerCast.Nova.Windows;
 
+internal enum LibMpvLoudnessNormalizationMode
+{
+    Off = 0,
+    Standard = 1,
+    Strong = 2,
+}
+
 internal readonly record struct LibMpvPlaybackAudioState(int Volume, bool Muted)
 {
     public const int MinVolume = 0;

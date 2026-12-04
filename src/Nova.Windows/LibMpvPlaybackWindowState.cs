@@ -15,19 +15,175 @@ internal sealed record LibMpvPlaybackWindowState(
     LibMpvRightWheelAction RightWheelAction = LibMpvRightWheelAction.WindowScale,
     LibMpvMouseGestureAction MiddleClickAction = LibMpvMouseGestureAction.ToggleMute,
     Dictionary<string, string>? MouseGestureBindings = null,
-    bool BbsCommentOverlayEnabled = true)
+    bool BbsCommentOverlayEnabled = true,
+    bool PerChannelVolumeEnabled = true,
+    LibMpvLoudnessNormalizationMode LoudnessNormalization = LibMpvLoudnessNormalizationMode.Off,
+    Dictionary<string, int>? ChannelVolumes = null)
 {
     public const int MinVideoWidth = 160;
     public const int MinVideoHeight = 90;
     public const int MaxVideoWidth = 7680;
     public const int MaxVideoHeight = 4320;
     public const int DefaultSnapDistance = 12;
+    public const int MaxChannelVolumeEntries = 256;
+    public const int MaxChannelVolumeKeyLength = 200;
 
     public static int[] ScalePresets { get; } = [25, 50, 75, 100, 125, 150, 200];
 
     public static LibMpvPlaybackWindowState Default { get; } = new();
 
     public LibMpvPlaybackAudioState AudioState => new LibMpvPlaybackAudioState(Volume, Muted).Normalized();
+
+    public int RememberedChannelVolumeCount => ChannelVolumes?.Count ?? 0;
+
+    public static string? NormalizeChannelVolumeKey(string? channelName)
+    {
+        if (string.IsNullOrWhiteSpace(channelName))
+        {
+            return null;
+        }
+
+        var trimmed = channelName.Trim();
+        if (trimmed.Length == 0 || trimmed.Length > MaxChannelVolumeKeyLength)
+        {
+            return null;
+        }
+
+        foreach (var ch in trimmed)
+        {
+            if (char.IsControl(ch))
+            {
+                return null;
+            }
+        }
+
+        return trimmed.ToLowerInvariant();
+    }
+
+    public static Dictionary<string, int>? NormalizeChannelVolumes(IReadOnlyDictionary<string, int>? volumes)
+    {
+        if (volumes is null || volumes.Count == 0)
+        {
+            return null;
+        }
+
+        var normalized = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (var (rawKey, rawValue) in volumes)
+        {
+            var key = NormalizeChannelVolumeKey(rawKey);
+            if (key is null)
+            {
+                continue;
+            }
+
+            normalized.Remove(key);
+            normalized.Add(key, LibMpvPlaybackAudioState.ClampVolume(rawValue));
+        }
+
+        if (normalized.Count == 0)
+        {
+            return null;
+        }
+
+        if (normalized.Count > MaxChannelVolumeEntries)
+        {
+            var removeCount = normalized.Count - MaxChannelVolumeEntries;
+            var keysToRemove = normalized.Keys.Take(removeCount).ToArray();
+            foreach (var key in keysToRemove)
+            {
+                normalized.Remove(key);
+            }
+        }
+
+        return normalized;
+    }
+
+    public bool TryGetChannelVolume(string? channelName, out int volume)
+    {
+        var key = NormalizeChannelVolumeKey(channelName);
+        if (key is not null &&
+            ChannelVolumes is { Count: > 0 } volumes &&
+            volumes.TryGetValue(key, out var stored))
+        {
+            volume = LibMpvPlaybackAudioState.ClampVolume(stored);
+            return true;
+        }
+
+        volume = 0;
+        return false;
+    }
+
+    public LibMpvPlaybackAudioState ResolveInitialAudioState(string? channelName, out bool restoredFromChannelMemory)
+    {
+        if (PerChannelVolumeEnabled && TryGetChannelVolume(channelName, out var channelVolume))
+        {
+            restoredFromChannelMemory = true;
+            return new LibMpvPlaybackAudioState(channelVolume, AudioState.Muted).Normalized();
+        }
+
+        restoredFromChannelMemory = false;
+        return AudioState;
+    }
+
+    public LibMpvPlaybackWindowState WithChannelVolume(string? channelName, int volume)
+    {
+        var key = NormalizeChannelVolumeKey(channelName);
+        if (key is null)
+        {
+            return this;
+        }
+
+        var next = new Dictionary<string, int>(StringComparer.Ordinal);
+        if (ChannelVolumes is { Count: > 0 } existing)
+        {
+            foreach (var (existingKey, existingValue) in existing)
+            {
+                if (string.Equals(existingKey, key, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                next.Add(existingKey, existingValue);
+            }
+        }
+
+        next.Add(key, LibMpvPlaybackAudioState.ClampVolume(volume));
+        if (next.Count > MaxChannelVolumeEntries)
+        {
+            var trimCount = next.Count - MaxChannelVolumeEntries;
+            var trimmed = new Dictionary<string, int>(MaxChannelVolumeEntries, StringComparer.Ordinal);
+            var index = 0;
+            foreach (var (k, v) in next)
+            {
+                if (index++ < trimCount)
+                {
+                    continue;
+                }
+
+                trimmed.Add(k, v);
+            }
+
+            next = trimmed;
+        }
+
+        return this with { ChannelVolumes = next };
+    }
+
+    public LibMpvPlaybackWindowState WithoutChannelVolume(string? channelName)
+    {
+        var key = NormalizeChannelVolumeKey(channelName);
+        if (key is null || ChannelVolumes is null || !ChannelVolumes.ContainsKey(key))
+        {
+            return this;
+        }
+
+        var next = new Dictionary<string, int>(ChannelVolumes, StringComparer.Ordinal);
+        next.Remove(key);
+        return this with { ChannelVolumes = next.Count == 0 ? null : next };
+    }
+
+    public LibMpvPlaybackWindowState WithoutAllChannelVolumes() =>
+        ChannelVolumes is null or { Count: 0 } ? this : this with { ChannelVolumes = null };
 
     public LibMpvPlaybackWindowState Normalized() => this with
     {
@@ -41,6 +197,10 @@ internal sealed record LibMpvPlaybackWindowState(
             ? MiddleClickAction
             : LibMpvMouseGestureAction.ToggleMute,
         MouseGestureBindings = LibMpvMouseGestureCatalog.NormalizeOverrides(MouseGestureBindings),
+        LoudnessNormalization = Enum.IsDefined(LoudnessNormalization)
+            ? LoudnessNormalization
+            : LibMpvLoudnessNormalizationMode.Off,
+        ChannelVolumes = NormalizeChannelVolumes(ChannelVolumes),
     };
 
     public bool Equals(LibMpvPlaybackWindowState? other)
@@ -69,7 +229,10 @@ internal sealed record LibMpvPlaybackWindowState(
                RightWheelAction == other.RightWheelAction &&
                MiddleClickAction == other.MiddleClickAction &&
                AreBindingsEqual(MouseGestureBindings, other.MouseGestureBindings) &&
-               BbsCommentOverlayEnabled == other.BbsCommentOverlayEnabled;
+               BbsCommentOverlayEnabled == other.BbsCommentOverlayEnabled &&
+               PerChannelVolumeEnabled == other.PerChannelVolumeEnabled &&
+               LoudnessNormalization == other.LoudnessNormalization &&
+               AreChannelVolumesEqual(ChannelVolumes, other.ChannelVolumes);
     }
 
     public override int GetHashCode()
@@ -89,6 +252,8 @@ internal sealed record LibMpvPlaybackWindowState(
         hash.Add(RightWheelAction);
         hash.Add(MiddleClickAction);
         hash.Add(BbsCommentOverlayEnabled);
+        hash.Add(PerChannelVolumeEnabled);
+        hash.Add(LoudnessNormalization);
         if (MouseGestureBindings is not null)
         {
             foreach (var pair in MouseGestureBindings.OrderBy(static entry => entry.Key, StringComparer.Ordinal))
@@ -98,7 +263,41 @@ internal sealed record LibMpvPlaybackWindowState(
             }
         }
 
+        if (ChannelVolumes is not null)
+        {
+            foreach (var pair in ChannelVolumes.OrderBy(static entry => entry.Key, StringComparer.Ordinal))
+            {
+                hash.Add(pair.Key, StringComparer.Ordinal);
+                hash.Add(pair.Value);
+            }
+        }
+
         return hash.ToHashCode();
+    }
+
+    private static bool AreChannelVolumesEqual(
+        Dictionary<string, int>? left,
+        Dictionary<string, int>? right)
+    {
+        if (ReferenceEquals(left, right))
+        {
+            return true;
+        }
+
+        if (left is null || right is null || left.Count != right.Count)
+        {
+            return false;
+        }
+
+        foreach (var (key, value) in left)
+        {
+            if (!right.TryGetValue(key, out var otherValue) || value != otherValue)
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private static bool AreBindingsEqual(

@@ -9,9 +9,12 @@ internal interface ILibMpvPlaybackWindow : IAsyncDisposable
 {
     uint WindowId { get; }
     LibMpvPlaybackAudioState AudioState { get; }
+    LibMpvLoudnessNormalizationMode LoudnessNormalization => LibMpvLoudnessNormalizationMode.Off;
+    bool RestoredChannelVolume => false;
     PlaybackBbsSession? BbsSession => null;
     bool BbsCommentOverlayEnabled => true;
     event Action<LibMpvPlaybackAudioState>? AudioStateChanged;
+    event Action<LibMpvLoudnessNormalizationMode>? LoudnessNormalizationChanged { add { } remove { } }
     event Action? ScreenshotRequested { add { } remove { } }
     event Action<bool>? PauseChanged { add { } remove { } }
     event Action<double>? SpeedChanged { add { } remove { } }
@@ -264,21 +267,26 @@ internal sealed class LibMpvPlaybackPlayerLauncher : IDailyPlaybackPlayerLaunche
             ? new PlaybackBbsSession(bbsTarget!)
             : null;
         var initialWindowState = windowStateStore?.Current;
+        var initialResolvedAudio = initialWindowState?.ResolveInitialAudioState(source.ChannelName, out _) ?? initialAudio;
         var host = new LibMpvPlaybackWindowHost(new()
         {
             Title = title,
+            ChannelName = source.ChannelName,
             StatusLabel = statusLabel,
             ContactUrl = GenesisContactUrl.Normalize(source.ContactUrl),
             VideoWidth = initialWindowState?.VideoWidth ?? 960,
             VideoHeight = initialWindowState?.VideoHeight ?? 540,
-            InitialAudioState = initialWindowState?.AudioState ?? initialAudio,
+            InitialAudioState = initialResolvedAudio,
             InitialWindowState = initialWindowState,
             BbsSession = bbsSession,
             IsTimeshift = source.IsTimeshift || source.IsLocalRecordedFile,
         });
+        Action<Func<LibMpvPlaybackWindowState, LibMpvPlaybackWindowState>>? applyWindowStateMutation = null;
         if (windowStateStore is not null)
         {
-            host.WindowStateChanged += windowStateStore.Update;
+            applyWindowStateMutation = mutation => _ = windowStateStore.Update(mutation);
+            host.WindowStateMutationRequested += applyWindowStateMutation;
+            host.RememberedChannelVolumeCountProvider = () => windowStateStore.Current.RememberedChannelVolumeCount;
         }
 
         try
@@ -291,14 +299,16 @@ internal sealed class LibMpvPlaybackPlayerLauncher : IDailyPlaybackPlayerLaunche
             }
 
             bbsSession?.Start();
-            return new PlaybackWindow(host, windowId, bbsSession, windowStateStore);
+            return new PlaybackWindow(host, windowId, bbsSession, windowStateStore, applyWindowStateMutation);
         }
         catch
         {
-            if (windowStateStore is not null)
+            if (applyWindowStateMutation is not null)
             {
-                host.WindowStateChanged -= windowStateStore.Update;
+                host.WindowStateMutationRequested -= applyWindowStateMutation;
             }
+
+            host.RememberedChannelVolumeCountProvider = null;
 
             await host.DisposeAsync().ConfigureAwait(false);
             if (bbsSession is not null)
@@ -315,18 +325,22 @@ internal sealed class LibMpvPlaybackPlayerLauncher : IDailyPlaybackPlayerLaunche
         private readonly LibMpvPlaybackWindowHost _host;
         private readonly PlaybackBbsSession? _bbsSession;
         private readonly LibMpvPlaybackWindowStateStore? _windowStateStore;
+        private readonly Action<Func<LibMpvPlaybackWindowState, LibMpvPlaybackWindowState>>? _applyWindowStateMutation;
 
         public PlaybackWindow(
             LibMpvPlaybackWindowHost host,
             uint windowId,
             PlaybackBbsSession? bbsSession,
-            LibMpvPlaybackWindowStateStore? windowStateStore)
+            LibMpvPlaybackWindowStateStore? windowStateStore,
+            Action<Func<LibMpvPlaybackWindowState, LibMpvPlaybackWindowState>>? applyWindowStateMutation = null)
         {
             _host = host;
             _bbsSession = bbsSession;
             _windowStateStore = windowStateStore;
+            _applyWindowStateMutation = applyWindowStateMutation;
             WindowId = windowId;
             _host.AudioStateChanged += OnAudioStateChanged;
+            _host.LoudnessNormalizationChanged += OnLoudnessNormalizationChanged;
             _host.ScreenshotRequested += OnScreenshotRequested;
             _host.PauseChanged += OnPauseChanged;
             _host.SpeedChanged += OnSpeedChanged;
@@ -342,9 +356,12 @@ internal sealed class LibMpvPlaybackPlayerLauncher : IDailyPlaybackPlayerLaunche
 
         public uint WindowId { get; }
         public LibMpvPlaybackAudioState AudioState => _host.AudioState;
+        public LibMpvLoudnessNormalizationMode LoudnessNormalization => _host.LoudnessNormalization;
+        public bool RestoredChannelVolume => _host.RestoredChannelVolume;
         public PlaybackBbsSession? BbsSession => _bbsSession;
         public bool BbsCommentOverlayEnabled => _host.BbsCommentOverlayEnabled;
         public event Action<LibMpvPlaybackAudioState>? AudioStateChanged;
+        public event Action<LibMpvLoudnessNormalizationMode>? LoudnessNormalizationChanged;
         public event Action? ScreenshotRequested;
         public event Action<bool>? PauseChanged;
         public event Action<double>? SpeedChanged;
@@ -378,6 +395,7 @@ internal sealed class LibMpvPlaybackPlayerLauncher : IDailyPlaybackPlayerLaunche
         public async ValueTask DisposeAsync()
         {
             _host.AudioStateChanged -= OnAudioStateChanged;
+            _host.LoudnessNormalizationChanged -= OnLoudnessNormalizationChanged;
             _host.ScreenshotRequested -= OnScreenshotRequested;
             _host.PauseChanged -= OnPauseChanged;
             _host.SpeedChanged -= OnSpeedChanged;
@@ -390,10 +408,22 @@ internal sealed class LibMpvPlaybackPlayerLauncher : IDailyPlaybackPlayerLaunche
             _host.VideoAdjustmentChanged -= OnVideoAdjustmentChanged;
             _host.OsdMessageRequested -= OnOsdMessageRequested;
             _host.AudioDevicesProvider = null;
+            _host.RememberedChannelVolumeCountProvider = null;
+            if (_applyWindowStateMutation is not null)
+            {
+                _host.WindowStateMutationRequested -= _applyWindowStateMutation;
+            }
+
             if (_windowStateStore is not null)
             {
-                _host.WindowStateChanged -= _windowStateStore.Update;
-                _windowStateStore.Update(_host.WindowState);
+                var last = _host.WindowState;
+                _ = _windowStateStore.Update(s => s with
+                {
+                    Left = last.Left,
+                    Top = last.Top,
+                    VideoWidth = last.VideoWidth,
+                    VideoHeight = last.VideoHeight,
+                });
             }
 
             await _host.DisposeAsync().ConfigureAwait(false);
@@ -405,6 +435,9 @@ internal sealed class LibMpvPlaybackPlayerLauncher : IDailyPlaybackPlayerLaunche
 
         private void OnAudioStateChanged(LibMpvPlaybackAudioState state) =>
             AudioStateChanged?.Invoke(state);
+
+        private void OnLoudnessNormalizationChanged(LibMpvLoudnessNormalizationMode mode) =>
+            LoudnessNormalizationChanged?.Invoke(mode);
 
         private void OnScreenshotRequested() =>
             ScreenshotRequested?.Invoke();
@@ -549,6 +582,17 @@ internal sealed class LibMpvPlaybackPlayerLauncher : IDailyPlaybackPlayerLaunche
                 _audioStore.Update(normalized);
                 client.SetVolume(normalized.Volume);
                 client.SetMuted(normalized.Muted);
+            }
+
+            void OnLoudnessNormalizationChanged(LibMpvLoudnessNormalizationMode mode)
+            {
+                var applied = client.SetLoudnessNormalization(mode);
+                var label = LibMpvPlaybackClient.FormatLoudnessNormalizationModeLabel(mode);
+                client.ShowOsdText(
+                    applied || mode == LibMpvLoudnessNormalizationMode.Off
+                        ? $"音量自動調整: {label}"
+                        : "音量自動調整: この libmpv では利用できません",
+                    1500);
             }
 
             void OnBbsNewPostsReceived(IReadOnlyList<BbsPost> posts)
@@ -743,6 +787,7 @@ internal sealed class LibMpvPlaybackPlayerLauncher : IDailyPlaybackPlayerLaunche
 
             window.AudioDevicesProvider = () => (client.GetAudioDevices(), client.GetCurrentAudioDevice());
             window.AudioStateChanged += OnAudioStateChanged;
+            window.LoudnessNormalizationChanged += OnLoudnessNormalizationChanged;
             window.ScreenshotRequested += OnScreenshotRequested;
             window.PauseChanged += OnPauseChanged;
             window.SpeedChanged += OnSpeedChanged;
@@ -794,6 +839,14 @@ internal sealed class LibMpvPlaybackPlayerLauncher : IDailyPlaybackPlayerLaunche
                     OnAudioStateChanged(currentAudio);
                 }
 
+                var initialLoudnessMode = window.LoudnessNormalization;
+                if (initialLoudnessMode != LibMpvLoudnessNormalizationMode.Off)
+                {
+                    _ = client.SetLoudnessNormalization(initialLoudnessMode);
+                }
+
+                var showedRestoredChannelVolumeOsd = false;
+
                 // Unregister and join any in-flight wakeup before releasing the mpv handle.
                 using var wakeup = _stop.Token.UnsafeRegister(
                     static state => ((ILibMpvPlaybackClient)state!).Wakeup(), client);
@@ -806,6 +859,12 @@ internal sealed class LibMpvPlaybackPlayerLauncher : IDailyPlaybackPlayerLaunche
                     }
                     if (notification == LibMpvPlaybackEvent.FileLoaded)
                     {
+                        if (!showedRestoredChannelVolumeOsd && window.RestoredChannelVolume)
+                        {
+                            showedRestoredChannelVolumeOsd = true;
+                            client.ShowOsdText($"チャンネル音量を復元: {window.AudioState.Normalized().FormatVolumeLabel()}", 1500);
+                        }
+
                         _fileLoaded.TrySetResult();
                     }
                 }
@@ -838,6 +897,7 @@ internal sealed class LibMpvPlaybackPlayerLauncher : IDailyPlaybackPlayerLaunche
                 window.SpeedChanged -= OnSpeedChanged;
                 window.PauseChanged -= OnPauseChanged;
                 window.ScreenshotRequested -= OnScreenshotRequested;
+                window.LoudnessNormalizationChanged -= OnLoudnessNormalizationChanged;
                 window.AudioStateChanged -= OnAudioStateChanged;
             }
         }
