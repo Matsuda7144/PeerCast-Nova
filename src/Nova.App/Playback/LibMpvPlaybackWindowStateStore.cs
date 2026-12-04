@@ -64,6 +64,32 @@ internal sealed class LibMpvPlaybackWindowStateStore
         SaveCore(path, normalized);
     }
 
+    public LibMpvPlaybackWindowState Update(Func<LibMpvPlaybackWindowState, LibMpvPlaybackWindowState> updater)
+    {
+        ArgumentNullException.ThrowIfNull(updater);
+        LibMpvPlaybackWindowState updated;
+        string? path;
+        lock (_sync)
+        {
+            var next = updater(_current).Normalized();
+            if (next == _current)
+            {
+                return _current;
+            }
+
+            _current = next;
+            updated = next;
+            path = _filePath;
+        }
+
+        if (!string.IsNullOrWhiteSpace(path))
+        {
+            SaveCore(path, updated);
+        }
+
+        return updated;
+    }
+
     private static LibMpvPlaybackWindowState LoadCore(string? filePath)
     {
         if (string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath))

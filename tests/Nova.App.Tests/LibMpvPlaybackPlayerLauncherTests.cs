@@ -923,6 +923,194 @@ public sealed class LibMpvPlaybackPlayerLauncherTests
         Assert.Contains(client.OsdMessages, message => message.Text == "音声出力: 自動選択");
     }
 
+    [Fact]
+    public void ChannelVolumeMemoryNormalizesResolvesClampsEnforcesLimitAndResets()
+    {
+        Assert.Equal("test ch", LibMpvPlaybackWindowState.NormalizeChannelVolumeKey("  TeSt Ch  "));
+        Assert.Null(LibMpvPlaybackWindowState.NormalizeChannelVolumeKey(null));
+        Assert.Null(LibMpvPlaybackWindowState.NormalizeChannelVolumeKey("   "));
+        Assert.Null(LibMpvPlaybackWindowState.NormalizeChannelVolumeKey("ch\n1"));
+        Assert.Null(LibMpvPlaybackWindowState.NormalizeChannelVolumeKey(new string('a', LibMpvPlaybackWindowState.MaxChannelVolumeKeyLength + 1)));
+
+        var state = LibMpvPlaybackWindowState.Default with { Volume = 80, Muted = true };
+        state = state.WithChannelVolume("  Alpha Ch ", 150);
+        Assert.True(state.TryGetChannelVolume("alpha ch", out var alphaVol));
+        Assert.Equal(100, alphaVol);
+
+        var resolved = state.ResolveInitialAudioState("ALPHA CH", out var restored);
+        Assert.True(restored);
+        Assert.Equal(new LibMpvPlaybackAudioState(100, Muted: true), resolved);
+
+        var unknownResolved = state.ResolveInitialAudioState("Unknown Ch", out var unknownRestored);
+        Assert.False(unknownRestored);
+        Assert.Equal(new LibMpvPlaybackAudioState(80, Muted: true), unknownResolved);
+
+        var disabledResolved = (state with { PerChannelVolumeEnabled = false }).ResolveInitialAudioState("alpha ch", out var disabledRestored);
+        Assert.False(disabledRestored);
+        Assert.Equal(new LibMpvPlaybackAudioState(80, Muted: true), disabledResolved);
+
+        // LRU 上限（256件）と再更新による順序維持
+        var lruState = LibMpvPlaybackWindowState.Default;
+        for (var i = 0; i < LibMpvPlaybackWindowState.MaxChannelVolumeEntries; i++)
+        {
+            lruState = lruState.WithChannelVolume($"ch-{i}", 50);
+        }
+
+        // ch-0 を再更新して最新化し、ch-new を追加すると ch-1 が追い出される
+        lruState = lruState.WithChannelVolume("ch-0", 65);
+        lruState = lruState.WithChannelVolume("ch-new", 70);
+        Assert.Equal(LibMpvPlaybackWindowState.MaxChannelVolumeEntries, lruState.RememberedChannelVolumeCount);
+        Assert.True(lruState.TryGetChannelVolume("ch-0", out var ch0Vol));
+        Assert.Equal(65, ch0Vol);
+        Assert.False(lruState.TryGetChannelVolume("ch-1", out _));
+        Assert.True(lruState.TryGetChannelVolume("ch-new", out var chNewVol));
+        Assert.Equal(70, chNewVol);
+
+        // 単体解除と全消去
+        var afterSingleRemove = lruState.WithoutChannelVolume("CH-0");
+        Assert.False(afterSingleRemove.TryGetChannelVolume("ch-0", out _));
+        Assert.Equal(LibMpvPlaybackWindowState.MaxChannelVolumeEntries - 1, afterSingleRemove.RememberedChannelVolumeCount);
+
+        var cleared = afterSingleRemove.WithoutAllChannelVolumes();
+        Assert.Null(cleared.ChannelVolumes);
+        Assert.Equal(0, cleared.RememberedChannelVolumeCount);
+
+        // Equals と GetHashCode の一貫性
+        var eq1 = LibMpvPlaybackWindowState.Default.WithChannelVolume("A", 30).WithChannelVolume("B", 40);
+        var eq2 = LibMpvPlaybackWindowState.Default.WithChannelVolume("b", 40).WithChannelVolume("a", 30);
+        Assert.Equal(eq1, eq2);
+        Assert.Equal(eq1.GetHashCode(), eq2.GetHashCode());
+    }
+
+    [Fact]
+    public void WindowStateStorePersistsAudioEnhancementsSupportsLegacyJsonAndMergesConcurrentChannelUpdates()
+    {
+        var tempDir = Directory.CreateTempSubdirectory("nova-chvol-");
+        try
+        {
+            var path = Path.Combine(tempDir.FullName, "embedded-player-window.json");
+            var store = new LibMpvPlaybackWindowStateStore(path);
+            store.Update(s => s
+                .WithChannelVolume("Channel A", 35)
+                with
+            {
+                PerChannelVolumeEnabled = false,
+                LoudnessNormalization = LibMpvLoudnessNormalizationMode.Strong,
+            });
+            store.Update(s => s.WithChannelVolume("Channel B", 75));
+
+            var reloaded = new LibMpvPlaybackWindowStateStore(path);
+            Assert.False(reloaded.Current.PerChannelVolumeEnabled);
+            Assert.Equal(LibMpvLoudnessNormalizationMode.Strong, reloaded.Current.LoudnessNormalization);
+            Assert.True(reloaded.Current.TryGetChannelVolume("channel a", out var volA));
+            Assert.Equal(35, volA);
+            Assert.True(reloaded.Current.TryGetChannelVolume("channel b", out var volB));
+            Assert.Equal(75, volB);
+
+            // 旧形式 JSON では既定値（記憶有効・自動調整オフ・マップ null）になること
+            File.WriteAllText(path, """{"VideoWidth":800,"VideoHeight":450,"Volume":65}""");
+            var legacy = new LibMpvPlaybackWindowStateStore(path);
+            Assert.True(legacy.Current.PerChannelVolumeEnabled);
+            Assert.Equal(LibMpvLoudnessNormalizationMode.Off, legacy.Current.LoudnessNormalization);
+            Assert.Null(legacy.Current.ChannelVolumes);
+            Assert.Equal(65, legacy.Current.Volume);
+        }
+        finally
+        {
+            tempDir.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public void LoudnessNormalizationFilterSpecCommandsLabelsAndStatusBadgeAreValid()
+    {
+        Assert.Null(LibMpvPlaybackClient.GetLoudnessNormalizationFilterSpec(LibMpvLoudnessNormalizationMode.Off));
+        var standardSpec = LibMpvPlaybackClient.GetLoudnessNormalizationFilterSpec(LibMpvLoudnessNormalizationMode.Standard);
+        var strongSpec = LibMpvPlaybackClient.GetLoudnessNormalizationFilterSpec(LibMpvLoudnessNormalizationMode.Strong);
+
+        Assert.NotNull(standardSpec);
+        Assert.NotNull(strongSpec);
+        Assert.StartsWith($"@{LibMpvPlaybackClient.LoudnessNormalizationFilterLabel}:lavfi=[dynaudnorm=", standardSpec, StringComparison.Ordinal);
+        Assert.StartsWith($"@{LibMpvPlaybackClient.LoudnessNormalizationFilterLabel}:lavfi=[dynaudnorm=", strongSpec, StringComparison.Ordinal);
+        Assert.Contains(":g=15:", standardSpec, StringComparison.Ordinal);
+        Assert.Contains(":g=11:", strongSpec, StringComparison.Ordinal);
+
+        var offCmds = LibMpvPlaybackClient.BuildLoudnessNormalizationCommands(LibMpvLoudnessNormalizationMode.Off);
+        Assert.Single(offCmds);
+        Assert.Equal(["af", "remove", $"@{LibMpvPlaybackClient.LoudnessNormalizationFilterLabel}"], offCmds[0]);
+
+        var stdCmds = LibMpvPlaybackClient.BuildLoudnessNormalizationCommands(LibMpvLoudnessNormalizationMode.Standard);
+        Assert.Equal(2, stdCmds.Count);
+        Assert.Equal(["af", "remove", $"@{LibMpvPlaybackClient.LoudnessNormalizationFilterLabel}"], stdCmds[0]);
+        Assert.Equal(["af", "add", standardSpec], stdCmds[1]);
+
+        Assert.Equal("オフ", LibMpvPlaybackClient.FormatLoudnessNormalizationModeLabel(LibMpvLoudnessNormalizationMode.Off));
+        Assert.Equal("標準", LibMpvPlaybackClient.FormatLoudnessNormalizationModeLabel(LibMpvLoudnessNormalizationMode.Standard));
+        Assert.Equal("強め", LibMpvPlaybackClient.FormatLoudnessNormalizationModeLabel(LibMpvLoudnessNormalizationMode.Strong));
+
+        Assert.Null(LibMpvPlaybackWindowHost.FormatLoudnessNormalizationBadge(LibMpvLoudnessNormalizationMode.Off));
+        Assert.Equal("[自動音量]", LibMpvPlaybackWindowHost.FormatLoudnessNormalizationBadge(LibMpvLoudnessNormalizationMode.Standard));
+        Assert.Equal("[自動音量:強]", LibMpvPlaybackWindowHost.FormatLoudnessNormalizationBadge(LibMpvLoudnessNormalizationMode.Strong));
+    }
+
+    [Fact]
+    public async Task LauncherAppliesInitialAndRuntimeLoudnessNormalizationAndDisplaysRestoredChannelVolumeOsd()
+    {
+        using var dll = new TestLibrary();
+        using var timeout = new CancellationTokenSource(TestTimeout);
+
+        // 初期状態が Off のときは LoadFile 後に SetLoudnessNormalization が呼ばれない
+        var offClient = new ControlledClient();
+        var offWindow = new ControlledWindow(static () => { }, new LibMpvPlaybackAudioState(50, Muted: false))
+        {
+            LoudnessNormalization = LibMpvLoudnessNormalizationMode.Off,
+            RestoredChannelVolume = false,
+        };
+        var offLauncher = new LibMpvPlaybackPlayerLauncher(dll.Path, _ => offClient, _ => new(offWindow));
+        var offLaunch = offLauncher.LaunchAsync(Source, timeout.Token).AsTask();
+        await offClient.Loaded.Task.WaitAsync(timeout.Token);
+        offClient.Signal(LibMpvPlaybackEvent.FileLoaded);
+        await using (await offLaunch.WaitAsync(timeout.Token))
+        {
+            Assert.Empty(offClient.LoudnessModes);
+            Assert.DoesNotContain(offClient.OsdMessages, m => m.Text.Contains("チャンネル音量を復元", StringComparison.Ordinal));
+        }
+
+        // 初期状態が Standard かつ RestoredChannelVolume = true の場合
+        var client = new ControlledClient { LoudnessApplyResult = true };
+        var window = new ControlledWindow(static () => { }, new LibMpvPlaybackAudioState(45, Muted: false))
+        {
+            LoudnessNormalization = LibMpvLoudnessNormalizationMode.Standard,
+            RestoredChannelVolume = true,
+        };
+        var launcher = new LibMpvPlaybackPlayerLauncher(dll.Path, _ => client, _ => new(window));
+        var launching = launcher.LaunchAsync(Source, timeout.Token).AsTask();
+        await client.Loaded.Task.WaitAsync(timeout.Token);
+        client.Signal(LibMpvPlaybackEvent.FileLoaded);
+        // 2 回目の FileLoaded（再読込など）では復元 OSD を重複表示しない
+        client.Signal(LibMpvPlaybackEvent.FileLoaded);
+        await using var player = await launching.WaitAsync(timeout.Token);
+
+        Assert.Equal([LibMpvLoudnessNormalizationMode.Standard], client.LoudnessModes);
+        Assert.Single(client.OsdMessages, m => m.Text == "チャンネル音量を復元: 45%");
+
+        window.RaiseLoudnessNormalizationChanged(LibMpvLoudnessNormalizationMode.Strong);
+        window.RaiseLoudnessNormalizationChanged(LibMpvLoudnessNormalizationMode.Off);
+        client.LoudnessApplyResult = false;
+        window.RaiseLoudnessNormalizationChanged(LibMpvLoudnessNormalizationMode.Standard);
+
+        Assert.Equal(
+        [
+            LibMpvLoudnessNormalizationMode.Standard,
+            LibMpvLoudnessNormalizationMode.Strong,
+            LibMpvLoudnessNormalizationMode.Off,
+            LibMpvLoudnessNormalizationMode.Standard,
+        ], client.LoudnessModes);
+        Assert.Contains(client.OsdMessages, m => m.Text == "音量自動調整: 強め");
+        Assert.Contains(client.OsdMessages, m => m.Text == "音量自動調整: オフ");
+        Assert.Contains(client.OsdMessages, m => m.Text == "音量自動調整: この libmpv では利用できません");
+    }
+
     private sealed class ControlledClient(
         Action<PlaybackMediaContainer, uint, LibMpvPlaybackAudioState, bool>? setStartupOptions = null) : ILibMpvPlaybackClient
     {
@@ -932,6 +1120,8 @@ public sealed class LibMpvPlaybackPlayerLauncherTests
         public LibMpvPlaybackAudioState InitialAudio { get; private set; }
         public List<int> Volumes { get; } = [];
         public List<bool> Mutes { get; } = [];
+        public List<LibMpvLoudnessNormalizationMode> LoudnessModes { get; } = [];
+        public bool LoudnessApplyResult { get; set; } = true;
         public List<bool> Pauses { get; } = [];
         public List<double> Speeds { get; } = [];
         public List<(string Text, int DurationMs)> OsdMessages { get; } = [];
@@ -952,6 +1142,11 @@ public sealed class LibMpvPlaybackPlayerLauncherTests
 
         public void SetVolume(int volume) => Volumes.Add(volume);
         public void SetMuted(bool muted) => Mutes.Add(muted);
+        public bool SetLoudnessNormalization(LibMpvLoudnessNormalizationMode mode)
+        {
+            LoudnessModes.Add(mode);
+            return LoudnessApplyResult;
+        }
         public void SetPaused(bool paused) => Pauses.Add(paused);
         public void SetSpeed(double speed) => Speeds.Add(speed);
         public void Reload() => ReloadCount++;
@@ -982,7 +1177,10 @@ public sealed class LibMpvPlaybackPlayerLauncherTests
         private LibMpvPlaybackAudioState _audioState = (initialAudio ?? LibMpvPlaybackAudioState.Default).Normalized();
         public uint WindowId => 0x8001_0223;
         public LibMpvPlaybackAudioState AudioState => _audioState;
+        public LibMpvLoudnessNormalizationMode LoudnessNormalization { get; set; }
+        public bool RestoredChannelVolume { get; set; }
         public event Action<LibMpvPlaybackAudioState>? AudioStateChanged;
+        public event Action<LibMpvLoudnessNormalizationMode>? LoudnessNormalizationChanged;
         public event Action<bool>? PauseChanged;
         public event Action<double>? SpeedChanged;
         public event Action? ReloadRequested;
@@ -997,6 +1195,12 @@ public sealed class LibMpvPlaybackPlayerLauncherTests
         {
             _audioState = state.Normalized();
             AudioStateChanged?.Invoke(_audioState);
+        }
+
+        public void RaiseLoudnessNormalizationChanged(LibMpvLoudnessNormalizationMode mode)
+        {
+            LoudnessNormalization = mode;
+            LoudnessNormalizationChanged?.Invoke(mode);
         }
 
         public void RaisePauseChanged(bool paused) => PauseChanged?.Invoke(paused);

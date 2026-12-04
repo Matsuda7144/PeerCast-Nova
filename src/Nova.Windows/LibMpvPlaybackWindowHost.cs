@@ -8,6 +8,7 @@ namespace PeerCast.Nova.Windows;
 internal sealed record LibMpvPlaybackWindowOptions
 {
     public string Title { get; init; } = "PeerCast Nova - FLV Playback";
+    public string? ChannelName { get; init; }
     public string? StatusLabel { get; init; }
     public string? ContactUrl { get; init; }
     public int VideoWidth { get; init; } = 960;
@@ -136,6 +137,7 @@ internal sealed class LibMpvPlaybackWindowHost : IAsyncDisposable
     private const nuint ClockTimerId = 2;
     private const nuint CaptionOverlayTimerId = 3;
     private const uint MenuFlagString = 0x0000;
+    private const uint MenuFlagGrayed = 0x0001;
     private const uint MenuFlagPopup = 0x0010;
     private const uint MenuFlagSeparator = 0x0800;
     private const uint MenuFlagChecked = 0x0008;
@@ -183,6 +185,10 @@ internal sealed class LibMpvPlaybackWindowHost : IAsyncDisposable
     private const uint MenuCmdShowGestureGuide = 2201;
     private const uint MenuCmdRightWheelBase = 2210;
     private const uint MenuCmdMiddleClickBase = 2220;
+    private const uint MenuCmdLoudnessNormBase = 2230;
+    private const uint MenuCmdTogglePerChannelVolume = 2235;
+    private const uint MenuCmdResetChannelVolume = 2236;
+    private const uint MenuCmdClearAllChannelVolumes = 2237;
     private const uint MenuCmdThreadBase = 3000;
     private const int MaxAudioDeviceMenuItems = 32;
 
@@ -200,12 +206,19 @@ internal sealed class LibMpvPlaybackWindowHost : IAsyncDisposable
     private const nuint VirtualKeyB = 0x42;
     private const nuint VirtualKeyF = 0x46;
     private const nuint VirtualKeyM = 0x4D;
+    private const nuint VirtualKeyN = 0x4E;
     private const nuint VirtualKeyR = 0x52;
     private const nuint VirtualKeyS = 0x53;
     private const nuint VirtualKeyT = 0x54;
     private const nuint VirtualKeyOemOpenBrackets = 0xDB;
     private const nuint VirtualKeyOemCloseBrackets = 0xDD;
     private static readonly int[] VolumePresets = [100, 80, 60, 40, 20];
+    private static readonly LibMpvLoudnessNormalizationMode[] LoudnessNormalizationModes =
+    [
+        LibMpvLoudnessNormalizationMode.Off,
+        LibMpvLoudnessNormalizationMode.Standard,
+        LibMpvLoudnessNormalizationMode.Strong,
+    ];
 
     private readonly object _sync = new();
     private readonly LibMpvPlaybackWindowOptions _options;
@@ -267,6 +280,11 @@ internal sealed class LibMpvPlaybackWindowHost : IAsyncDisposable
     private LibMpvRightWheelAction _rightWheelAction;
     private LibMpvMouseGestureAction _middleClickAction;
     private Dictionary<string, string>? _mouseGestureBindings;
+    private readonly string? _channelVolumeKey;
+    private readonly bool _restoredChannelVolume;
+    private bool _perChannelVolumeEnabled;
+    private bool _hasRememberedChannelVolume;
+    private int _loudnessNormalizationValue;
 
     public LibMpvPlaybackWindowHost(LibMpvPlaybackWindowOptions? options = null)
     {
@@ -288,11 +306,29 @@ internal sealed class LibMpvPlaybackWindowHost : IAsyncDisposable
         _rightWheelAction = initialState.RightWheelAction;
         _middleClickAction = initialState.MiddleClickAction;
         _mouseGestureBindings = initialState.MouseGestureBindings;
-        _audio = new(initialState.AudioState);
+        _channelVolumeKey = LibMpvPlaybackWindowState.NormalizeChannelVolumeKey(_options.ChannelName);
+        _perChannelVolumeEnabled = initialState.PerChannelVolumeEnabled;
+        _loudnessNormalizationValue = (int)initialState.LoudnessNormalization;
+        var restored = false;
+        var initialAudio = _options.InitialWindowState is not null
+            ? initialState.ResolveInitialAudioState(_options.ChannelName, out restored)
+            : initialState.AudioState;
+        _restoredChannelVolume = restored;
+        _hasRememberedChannelVolume = restored || initialState.TryGetChannelVolume(_options.ChannelName, out _);
+        _audio = new(initialAudio);
         _audio.StateChanged += state =>
         {
             AudioStateChanged?.Invoke(state);
-            UpdateSavedWindowState(s => s with { Volume = state.Volume, Muted = state.Muted });
+            if (_perChannelVolumeEnabled && _channelVolumeKey is not null)
+            {
+                _hasRememberedChannelVolume = true;
+                UpdateSavedWindowState(s =>
+                    s.WithChannelVolume(_channelVolumeKey, state.Volume) with { Volume = state.Volume, Muted = state.Muted });
+            }
+            else
+            {
+                UpdateSavedWindowState(s => s with { Volume = state.Volume, Muted = state.Muted });
+            }
         };
         _windowProcedure = ProcessWindowMessage;
     }
@@ -324,6 +360,17 @@ internal sealed class LibMpvPlaybackWindowHost : IAsyncDisposable
     public event Action<LibMpvVideoAdjustment, string>? VideoAdjustmentChanged;
 
     public event Action<string, int>? OsdMessageRequested;
+
+    public event Action<LibMpvLoudnessNormalizationMode>? LoudnessNormalizationChanged;
+
+    public event Action<Func<LibMpvPlaybackWindowState, LibMpvPlaybackWindowState>>? WindowStateMutationRequested;
+
+    public Func<int>? RememberedChannelVolumeCountProvider { get; set; }
+
+    public LibMpvLoudnessNormalizationMode LoudnessNormalization =>
+        (LibMpvLoudnessNormalizationMode)Volatile.Read(ref _loudnessNormalizationValue);
+
+    public bool RestoredChannelVolume => _restoredChannelVolume;
 
     public void UpdateStatusStats(string? statsText)
     {
@@ -1007,6 +1054,12 @@ internal sealed class LibMpvPlaybackWindowHost : IAsyncDisposable
             return true;
         }
 
+        if (virtualKey == VirtualKeyN)
+        {
+            CycleLoudnessNormalization(window);
+            return true;
+        }
+
         if (virtualKey is VirtualKeyLeft or VirtualKeyRight)
         {
             var step = (GetKeyState(VirtualKeyShift) & 0x8000) != 0 ? 30.0 : 5.0;
@@ -1418,6 +1471,11 @@ internal sealed class LibMpvPlaybackWindowHost : IAsyncDisposable
                     var baseStatus = string.IsNullOrWhiteSpace(_options.StatusLabel)
                         ? _options.Title
                         : _options.StatusLabel;
+                    var loudnessBadge = FormatLoudnessNormalizationBadge(LoudnessNormalization);
+                    if (!string.IsNullOrEmpty(loudnessBadge))
+                    {
+                        baseStatus = $"{baseStatus} {loudnessBadge}";
+                    }
                     var stats = Volatile.Read(ref _statusStatsText);
                     var statusText = string.IsNullOrWhiteSpace(stats)
                         ? baseStatus
@@ -2525,6 +2583,52 @@ internal sealed class LibMpvPlaybackWindowHost : IAsyncDisposable
                 }
 
                 _ = AppendMenuW(volumeMenu, MenuFlagSeparator, 0, string.Empty);
+
+                var loudnessMenu = CreatePopupMenu();
+                if (loudnessMenu != 0)
+                {
+                    var currentLoudness = LoudnessNormalization;
+                    for (var i = 0; i < LoudnessNormalizationModes.Length; i++)
+                    {
+                        var mode = LoudnessNormalizationModes[i];
+                        var label = mode switch
+                        {
+                            LibMpvLoudnessNormalizationMode.Standard => "標準（おすすめ）",
+                            LibMpvLoudnessNormalizationMode.Strong => "強め（音量差大・深夜向け）",
+                            _ => "オフ",
+                        };
+                        var flags = MenuFlagString | (currentLoudness == mode ? MenuFlagChecked : 0);
+                        _ = AppendMenuW(loudnessMenu, flags, MenuCmdLoudnessNormBase + (uint)i, label);
+                    }
+
+                    _ = AppendMenuW(volumeMenu, MenuFlagPopup, (nuint)loudnessMenu, "リアルタイム音量自動調整 (N)");
+                }
+
+                _ = AppendMenuW(
+                    volumeMenu,
+                    MenuFlagString | (_perChannelVolumeEnabled ? MenuFlagChecked : 0),
+                    MenuCmdTogglePerChannelVolume,
+                    "チャンネル別に音量を記憶");
+
+                if (_channelVolumeKey is not null)
+                {
+                    _ = AppendMenuW(
+                        volumeMenu,
+                        MenuFlagString | (_hasRememberedChannelVolume ? 0 : MenuFlagGrayed),
+                        MenuCmdResetChannelVolume,
+                        "このチャンネルの音量記憶を解除");
+                }
+
+                var rememberedCount = RememberedChannelVolumeCountProvider?.Invoke() ?? WindowState.RememberedChannelVolumeCount;
+                if (rememberedCount > 0)
+                {
+                    var clearLabel = string.Create(
+                        System.Globalization.CultureInfo.InvariantCulture,
+                        $"すべてのチャンネル音量記憶をクリア ({rememberedCount}件)");
+                    _ = AppendMenuW(volumeMenu, MenuFlagString, MenuCmdClearAllChannelVolumes, clearLabel);
+                }
+
+                _ = AppendMenuW(volumeMenu, MenuFlagSeparator, 0, string.Empty);
                 _ = AppendMenuW(volumeMenu, MenuFlagString | (currentAudio.Muted ? MenuFlagChecked : 0), MenuCmdToggleMute, "ミュート (M)");
                 _ = AppendMenuW(menu, MenuFlagPopup, (nuint)volumeMenu, $"音量 ({currentAudio.FormatVolumeLabel()})");
             }
@@ -2645,6 +2749,14 @@ internal sealed class LibMpvPlaybackWindowHost : IAsyncDisposable
                 _middleClickAction = LibMpvMouseGestureCatalog.MiddleClickOptions[(int)(selected - MenuCmdMiddleClickBase)];
                 UpdateSavedWindowState(s => s with { MiddleClickAction = _middleClickAction });
                 OsdMessageRequested?.Invoke($"ミドルクリック: {LibMpvMouseGestureCatalog.GetActionLabel(_middleClickAction)}", 1500);
+                return;
+            }
+
+            if (selected >= MenuCmdLoudnessNormBase &&
+                selected < MenuCmdLoudnessNormBase + (uint)LoudnessNormalizationModes.Length)
+            {
+                var mode = LoudnessNormalizationModes[(int)(selected - MenuCmdLoudnessNormBase)];
+                ApplyLoudnessNormalization(window, mode);
                 return;
             }
 
@@ -2769,6 +2881,26 @@ internal sealed class LibMpvPlaybackWindowHost : IAsyncDisposable
                         SyncControls();
                     }
 
+                    break;
+                case MenuCmdTogglePerChannelVolume:
+                    _perChannelVolumeEnabled = !_perChannelVolumeEnabled;
+                    UpdateSavedWindowState(s => s with { PerChannelVolumeEnabled = _perChannelVolumeEnabled });
+                    OsdMessageRequested?.Invoke(
+                        _perChannelVolumeEnabled ? "チャンネル別音量記憶: 有効" : "チャンネル別音量記憶: 無効",
+                        1500);
+                    break;
+                case MenuCmdResetChannelVolume:
+                    if (_channelVolumeKey is not null && _hasRememberedChannelVolume)
+                    {
+                        _hasRememberedChannelVolume = false;
+                        UpdateSavedWindowState(s => s.WithoutChannelVolume(_channelVolumeKey));
+                        OsdMessageRequested?.Invoke("このチャンネルの音量記憶を解除しました", 1500);
+                    }
+                    break;
+                case MenuCmdClearAllChannelVolumes:
+                    _hasRememberedChannelVolume = false;
+                    UpdateSavedWindowState(static s => s.WithoutAllChannelVolumes());
+                    OsdMessageRequested?.Invoke("すべてのチャンネル音量記憶をクリアしました", 1500);
                     break;
                 case MenuCmdOpenBrowser when !string.IsNullOrWhiteSpace(contactUrl):
                     try
@@ -3103,6 +3235,35 @@ internal sealed class LibMpvPlaybackWindowHost : IAsyncDisposable
         });
     }
 
+    internal static string? FormatLoudnessNormalizationBadge(LibMpvLoudnessNormalizationMode mode) => mode switch
+    {
+        LibMpvLoudnessNormalizationMode.Standard => "[自動音量]",
+        LibMpvLoudnessNormalizationMode.Strong => "[自動音量:強]",
+        _ => null,
+    };
+
+    private void CycleLoudnessNormalization(nint window)
+    {
+        var next = LoudnessNormalization switch
+        {
+            LibMpvLoudnessNormalizationMode.Off => LibMpvLoudnessNormalizationMode.Standard,
+            LibMpvLoudnessNormalizationMode.Standard => LibMpvLoudnessNormalizationMode.Strong,
+            _ => LibMpvLoudnessNormalizationMode.Off,
+        };
+        ApplyLoudnessNormalization(window, next);
+    }
+
+    private void ApplyLoudnessNormalization(nint window, LibMpvLoudnessNormalizationMode mode)
+    {
+        Volatile.Write(ref _loudnessNormalizationValue, (int)mode);
+        UpdateSavedWindowState(s => s with { LoudnessNormalization = mode });
+        LoudnessNormalizationChanged?.Invoke(mode);
+        if (window != 0 && IsWindow(window))
+        {
+            _ = InvalidateRect(window, 0, false);
+        }
+    }
+
     private void ToggleBbsCommentOverlay()
     {
         var next = !Volatile.Read(ref _bbsCommentOverlayEnabled);
@@ -3117,16 +3278,16 @@ internal sealed class LibMpvPlaybackWindowHost : IAsyncDisposable
         lock (_sync)
         {
             var next = updater(_windowState).Normalized();
-            if (next == _windowState)
+            if (next != _windowState)
             {
-                return;
+                _windowState = next;
             }
 
-            _windowState = next;
-            updated = next;
+            updated = _windowState;
         }
 
         WindowStateChanged?.Invoke(updated);
+        WindowStateMutationRequested?.Invoke(updater);
     }
 
     private void SyncControls()
