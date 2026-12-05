@@ -127,8 +127,11 @@ public sealed class LibMpvTimeshiftPlaybackTests : IDisposable
         await File.WriteAllBytesAsync(dllPath, [0x4D, 0x5A]);
         var recordedFile = Path.Combine(_directory, "recorded.flv");
         await File.WriteAllBytesAsync(recordedFile, [0x46, 0x4C, 0x56]);
+        var recordedMp4File = Path.Combine(_directory, "recorded.mp4");
+        await File.WriteAllBytesAsync(recordedMp4File, [0x00, 0x00, 0x00, 0x18]);
 
         Assert.True(LibMpvPlaybackPlayerLauncher.IsLocalRecordedFilePath(recordedFile));
+        Assert.True(LibMpvPlaybackPlayerLauncher.IsLocalRecordedFilePath(recordedMp4File));
         Assert.False(LibMpvPlaybackPlayerLauncher.IsLocalRecordedFilePath(Path.Combine(_directory, "recorded.txt")));
         Assert.False(LibMpvPlaybackPlayerLauncher.IsLocalRecordedFilePath(Path.Combine(_directory, "missing.flv")));
 

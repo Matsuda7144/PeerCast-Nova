@@ -228,6 +228,7 @@ public sealed class GenesisGuiNextRecordingLibraryTests
 
     [Theory]
     [InlineData("flv", "FLV候補")]
+    [InlineData("mp4", "MP4候補")]
     [InlineData("bin", "不明（.bin）")]
     [InlineData("other", "未対応形式")]
     public void LegacyRowsAreTruthfulAndCultureIndependent(string kind, string label)
@@ -238,6 +239,7 @@ public sealed class GenesisGuiNextRecordingLibraryTests
             {
                 "bin" => GenesisRecordingLibraryContainer.UnknownContainerCandidate,
                 "flv" => GenesisRecordingLibraryContainer.FlvCandidate,
+                "mp4" => GenesisRecordingLibraryContainer.Mp4Candidate,
                 _ => GenesisRecordingLibraryContainer.UnsupportedExtension,
             },
             FileMetadata = new(FileAttributes.Normal, 9219498, Time, Time.AddDays(-1))

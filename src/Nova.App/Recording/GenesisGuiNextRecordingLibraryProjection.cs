@@ -66,6 +66,7 @@ internal static class GenesisGuiNextRecordingLibraryProjection
         var container = entry.Container switch
         {
             GenesisRecordingLibraryContainer.FlvCandidate => "FLV候補",
+            GenesisRecordingLibraryContainer.Mp4Candidate => "MP4候補",
             GenesisRecordingLibraryContainer.UnknownContainerCandidate => "不明（.bin）",
             _ => "未対応形式",
         };

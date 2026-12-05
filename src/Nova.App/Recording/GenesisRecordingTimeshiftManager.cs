@@ -522,6 +522,7 @@ internal sealed class GenesisRecordingTimeshiftManager : IAsyncDisposable
     {
         var ext = Path.GetExtension(path);
         return string.Equals(ext, ".flv", StringComparison.OrdinalIgnoreCase) ||
+               string.Equals(ext, ".mp4", StringComparison.OrdinalIgnoreCase) ||
                string.Equals(ext, ".bin", StringComparison.OrdinalIgnoreCase);
     }
 

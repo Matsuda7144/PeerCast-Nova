@@ -481,8 +481,8 @@ internal sealed class NovaDailyHttpFlvPlaybackController :
                 }
             }
 
-            var container = string.Equals(Path.GetExtension(normalizedPath), ".flv", StringComparison.OrdinalIgnoreCase)
-                ? PlaybackMediaContainer.FlashVideo
+            var container = string.Equals(Path.GetExtension(normalizedPath), ".mp4", StringComparison.OrdinalIgnoreCase)
+                ? PlaybackMediaContainer.FragmentedMp4
                 : PlaybackMediaContainer.FlashVideo;
             var title = string.IsNullOrWhiteSpace(displayTitle)
                 ? Path.GetFileName(normalizedPath)
@@ -575,6 +575,23 @@ internal sealed class NovaDailyHttpFlvPlaybackController :
         }
 
         return ValueTask.FromResult(_recordingComposition.ExcludedLibraryPaths.Exclude(filePath));
+    }
+
+    public ValueTask<GenesisRecordingRemuxResult> RemuxRecordedFileToMp4Async(
+        string filePath,
+        CancellationToken cancellationToken = default)
+    {
+        lock (_stateGate)
+        {
+            if (_disposed)
+            {
+                return ValueTask.FromResult(new GenesisRecordingRemuxResult(
+                    GenesisRecordingRemuxStatus.Failed,
+                    Message: "アプリ終了中のため MP4 変換を開始できません。"));
+            }
+        }
+
+        return _recordingComposition.RemuxService.RemuxToMp4Async(filePath, cancellationToken);
     }
 
     private IReadOnlyCollection<string> GetProtectedPlaybackPaths()
