@@ -95,17 +95,24 @@ public sealed class PcpPeerDirectoryTests
             directory.RecordMediaProgress(active.GlobalEndpoint!);
         }
 
-        // 20分経過しても受信中の上流は候補・リレーツリー双方に残る一方、無通信ノードは期限切れになる。
+        // 20分経過してもスマートリレー候補は受信中の上流のみ維持される一方、
+        // リレーツリー用の観測ピアはチャンネル存続中すべて保持される（MediaActive のみ上流が true）。
         var remaining = Assert.Single(directory.Snapshot());
         Assert.Equal(active.PeerSessionId, remaining.Host.PeerSessionId);
-        var report = Assert.Single(directory.ObserveLocalTree().Reports);
-        Assert.Equal(active.PeerSessionId, report.Host.PeerSessionId);
-        Assert.Equal(TimeSpan.FromMinutes(20), report.Age);
-        Assert.True(report.MediaActive);
+        var reports = directory.ObserveLocalTree().Reports;
+        Assert.Equal(2, reports.Count);
+        var activeReport = Assert.Single(reports, r => r.Host.PeerSessionId == active.PeerSessionId);
+        var idleReport = Assert.Single(reports, r => r.Host.PeerSessionId == idle.PeerSessionId);
+        Assert.Equal(TimeSpan.FromMinutes(20), activeReport.Age);
+        Assert.True(activeReport.MediaActive);
+        Assert.Equal(TimeSpan.FromMinutes(20), idleReport.Age);
+        Assert.False(idleReport.MediaActive);
 
-        // 切断等でメディア維持を解除すると期限切れレポートは即座に片付く。
+        // 切断等でメディア維持を解除すると MediaActive は false に戻るが、観測ピア自体はチャンネル存続中保持される。
         directory.ClearReportMediaProgress(active.GlobalEndpoint!, active.PeerSessionId);
-        Assert.Empty(directory.ObserveLocalTree().Reports);
+        var afterClear = directory.ObserveLocalTree().Reports;
+        Assert.Equal(2, afterClear.Count);
+        Assert.All(afterClear, r => Assert.False(r.MediaActive));
     }
 
     [Fact]
@@ -128,13 +135,17 @@ public sealed class PcpPeerDirectoryTests
             directory.RecordMediaProgress(natEndpoint, activeSid);
         }
 
-        // NATポート差でエンドポイントが異なってもSID一致で上流候補・レポートが維持され、別SIDは延命されない。
+        // NATポート差でエンドポイントが異なってもSID一致で上流候補とMediaActiveが維持され、別SIDはMediaActiveにならない。
         var remaining = Assert.Single(directory.Snapshot());
         Assert.Equal(activeSid, remaining.Host.PeerSessionId);
-        var report = Assert.Single(directory.ObserveLocalTree().Reports);
-        Assert.Equal(activeSid, report.Host.PeerSessionId);
-        Assert.Equal(TimeSpan.FromMinutes(20), report.Age);
-        Assert.True(report.MediaActive);
+        var reports = directory.ObserveLocalTree().Reports;
+        Assert.Equal(2, reports.Count);
+        var activeReport = Assert.Single(reports, r => r.Host.PeerSessionId == activeSid);
+        var conflictingReport = Assert.Single(reports, r => r.Host.PeerSessionId == otherSid);
+        Assert.Equal(TimeSpan.FromMinutes(20), activeReport.Age);
+        Assert.True(activeReport.MediaActive);
+        Assert.Equal(TimeSpan.FromMinutes(20), conflictingReport.Age);
+        Assert.False(conflictingReport.MediaActive);
     }
 
     [Fact]

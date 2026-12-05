@@ -108,9 +108,14 @@ public sealed class PcpReportedHostTests
         }
         Assert.Equal(PcpPeerDirectory.MaximumCandidates, directory.ObserveLocalTree().Reports.Count);
         Assert.Equal(0, clock.TimerCount);
-        clock.Advance(PcpPeerDirectory.Lifetime); Assert.Empty(directory.ObserveLocalTree().Reports);
-        Assert.False(directory.Observe(host with { GlobalEndpoint = new(System.Net.IPAddress.Loopback, 7144), LocalEndpoint = null }, new()));
-        Assert.Single(directory.ObserveLocalTree().Reports); Assert.Empty(directory.Snapshot());
+        // リレーツリー用の観測ピアは時間経過では自動削除されず、チャンネル存続中（Dispose まで）保持される。
+        clock.Advance(PcpPeerDirectory.Lifetime);
+        Assert.Equal(PcpPeerDirectory.MaximumCandidates, directory.ObserveLocalTree().Reports.Count);
+        var loopbackHost = host with { PeerSessionId = Guid.NewGuid(), GlobalEndpoint = new(System.Net.IPAddress.Loopback, 7144), LocalEndpoint = null };
+        Assert.False(directory.Observe(loopbackHost, new()));
+        Assert.Equal(PcpPeerDirectory.MaximumCandidates, directory.ObserveLocalTree().Reports.Count);
+        Assert.Contains(directory.ObserveLocalTree().Reports, r => r.Host.PeerSessionId == loopbackHost.PeerSessionId);
+        Assert.Empty(directory.Snapshot());
         directory.Dispose(); directory.ObserveReport(host, new()); Assert.Empty(directory.ObserveLocalTree().Reports);
     }
 

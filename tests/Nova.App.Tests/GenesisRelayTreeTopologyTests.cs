@@ -143,11 +143,14 @@ public sealed class GenesisRelayTreeTopologyTests
         Assert.Equal(node.ReportId, refreshed.Nodes.Single(n => n.Kind == GenesisRelayTreeNodeKind.ReportedPeer).ReportId);
         Assert.DoesNotContain(GenesisRelayTreeTopology.Apply(Tree() with { OwnerId = new(Guid.NewGuid()) }, directory.ObserveLocalTree()).Nodes,
             n => n.Kind == GenesisRelayTreeNodeKind.ReportedPeer);
+        // 時間経過してもリレーツリーの観測ピアおよび選択状態は維持され、Dispose で破棄される。
         clock.Advance(PcpPeerDirectory.Lifetime);
+        var aged = GenesisRelayTreeTopology.Apply(Tree(), directory.ObserveLocalTree());
+        Assert.NotNull(GenesisRelayTreeSelection.Resolve(aged, key));
+        Assert.Equal(node.ReportId, aged.Nodes.Single(n => n.Kind == GenesisRelayTreeNodeKind.ReportedPeer).ReportId);
+        directory.Dispose();
+        Assert.Empty(directory.ObserveLocalTree().Reports);
         Assert.Null(GenesisRelayTreeSelection.Resolve(GenesisRelayTreeTopology.Apply(Tree(), directory.ObserveLocalTree()), key));
-        RelayTreeHostTestPackets.Receive(directory, host);
-        Assert.Null(GenesisRelayTreeSelection.Resolve(GenesisRelayTreeTopology.Apply(Tree(), directory.ObserveLocalTree()), key));
-        directory.Dispose(); Assert.Empty(directory.ObserveLocalTree().Reports);
     }
 
     [Fact]
@@ -349,7 +352,35 @@ public sealed class GenesisRelayTreeTopologyTests
         directory.ClearReportMediaProgress(endpoint, upstreamSid);
         var clearedTree = GenesisRelayTreeTopology.Apply(basis, directory.ObserveLocalTree() with { Connections = connections });
         var clearedUpstream = clearedTree.Nodes.Single(n => n.Id == "up-9");
-        Assert.Null(clearedUpstream.Details?.Report);
+        Assert.NotNull(clearedUpstream.Details?.Report);
+        Assert.False(clearedUpstream.Details!.MediaActive);
+        Assert.DoesNotContain("（メディア受信で維持）", GenesisRelayTreeNodePresentation.Details(clearedTree, clearedUpstream, mask: false), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ObservedReportedPeersPersistAcrossLongSessionsUntilDirectoryDisposed()
+    {
+        var clock = new TopologyClock();
+        using var directory = Directory(clock);
+        var rootSid = Guid.NewGuid();
+        var childSid = Guid.NewGuid();
+        RelayTreeHostTestPackets.Receive(
+            directory,
+            RelayTreeHostTestPackets.Host(_channel.Value, rootSid, 7144, ip: "203.0.113.20"),
+            RelayTreeHostTestPackets.Host(_channel.Value, childSid, 7145, parent: 7144, ip: "203.0.113.20"));
+
+        clock.Advance(TimeSpan.FromHours(2));
+        var agedTree = GenesisRelayTreeTopology.Apply(Tree(), directory.ObserveLocalTree());
+        var reportedPeers = agedTree.Nodes.Where(n => n.Kind == GenesisRelayTreeNodeKind.ReportedPeer).ToArray();
+        Assert.Equal(2, reportedPeers.Length);
+        var rootNode = Assert.Single(reportedPeers, n => n.Details?.Endpoint?.Port == 7144);
+        var childNode = Assert.Single(reportedPeers, n => n.Details?.Endpoint?.Port == 7145);
+        Assert.Equal(rootNode.Id, childNode.ParentId);
+        Assert.Equal(TimeSpan.FromHours(2), rootNode.Details!.Age);
+
+        directory.Dispose();
+        var disposedTree = GenesisRelayTreeTopology.Apply(Tree(), directory.ObserveLocalTree());
+        Assert.DoesNotContain(disposedTree.Nodes, n => n.Kind == GenesisRelayTreeNodeKind.ReportedPeer);
     }
 
     private sealed class TopologyClock : TimeProvider

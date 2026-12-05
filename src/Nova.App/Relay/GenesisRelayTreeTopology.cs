@@ -27,7 +27,7 @@ internal static class GenesisRelayTreeTopology
                 nodes[node.Id] = node with { Details = new(connection.Peer.SessionId, connection.Peer.Endpoint, connection.Peer.ListeningEndpoint) };
         }
         var reports = local.Reports.Where(r => r.Host.ChannelId == local.ChannelId && r.Host.PeerSessionId is { } sid && sid != Guid.Empty &&
-            sid != local.OwnerId && r.Age >= TimeSpan.Zero && (r.Age < PcpLocalRelayTreeObservation.MaximumReportAge || r.MediaActive))
+            sid != local.OwnerId && r.Age >= TimeSpan.Zero)
             .Take(PcpLocalRelayTreeObservation.MaximumReports).GroupBy(r => r.ReportId).Where(g => g.Count() == 1).Select(g => g.Single()).ToArray();
         var sidCounts = reports.GroupBy(r => r.Host.PeerSessionId).ToDictionary(g => g.Key!.Value, g => g.Count());
         var reportNodes = new Dictionary<long, string>();
