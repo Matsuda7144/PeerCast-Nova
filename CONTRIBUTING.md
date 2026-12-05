@@ -28,7 +28,7 @@ Windows の日常アプリを起動する場合:
 dotnet run --project src/Nova.App
 ~~~
 
-現在の `Nova.App`（`v0.3.0`）は内蔵 `libmpv` プレイヤーと外部プレイヤー（`PCRPlayer64.exe` / `DSPlayer` 等）に対応しています。外部プレイヤーを指定する場合は `--pcrplayer-executable <path>` または `NOVA_PCRPLAYER_EXE`、内蔵プレイヤーを指定する場合は `--libmpv-library <path>` を利用できます。
+現在の `Nova.App`（`v0.3.3`）は内蔵 `libmpv` プレイヤーと外部プレイヤー（`PCRPlayer64.exe` / `DSPlayer` 等）に対応しています。外部プレイヤーを指定する場合は `--pcrplayer-executable <path>` または `NOVA_PCRPLAYER_EXE`、内蔵プレイヤーを指定する場合は `--libmpv-library <path>` を利用できます。
 
 GitHub Actions は main push と Pull Request で自動実行されます。CircleCI は GitHub Actions が起動前に利用できない場合の手動 fallback です。CI の結果は作業中の最新 SHA に結び付けて確認してください。Routine CI は Windows native output の物理確認を行いません。
 
