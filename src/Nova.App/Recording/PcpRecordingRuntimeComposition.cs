@@ -119,8 +119,12 @@ public sealed class PcpRecordingRuntimeComposition : IAsyncDisposable
             recordingRuntime.GetActiveLiveFileHandles,
             () => protectedPlaybackPathsProvider?.Invoke() ?? Array.Empty<string>(),
             observationTimeProvider);
-        remuxService = new GenesisRecordingRemuxService(recordingRuntime.GetActiveLiveFileHandles);
+        remuxService = new GenesisRecordingRemuxService(
+            recordingRuntime.GetActiveLiveFileHandles,
+            getProtectedPlaybackPaths: () => protectedPlaybackPathsProvider?.Invoke() ?? Array.Empty<string>());
+        remuxService.AutoRemuxCompleted += OnAutoRemuxCompleted;
         RecordingHistory.Changed += OnRecordingHistoryChanged;
+        RecordingHistory.TerminalObserved += OnRecordingTerminalObserved;
     }
 
     private static Func<string> ResolveStaticDirectoryProvider(string recordingDirectory)
@@ -138,6 +142,30 @@ public sealed class PcpRecordingRuntimeComposition : IAsyncDisposable
 
     private void OnRecordingHistoryChanged() =>
         timeshiftManager.ScheduleCleanup();
+
+    private void OnRecordingTerminalObserved(RecordingSessionTerminalFact fact)
+    {
+        if (outputDirectorySettings?.AutoRemuxRecordingToMp4 != true)
+        {
+            return;
+        }
+
+        if (fact.Kind != RecordingSinkSessionLifecycleKind.Completed ||
+            fact.WriteResult?.Path is not { Length: > 0 } filePath)
+        {
+            return;
+        }
+
+        remuxService.ScheduleAutoRemux(filePath, outputDirectorySettings.DeleteFlvAfterAutoRemux);
+    }
+
+    private void OnAutoRemuxCompleted(GenesisRecordingRemuxResult result)
+    {
+        if (result.Succeeded)
+        {
+            timeshiftManager.ScheduleCleanup();
+        }
+    }
 
     internal void SetProtectedPlaybackPathsProvider(Func<IReadOnlyCollection<string>>? provider) =>
         protectedPlaybackPathsProvider = provider;
@@ -237,6 +265,8 @@ public sealed class PcpRecordingRuntimeComposition : IAsyncDisposable
     private async Task DisposeCoreAsync()
     {
         RecordingHistory.Changed -= OnRecordingHistoryChanged;
+        RecordingHistory.TerminalObserved -= OnRecordingTerminalObserved;
+        remuxService.AutoRemuxCompleted -= OnAutoRemuxCompleted;
         if (outputDirectorySettings is not null)
         {
             outputDirectorySettings.EffectiveDirectoryChanged -= OnEffectiveRecordingDirectoryChanged;

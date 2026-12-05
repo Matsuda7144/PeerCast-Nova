@@ -39,6 +39,10 @@ internal sealed class GenesisRecordingHistoryReadModel : IRecordingSessionTermin
     // serialization or disk I/O is permitted on the terminal publication path.
     internal event Action? Changed;
 
+    // 新規に完了・終了した録画セッションのみ通知する（起動時の Hydrate では発火しない）。
+    // 購読側はロック外へのキューイング等、軽量な処理のみを行うこと。
+    internal event Action<RecordingSessionTerminalFact>? TerminalObserved;
+
     internal void Hydrate(GenesisRecordingHistorySnapshot snapshot)
     {
         lock (_gate)
@@ -89,6 +93,7 @@ internal sealed class GenesisRecordingHistoryReadModel : IRecordingSessionTermin
 
             _revision++;
             Changed?.Invoke();
+            TerminalObserved?.Invoke(fact);
         }
     }
 

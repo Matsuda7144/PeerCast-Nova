@@ -16,5 +16,9 @@ public sealed record NovaOptions
 
     public int? TimeshiftMaxTotalGigabytes { get; init; }
 
+    public bool AutoRemuxRecordingToMp4 { get; init; }
+
+    public bool DeleteFlvAfterAutoRemux { get; init; }
+
     public NovaGuiMode GuiMode { get; init; } = NovaGuiMode.Modern;
 }

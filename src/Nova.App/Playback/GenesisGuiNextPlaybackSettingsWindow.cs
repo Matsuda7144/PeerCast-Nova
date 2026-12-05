@@ -40,6 +40,8 @@ internal sealed class GenesisGuiNextPlaybackSettingsWindow : IAsyncDisposable
     private const int StatusControlId = 1006;
     private const int TimeshiftRetentionControlId = 1007;
     private const int TimeshiftMaxGbControlId = 1008;
+    private const int AutoRemuxToMp4ControlId = 1009;
+    private const int DeleteFlvAfterAutoRemuxControlId = 1010;
     private const int WindowWidth = 650;
     private const int WindowHeight = 245;
     internal const int BrowseFileCapacity = 32768;
@@ -122,7 +124,7 @@ internal sealed class GenesisGuiNextPlaybackSettingsWindow : IAsyncDisposable
             UseDefaultPosition,
             UseDefaultPosition,
             GenesisMainWindowLayout.Scale(WindowWidth, dpi),
-            GenesisMainWindowLayout.Scale(appearance is not null ? 280 : recordingSettings is null ? WindowHeight : 380, dpi),
+            GenesisMainWindowLayout.Scale(appearance is not null ? 280 : recordingSettings is null ? WindowHeight : 455, dpi),
             owner,
             0,
             instance,
@@ -403,21 +405,29 @@ internal sealed class GenesisGuiNextPlaybackSettingsWindow : IAsyncDisposable
         var browse = recordingMode ? 0 : CreateControl(window, instance, "BUTTON", "参照...", 530, 41, 96, 28, BrowseControlId,
             WindowStyleTabStop, dpi: dpi);
         var info = recordingMode
-            ? CreateControl(window, instance, "STATIC", string.Empty, 16, 78, 610, 58, 0, dpi: dpi)
+            ? CreateControl(window, instance, "STATIC", string.Empty, 16, 78, 610, 74, 0, dpi: dpi)
             : 0;
         var retentionLabel = recordingMode
-            ? CreateControl(window, instance, "STATIC", "タイムシフト保持(時間)", 16, 146, 150, 20, 0, dpi: dpi)
+            ? CreateControl(window, instance, "STATIC", "タイムシフト保持(時間)", 16, 162, 150, 20, 0, dpi: dpi)
             : 0;
         var retentionInput = recordingMode
-            ? CreateControl(window, instance, "EDIT", string.Empty, 170, 143, 64, 24, TimeshiftRetentionControlId,
+            ? CreateControl(window, instance, "EDIT", string.Empty, 170, 159, 64, 24, TimeshiftRetentionControlId,
                 WindowStyleTabStop | 0x2000, ExtendedStyleClientEdge, dpi)
             : 0;
         var maxGbLabel = recordingMode
-            ? CreateControl(window, instance, "STATIC", "最大容量(GB, 0=無制限)", 250, 146, 165, 20, 0, dpi: dpi)
+            ? CreateControl(window, instance, "STATIC", "最大容量(GB, 0=無制限)", 250, 162, 165, 20, 0, dpi: dpi)
             : 0;
         var maxGbInput = recordingMode
-            ? CreateControl(window, instance, "EDIT", string.Empty, 420, 143, 64, 24, TimeshiftMaxGbControlId,
+            ? CreateControl(window, instance, "EDIT", string.Empty, 420, 159, 64, 24, TimeshiftMaxGbControlId,
                 WindowStyleTabStop | 0x2000, ExtendedStyleClientEdge, dpi)
+            : 0;
+        var autoRemux = recordingMode
+            ? CreateControl(window, instance, "BUTTON", "録画完了後に自動で MP4 に変換する（無劣化）", 16, 194, 610, 22, AutoRemuxToMp4ControlId,
+                WindowStyleTabStop | 3, dpi: dpi) // BS_AUTOCHECKBOX
+            : 0;
+        var deleteFlvAfterAutoRemux = recordingMode
+            ? CreateControl(window, instance, "BUTTON", "MP4 変換後に元の FLV ファイルを削除する", 36, 220, 590, 22, DeleteFlvAfterAutoRemuxControlId,
+                WindowStyleTabStop | 3, dpi: dpi) // BS_AUTOCHECKBOX
             : 0;
         var help = CreateControl(
             window,
@@ -426,31 +436,31 @@ internal sealed class GenesisGuiNextPlaybackSettingsWindow : IAsyncDisposable
             recordingMode ? GenesisRecordingOutputDirectorySettings.NextStartNotice + "（0=無期限・容量無制限）" :
                 ".exeファイルの絶対パスを指定します。保存した設定は次の再生から使用します。\r\n空欄では環境変数またはPATHを使います。",
             16,
-            recordingMode ? 178 : 78,
+            recordingMode ? 250 : 78,
             610,
             38,
             0,
             dpi: dpi);
-        var save = CreateControl(window, instance, "BUTTON", "保存", 16, recordingMode ? 226 : 130, 90, 30, SaveControlId,
+        var save = CreateControl(window, instance, "BUTTON", "保存", 16, recordingMode ? 298 : 130, 90, 30, SaveControlId,
             WindowStyleTabStop, dpi: dpi);
-        var clear = CreateControl(window, instance, "BUTTON", recordingMode ? "既定に戻す" : "未設定に戻す", 116, recordingMode ? 226 : 130, 125, 30, ClearControlId,
+        var clear = CreateControl(window, instance, "BUTTON", recordingMode ? "既定に戻す" : "未設定に戻す", 116, recordingMode ? 298 : 130, 125, 30, ClearControlId,
             WindowStyleTabStop, dpi: dpi);
-        var close = CreateControl(window, instance, "BUTTON", "閉じる", 536, recordingMode ? 226 : 130, 90, 30, CloseControlId,
+        var close = CreateControl(window, instance, "BUTTON", "閉じる", 536, recordingMode ? 298 : 130, 90, 30, CloseControlId,
             WindowStyleTabStop, dpi: dpi);
-        var status = CreateControl(window, instance, "STATIC", string.Empty, 16, recordingMode ? 268 : 170, 610, recordingMode ? 52 : 20, StatusControlId, dpi: dpi);
+        var status = CreateControl(window, instance, "STATIC", string.Empty, 16, recordingMode ? 340 : 170, 610, recordingMode ? 52 : 20, StatusControlId, dpi: dpi);
         if (label == 0 || path == 0 || (!recordingMode && browse == 0) ||
-            (recordingMode && (info == 0 || retentionLabel == 0 || retentionInput == 0 || maxGbLabel == 0 || maxGbInput == 0)) ||
+            (recordingMode && (info == 0 || retentionLabel == 0 || retentionInput == 0 || maxGbLabel == 0 || maxGbInput == 0 || autoRemux == 0 || deleteFlvAfterAutoRemux == 0)) ||
             help == 0 || save == 0 || clear == 0 || close == 0 || status == 0)
         {
             return null;
         }
 
-        foreach (var control in new[] { label, path, browse, info, retentionLabel, retentionInput, maxGbLabel, maxGbInput, help, save, clear, close, status })
+        foreach (var control in new[] { label, path, browse, info, retentionLabel, retentionInput, maxGbLabel, maxGbInput, autoRemux, deleteFlvAfterAutoRemux, help, save, clear, close, status })
         {
             if (control != 0) ApplyDefaultFont(control);
         }
 
-        return new(path, browse, save, clear, close, status, info, retentionInput, maxGbInput);
+        return new(path, browse, save, clear, close, status, info, retentionInput, maxGbInput, autoRemux, deleteFlvAfterAutoRemux);
     }
 
     private static nint CreateControl(
@@ -525,10 +535,16 @@ internal sealed class GenesisGuiNextPlaybackSettingsWindow : IAsyncDisposable
             SetText(controls.Path, presentation.ConfiguredDirectory ?? presentation.EffectiveDirectory);
             SetText(controls.TimeshiftRetention, recordingSettings.CurrentTimeshiftRetentionHours.ToString(CultureInfo.InvariantCulture));
             SetText(controls.TimeshiftMaxGb, recordingSettings.CurrentTimeshiftMaxTotalGigabytes.ToString(CultureInfo.InvariantCulture));
+            _ = SendMessageW(controls.AutoRemuxToMp4, 0x00F1, recordingSettings.AutoRemuxRecordingToMp4 ? 1u : 0u, 0);
+            _ = SendMessageW(controls.DeleteFlvAfterAutoRemux, 0x00F1, recordingSettings.DeleteFlvAfterAutoRemux ? 1u : 0u, 0);
+            _ = EnableWindow(controls.DeleteFlvAfterAutoRemux, recordingSettings.AutoRemuxRecordingToMp4);
             var tsSummary = GenesisRecordingOutputDirectorySettings.FormatTimeshiftRetentionSummary(
                 recordingSettings.CurrentTimeshiftRetentionHours,
                 recordingSettings.CurrentTimeshiftMaxTotalGigabytes);
-            SetText(controls.Info, $"現在の保存先 ({(presentation.UsesDefault ? "既定" : "カスタム")}): {presentation.CurrentRuntimeDirectory}\r\n既定の保存先: {recordingSettings.DefaultDirectory}\r\nタイムシフト設定: {tsSummary}");
+            var autoRemuxSummary = GenesisRecordingOutputDirectorySettings.FormatAutoRemuxSummary(
+                recordingSettings.AutoRemuxRecordingToMp4,
+                recordingSettings.DeleteFlvAfterAutoRemux);
+            SetText(controls.Info, $"現在の保存先 ({(presentation.UsesDefault ? "既定" : "カスタム")}): {presentation.CurrentRuntimeDirectory}\r\n既定の保存先: {recordingSettings.DefaultDirectory}\r\nタイムシフト設定: {tsSummary}\r\n自動 MP4 変換: {autoRemuxSummary}");
         }
 
         public void ProcessCommand(nuint wParam, nint lParam)
@@ -543,6 +559,13 @@ internal sealed class GenesisGuiNextPlaybackSettingsWindow : IAsyncDisposable
             {
                 case BrowseControlId:
                     if (appearance is null) Browse();
+                    break;
+                case AutoRemuxToMp4ControlId:
+                    if (recordingSettings is not null)
+                    {
+                        var autoRemuxChecked = SendMessageW(controls.AutoRemuxToMp4, 0x00F0, 0, 0) == 1;
+                        _ = EnableWindow(controls.DeleteFlvAfterAutoRemux, autoRemuxChecked);
+                    }
                     break;
                 case SaveControlId:
                     Save(GetText(controls.Path));
@@ -588,7 +611,13 @@ internal sealed class GenesisGuiNextPlaybackSettingsWindow : IAsyncDisposable
                     saveResult = recordingSettings.ResetToDefault();
                     if (saveResult == GenesisRecordingOutputDirectorySaveResult.Saved)
                     {
-                        saveResult = recordingSettings.SaveTimeshiftPolicy(null, null);
+                        saveResult = recordingSettings.SaveRecordingSettings(
+                            directoryValue: null,
+                            updateDirectory: false,
+                            retentionHours: null,
+                            maxTotalGigabytes: null,
+                            autoRemuxToMp4: false,
+                            deleteFlvAfterAutoRemux: false);
                     }
                 }
                 else
@@ -609,7 +638,15 @@ internal sealed class GenesisGuiNextPlaybackSettingsWindow : IAsyncDisposable
                         return;
                     }
 
-                    saveResult = recordingSettings.SaveRecordingSettings(path, updateDirectory: true, hours, maxGb);
+                    var autoRemuxEnabled = SendMessageW(controls.AutoRemuxToMp4, 0x00F0, 0, 0) == 1;
+                    var deleteFlvEnabled = SendMessageW(controls.DeleteFlvAfterAutoRemux, 0x00F0, 0, 0) == 1;
+                    saveResult = recordingSettings.SaveRecordingSettings(
+                        path,
+                        updateDirectory: true,
+                        hours,
+                        maxGb,
+                        autoRemuxEnabled,
+                        deleteFlvEnabled);
                 }
 
                 SetText(controls.Status, saveResult == GenesisRecordingOutputDirectorySaveResult.Saved
@@ -643,7 +680,18 @@ internal sealed class GenesisGuiNextPlaybackSettingsWindow : IAsyncDisposable
 
     private static void SetText(nint control, string text) => _ = SetWindowTextW(control, text);
 
-    private sealed record Controls(nint Path, nint Browse, nint Save, nint Clear, nint Close, nint Status, nint Info, nint TimeshiftRetention, nint TimeshiftMaxGb);
+    private sealed record Controls(
+        nint Path,
+        nint Browse,
+        nint Save,
+        nint Clear,
+        nint Close,
+        nint Status,
+        nint Info,
+        nint TimeshiftRetention,
+        nint TimeshiftMaxGb,
+        nint AutoRemuxToMp4 = 0,
+        nint DeleteFlvAfterAutoRemux = 0);
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     internal struct OpenFileName

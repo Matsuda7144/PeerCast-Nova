@@ -15,6 +15,10 @@ internal sealed class GenesisPathSettingsPage(GenesisGuiNextPlaybackSettings? pl
     private string _timeshiftRetentionHoursDraft = string.Empty;
     private string _timeshiftMaxGigabytesBaseline = string.Empty;
     private string _timeshiftMaxGigabytesDraft = string.Empty;
+    private bool _autoRemuxBaseline;
+    private bool _autoRemuxDraft;
+    private bool _deleteFlvAfterAutoRemuxBaseline;
+    private bool _deleteFlvAfterAutoRemuxDraft;
     private GenesisGuiNextPlaybackPreferences _playbackBaseline = GenesisGuiNextPlaybackPreferences.Default;
     private GenesisGuiNextPlaybackPreferences _playbackDraft = GenesisGuiNextPlaybackPreferences.Default;
 
@@ -26,7 +30,9 @@ internal sealed class GenesisPathSettingsPage(GenesisGuiNextPlaybackSettings? pl
         ? _playbackDraft != _playbackBaseline
         : _recordingDraft != _recordingBaseline ||
           _timeshiftRetentionHoursDraft != _timeshiftRetentionHoursBaseline ||
-          _timeshiftMaxGigabytesDraft != _timeshiftMaxGigabytesBaseline;
+          _timeshiftMaxGigabytesDraft != _timeshiftMaxGigabytesBaseline ||
+          _autoRemuxDraft != _autoRemuxBaseline ||
+          _deleteFlvAfterAutoRemuxDraft != _deleteFlvAfterAutoRemuxBaseline;
     internal GenesisPlaybackPlayerMode PlayerMode => _playbackDraft.PlayerMode;
     internal bool LowLatencyInternalPlayback => _playbackDraft.LowLatencyInternalPlayback;
     internal bool CanEditLowLatency => IsPlayback && PlayerMode == GenesisPlaybackPlayerMode.Internal;
@@ -42,6 +48,10 @@ internal sealed class GenesisPathSettingsPage(GenesisGuiNextPlaybackSettings? pl
     internal string? EffectiveDirectory => recording?.Presentation.EffectiveDirectory;
     internal string TimeshiftRetentionHoursDraft => _timeshiftRetentionHoursDraft;
     internal string TimeshiftMaxGigabytesDraft => _timeshiftMaxGigabytesDraft;
+    internal bool AutoRemuxToMp4Draft => _autoRemuxDraft;
+    internal bool DeleteFlvAfterAutoRemuxDraft => _deleteFlvAfterAutoRemuxDraft;
+    internal bool CanEditDeleteFlvAfterAutoRemux =>
+        Category == GenesisIntegratedSettingsCategory.Recording && _autoRemuxDraft;
     internal string TimeshiftSummaryText => recording is null
         ? string.Empty
         : GenesisRecordingOutputDirectorySettings.FormatTimeshiftRetentionSummary(
@@ -90,6 +100,8 @@ internal sealed class GenesisPathSettingsPage(GenesisGuiNextPlaybackSettings? pl
             _timeshiftMaxGigabytesDraft = _timeshiftMaxGigabytesBaseline =
                 (recording?.CurrentTimeshiftMaxTotalGigabytes ?? RecordingTimeshiftPolicy.DefaultMaxTotalGigabytes)
                 .ToString(CultureInfo.InvariantCulture);
+            _autoRemuxDraft = _autoRemuxBaseline = recording?.AutoRemuxRecordingToMp4 == true;
+            _deleteFlvAfterAutoRemuxDraft = _deleteFlvAfterAutoRemuxBaseline = recording?.DeleteFlvAfterAutoRemux == true;
         }
         Conflict = IsError = false;
     }
@@ -107,9 +119,13 @@ internal sealed class GenesisPathSettingsPage(GenesisGuiNextPlaybackSettings? pl
                 .ToString(CultureInfo.InvariantCulture);
             var currentMaxGb = (recording?.CurrentTimeshiftMaxTotalGigabytes ?? RecordingTimeshiftPolicy.DefaultMaxTotalGigabytes)
                 .ToString(CultureInfo.InvariantCulture);
+            var currentAutoRemux = recording?.AutoRemuxRecordingToMp4 == true;
+            var currentDeleteFlv = recording?.DeleteFlvAfterAutoRemux == true;
             if (Saved == _recordingBaseline &&
                 currentHours == _timeshiftRetentionHoursBaseline &&
-                currentMaxGb == _timeshiftMaxGigabytesBaseline)
+                currentMaxGb == _timeshiftMaxGigabytesBaseline &&
+                currentAutoRemux == _autoRemuxBaseline &&
+                currentDeleteFlv == _deleteFlvAfterAutoRemuxBaseline)
             {
                 return;
             }
@@ -183,6 +199,24 @@ internal sealed class GenesisPathSettingsPage(GenesisGuiNextPlaybackSettings? pl
         UpdateEditMessage();
     }
 
+    internal void SetAutoRemuxToMp4(bool enabled)
+    {
+        if (_released || Category != GenesisIntegratedSettingsCategory.Recording) return;
+        Refresh();
+        if (Conflict || _autoRemuxDraft == enabled) return;
+        _autoRemuxDraft = enabled;
+        UpdateEditMessage();
+    }
+
+    internal void SetDeleteFlvAfterAutoRemux(bool enabled)
+    {
+        if (_released || !CanEditDeleteFlvAfterAutoRemux) return;
+        Refresh();
+        if (Conflict || !CanEditDeleteFlvAfterAutoRemux || _deleteFlvAfterAutoRemuxDraft == enabled) return;
+        _deleteFlvAfterAutoRemuxDraft = enabled;
+        UpdateEditMessage();
+    }
+
     private void UpdateEditMessage()
     {
         if (!Conflict)
@@ -204,9 +238,17 @@ internal sealed class GenesisPathSettingsPage(GenesisGuiNextPlaybackSettings? pl
             var resetResult = recording!.ResetToDefault();
             if (resetResult == GenesisRecordingOutputDirectorySaveResult.Saved &&
                 (recording.ConfiguredTimeshiftRetentionHours is not null ||
-                 recording.ConfiguredTimeshiftMaxTotalGigabytes is not null))
+                 recording.ConfiguredTimeshiftMaxTotalGigabytes is not null ||
+                 recording.AutoRemuxRecordingToMp4 ||
+                 recording.DeleteFlvAfterAutoRemux))
             {
-                resetResult = recording.SaveTimeshiftPolicy(null, null);
+                resetResult = recording.SaveRecordingSettings(
+                    directoryValue: null,
+                    updateDirectory: false,
+                    retentionHours: null,
+                    maxTotalGigabytes: null,
+                    autoRemuxToMp4: false,
+                    deleteFlvAfterAutoRemux: false);
             }
 
             var resetSaved = resetResult == GenesisRecordingOutputDirectorySaveResult.Saved;
@@ -226,9 +268,13 @@ internal sealed class GenesisPathSettingsPage(GenesisGuiNextPlaybackSettings? pl
         }
 
         var directoryChanged = _recordingDraft != _recordingBaseline;
-        var result = directoryChanged
-            ? recording!.SaveRecordingSettings(Draft, updateDirectory: true, retentionHours, maxGigabytes)
-            : recording!.SaveTimeshiftPolicy(retentionHours, maxGigabytes);
+        var result = recording!.SaveRecordingSettings(
+            Draft,
+            updateDirectory: directoryChanged,
+            retentionHours,
+            maxGigabytes,
+            _autoRemuxDraft,
+            _deleteFlvAfterAutoRemuxDraft);
         var saved = result == GenesisRecordingOutputDirectorySaveResult.Saved;
         Message = saved ? "保存しました。" + GenesisRecordingOutputDirectorySettings.NextStartNotice : recording.Presentation.Error!;
         if (saved) Reload();
@@ -323,6 +369,8 @@ internal sealed class GenesisPathSettingsPage(GenesisGuiNextPlaybackSettings? pl
         _recordingDraft = _recordingBaseline = string.Empty;
         _timeshiftRetentionHoursDraft = _timeshiftRetentionHoursBaseline = string.Empty;
         _timeshiftMaxGigabytesDraft = _timeshiftMaxGigabytesBaseline = string.Empty;
+        _autoRemuxDraft = _autoRemuxBaseline = false;
+        _deleteFlvAfterAutoRemuxDraft = _deleteFlvAfterAutoRemuxBaseline = false;
         _playbackDraft = _playbackBaseline = GenesisGuiNextPlaybackPreferences.Default;
         Conflict = IsError = false;
     }

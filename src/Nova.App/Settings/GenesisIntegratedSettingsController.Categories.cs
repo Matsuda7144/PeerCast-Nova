@@ -27,6 +27,8 @@ internal sealed partial class GenesisIntegratedSettingsController
     private nint _timeshiftMaxGbLabel;
     private nint _timeshiftMaxGbInput;
     private nint _timeshiftSummaryLabel;
+    private nint _autoRemuxToMp4;
+    private nint _deleteFlvAfterAutoRemux;
     private nint _notifyNew;
     private nint _notifyFavorite;
     private nint _notifySound;
@@ -66,6 +68,8 @@ internal sealed partial class GenesisIntegratedSettingsController
         _connectionAutoMapping,
         _ypEnabled,
         _lowLatencyPlayback,
+        _autoRemuxToMp4,
+        _deleteFlvAfterAutoRemux,
     ];
 
     private bool PlaybackCategory => _settingsCategory == GenesisIntegratedSettingsCategory.Playback;
@@ -173,6 +177,8 @@ internal sealed partial class GenesisIntegratedSettingsController
         _ = SendMessageW(_timeshiftMaxGbInput, 0x00C5, 6, 0);
         _ = Win32AccessibilityAnnotation.SetName(_timeshiftMaxGbInput, "タイムシフト最大合計容量GB（0で無制限）");
         _timeshiftSummaryLabel = CreateWindowExW(0, "STATIC", string.Empty, WindowStyleChild | WindowStyleVisible, 0, 0, 1, 1, _settingsPane, 0, instance, 0);
+        _autoRemuxToMp4 = Check("録画完了後に自動で MP4 に変換する（無劣化）", AutoRemuxToMp4Id);
+        _deleteFlvAfterAutoRemux = Check("MP4 変換後に元の FLV ファイルを削除する", DeleteFlvAfterAutoRemuxId);
         _notifySoundLabel = CreateWindowExW(0, "STATIC", "通知音ファイル", WindowStyleChild | WindowStyleVisible, 0, 0, 1, 1, _settingsPane, 0, instance, 0);
         _notifySoundPath = CreateWindowExW(
             0,
@@ -295,6 +301,8 @@ internal sealed partial class GenesisIntegratedSettingsController
         Show(_timeshiftMaxGbLabel, recordingCategory);
         Show(_timeshiftMaxGbInput, recordingCategory);
         Show(_timeshiftSummaryLabel, recordingCategory);
+        Show(_autoRemuxToMp4, recordingCategory);
+        Show(_deleteFlvAfterAutoRemux, recordingCategory);
         Show(_notifySoundLabel, notification);
         Show(_notifySoundPath, notification);
         Show(_notifySoundBrowse, notification);
@@ -437,6 +445,16 @@ internal sealed partial class GenesisIntegratedSettingsController
         else if (id == LowLatencyPlaybackId && control == _lowLatencyPlayback && PlaybackCategory)
         {
             _pathSettings!.SetLowLatencyInternalPlayback(SendMessageW(control, 0x00F0, 0, 0) == 1);
+            Refresh();
+        }
+        else if (id == AutoRemuxToMp4Id && control == _autoRemuxToMp4 && _settingsCategory == GenesisIntegratedSettingsCategory.Recording)
+        {
+            _pathSettings!.SetAutoRemuxToMp4(SendMessageW(control, 0x00F0, 0, 0) == 1);
+            Refresh();
+        }
+        else if (id == DeleteFlvAfterAutoRemuxId && control == _deleteFlvAfterAutoRemux && _settingsCategory == GenesisIntegratedSettingsCategory.Recording)
+        {
+            _pathSettings!.SetDeleteFlvAfterAutoRemux(SendMessageW(control, 0x00F0, 0, 0) == 1);
             Refresh();
         }
         else if (id == SettingsBrowseId && control == _settingsBrowse && PathCategory)
@@ -618,6 +636,9 @@ internal sealed partial class GenesisIntegratedSettingsController
                 _ = SetWindowTextW(_generalRuntime, "現在の保存先: " + page.RuntimeDirectory);
                 _ = SetWindowTextW(_generalConfigured, "設定済み保存先: " + page.EffectiveDirectory + (page.Saved.Length == 0 ? "（既定）" : string.Empty));
                 _ = SetWindowTextW(_timeshiftSummaryLabel, "現在: " + page.TimeshiftSummaryText + "（0=無制限）");
+                _ = SendMessageW(_autoRemuxToMp4, 0x00F1, page.AutoRemuxToMp4Draft ? 1u : 0u, 0);
+                _ = SendMessageW(_deleteFlvAfterAutoRemux, 0x00F1, page.DeleteFlvAfterAutoRemuxDraft ? 1u : 0u, 0);
+                _ = EnableWindow(_deleteFlvAfterAutoRemux, page.CanEditDeleteFlvAfterAutoRemux);
             }
 
             _updatingSettingsPath = true;
@@ -717,6 +738,8 @@ internal sealed partial class GenesisIntegratedSettingsController
             MoveControl(_timeshiftMaxGbLabel, GenesisGuiNextSettingsLayout.TimeshiftMaxGbLabel);
             MoveControl(_timeshiftMaxGbInput, GenesisGuiNextSettingsLayout.TimeshiftMaxGbInput);
             MoveControl(_timeshiftSummaryLabel, layout.TimeshiftSummaryLabel);
+            MoveControl(_autoRemuxToMp4, GenesisGuiNextSettingsLayout.AutoRemuxToMp4Check);
+            MoveControl(_deleteFlvAfterAutoRemux, layout.DeleteFlvAfterAutoRemuxCheck);
             MoveControl(_generalStatus, layout.PathStatus(PlaybackCategory));
         }
         else if (_settingsCategory == GenesisIntegratedSettingsCategory.Notifications)
