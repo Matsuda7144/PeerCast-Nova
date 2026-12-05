@@ -126,17 +126,22 @@ public sealed partial class PcpChannelSessionTests
 
         Assert.Equal(5, result.PacketCount);
         Assert.NotNull(reportsAt20Min);
-        var activeReport = Assert.Single(reportsAt20Min!);
-        Assert.Equal(upstreamSid, activeReport.Host.PeerSessionId);
+        Assert.Equal(2, reportsAt20Min!.Count);
+        var activeReport = Assert.Single(reportsAt20Min, r => r.Host.PeerSessionId == upstreamSid);
+        var idleReport = Assert.Single(reportsAt20Min, r => r.Host.PeerSessionId == idleHost.PeerSessionId);
         Assert.Equal(TimeSpan.FromMinutes(20), activeReport.Age);
         Assert.True(activeReport.MediaActive);
+        Assert.Equal(TimeSpan.FromMinutes(20), idleReport.Age);
+        Assert.False(idleReport.MediaActive);
 
         Assert.NotNull(candidatesAt20Min);
         var activeCandidate = Assert.Single(candidatesAt20Min!);
         Assert.Equal(upstreamSid, activeCandidate.Host.PeerSessionId);
 
-        // 接続終了後はメディア維持が解除され、期限切れの上流レポートもクリアされる。
-        Assert.Empty(peers.ObserveLocalTree().Reports);
+        // 接続終了後はメディア維持が解除されるが、観測ピア自体はチャンネル存続中（Dispose まで）保持される。
+        var reportsAfterQuit = peers.ObserveLocalTree().Reports;
+        Assert.Equal(2, reportsAfterQuit.Count);
+        Assert.All(reportsAfterQuit, r => Assert.False(r.MediaActive));
     }
 
     private static PcpAtom CreateMediaDataPacketAtom(uint position, byte[] payload) =>

@@ -75,9 +75,6 @@ internal sealed partial class PcpPeerDirectory
     private bool IsReportMediaActiveLocked(Report report, long now) =>
         report.LastMediaAt is { } mediaAt && _clock.GetElapsedTime(mediaAt, now) < Lifetime;
 
-    private bool IsReportAliveLocked(Report report, long now) =>
-        _clock.GetElapsedTime(report.At, now) < Lifetime || IsReportMediaActiveLocked(report, now);
-
     private static long ReportFreshnessTimestamp(Report report) =>
         report.LastMediaAt is { } mediaAt && mediaAt > report.At ? mediaAt : report.At;
 
@@ -111,7 +108,7 @@ internal sealed partial class PcpPeerDirectory
         { _reportWindow = now; _reportUpdates = 0; }
         if (_reportUpdates >= 64) return;
         _reportUpdates++;
-        _reports.RemoveAll(r => !IsReportAliveLocked(r, now));
+        // リレーツリー表示用の観測ピアはチャンネル存続中（Dispose まで）保持し、上限超過時のみ最古から追い出す。
         if (host.ChannelId != ChannelId || host.PeerSessionId is not { } sid || sid == Guid.Empty ||
             sid == LocalSessionId || !ReportEndpoint(host.GlobalEndpoint) && !ReportEndpoint(host.LocalEndpoint)) return;
         host = host with
@@ -145,7 +142,6 @@ internal sealed partial class PcpPeerDirectory
         lock (_gate)
         {
             var now = _clock.GetTimestamp();
-            _reports.RemoveAll(r => !IsReportAliveLocked(r, now));
             return new(ChannelId, LocalSessionId, _retired ? null : PcpLocalRelayEndpoint.Copy(_localEndpoint),
                 Array.AsReadOnly((_retired ? [] : _downstreams.Select(p => new PcpLocalPeerConnection(p.Key, PcpLocalPeerIdentity.Copy(p.Value))).ToArray())),
                 Array.AsReadOnly((_retired ? [] : _reports.Select(r => new PcpLocalReportedHostObservation(
