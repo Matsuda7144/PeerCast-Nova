@@ -18,6 +18,7 @@ internal sealed class LibMpvPlaybackBbsPopup : IDisposable
     private const int DefaultPostsPerNotch = 2;
 
     private const uint WindowStylePopup = 0x80000000; // WS_POPUP
+    private const uint WindowStyleChild = 0x44000000; // WS_CHILD | WS_CLIPSIBLINGS
     private const uint ExStylePopupLayered = 0x08080080; // WS_EX_NOACTIVATE | WS_EX_LAYERED | WS_EX_TOOLWINDOW
     private const uint LayeredAlphaFlag = 0x00000002; // LWA_ALPHA
     private const byte PopupOpacity = 236;
@@ -30,6 +31,7 @@ internal sealed class LibMpvPlaybackBbsPopup : IDisposable
 
     private const uint WindowMessagePaint = 0x000F;
     private const uint WindowMessageEraseBkgnd = 0x0014;
+    private const uint WindowMessageRightButtonUp = 0x0205;
     private const uint WindowMessageMouseWheel = 0x020A;
 
     private const uint DrawTextCalcWrap = 0x00000C10; // DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX
@@ -43,6 +45,7 @@ internal sealed class LibMpvPlaybackBbsPopup : IDisposable
 
     private readonly nint _instance;
     private readonly nint _ownerWindow;
+    private readonly bool _embedded;
     private readonly string _className;
     private readonly WindowProcedure _windowProcedure;
     private ushort _classAtom;
@@ -62,11 +65,14 @@ internal sealed class LibMpvPlaybackBbsPopup : IDisposable
     private bool _visible;
     private bool _disposed;
 
-    public LibMpvPlaybackBbsPopup(nint instance, nint ownerWindow)
+    public LibMpvPlaybackBbsPopup(nint instance, nint ownerWindow, bool embedded = false)
     {
         _instance = instance;
         _ownerWindow = ownerWindow;
-        _className = $"PeerCastNovaBbsPopup-{Guid.NewGuid():N}";
+        _embedded = embedded;
+        _className = embedded
+            ? $"PeerCastNovaBbsSidePanel-{Guid.NewGuid():N}"
+            : $"PeerCastNovaBbsPopup-{Guid.NewGuid():N}";
         _windowProcedure = ProcessWindowMessage;
 
         _backgroundBrush = CreateSolidBrush(ColorBackground);
@@ -90,10 +96,10 @@ internal sealed class LibMpvPlaybackBbsPopup : IDisposable
         }
 
         _window = CreateWindowExW(
-            ExStylePopupLayered,
+            embedded ? 0u : ExStylePopupLayered,
             _className,
             string.Empty,
-            WindowStylePopup,
+            embedded ? WindowStyleChild : WindowStylePopup,
             0,
             0,
             420,
@@ -102,11 +108,13 @@ internal sealed class LibMpvPlaybackBbsPopup : IDisposable
             0,
             instance,
             0);
-        if (_window != 0)
+        if (_window != 0 && !embedded)
         {
             _ = SetLayeredWindowAttributes(_window, 0, PopupOpacity, LayeredAlphaFlag);
         }
     }
+
+    public event Action? RightClicked;
 
     public bool IsVisible => _visible && _window != 0;
 
@@ -160,7 +168,7 @@ internal sealed class LibMpvPlaybackBbsPopup : IDisposable
 
     public void ShowAbove(int anchorScreenLeft, int anchorScreenTop, int anchorWidth, int videoHeight)
     {
-        if (_disposed || _window == 0)
+        if (_disposed || _window == 0 || _embedded)
         {
             return;
         }
@@ -200,6 +208,54 @@ internal sealed class LibMpvPlaybackBbsPopup : IDisposable
         }
 
         // 既に同位置・同サイズで表示中なら再描画せず、ホバー移動時のチラつきを防ぐ。
+        if (!wasVisible || boundsChanged)
+        {
+            _ = InvalidateRect(_window, 0, false);
+        }
+    }
+
+    public void SetEmbeddedBounds(int x, int y, int width, int height, bool visible)
+    {
+        if (_disposed || _window == 0 || !_embedded)
+        {
+            return;
+        }
+
+        if (!visible || width <= 0 || height <= 0)
+        {
+            Hide();
+            return;
+        }
+
+        var boundsChanged = HasBoundsChanged(
+            _hasBounds,
+            _lastX,
+            _lastY,
+            _lastWidth,
+            _lastHeight,
+            x,
+            y,
+            width,
+            height);
+        var wasVisible = _visible;
+
+        if (boundsChanged)
+        {
+            _lastX = x;
+            _lastY = y;
+            _lastWidth = width;
+            _lastHeight = height;
+            _hasBounds = true;
+            _ = MoveWindow(_window, x, y, width, height, true);
+        }
+
+        if (!wasVisible)
+        {
+            _scrollOffsetFromBottom = 0;
+            _visible = true;
+            _ = ShowWindow(_window, ShowNoActivate);
+        }
+
         if (!wasVisible || boundsChanged)
         {
             _ = InvalidateRect(_window, 0, false);
@@ -295,6 +351,10 @@ internal sealed class LibMpvPlaybackBbsPopup : IDisposable
             case WindowMessageMouseWheel:
                 var delta = unchecked((short)((wParam >> 16) & 0xFFFF));
                 ScrollByWheelDelta(delta);
+                return 0;
+
+            case WindowMessageRightButtonUp when _embedded:
+                RightClicked?.Invoke();
                 return 0;
 
             default:

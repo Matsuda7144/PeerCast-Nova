@@ -296,6 +296,13 @@ internal static class Win32WindowNativeMethods
     internal static extern nint LoadCursorW(nint instance, nint cursorName);
 
     [DllImport("user32.dll")]
+    internal static extern nint SetCursor(nint cursor);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool IsZoomed(nint window);
+
+    [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     internal static extern bool EnableWindow(
         nint window,
