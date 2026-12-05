@@ -65,6 +65,7 @@ public sealed class GenesisRecordingLibraryDiscoveryTests : IDisposable
 
     [Theory]
     [InlineData("regular.flv", FileAttributes.Normal, true)]
+    [InlineData("regular.mp4", FileAttributes.Normal, true)]
     [InlineData("regular.bin", FileAttributes.Normal, true)]
     [InlineData("unfinished.flv.partial", FileAttributes.Normal, false)]
     [InlineData("data.txt", FileAttributes.Normal, false)]
@@ -98,6 +99,7 @@ public sealed class GenesisRecordingLibraryDiscoveryTests : IDisposable
 
     [Theory]
     [InlineData("legacy.flv", nameof(GenesisRecordingLibraryContainer.FlvCandidate))]
+    [InlineData("legacy.mp4", nameof(GenesisRecordingLibraryContainer.Mp4Candidate))]
     [InlineData("legacy.bin", nameof(GenesisRecordingLibraryContainer.UnknownContainerCandidate))]
     [InlineData("20269999_bad.flv", nameof(GenesisRecordingLibraryContainer.FlvCandidate))]
     public async Task LegacyContainerAndUnknownMetadataStayTruthful(string filename, string container)
@@ -232,7 +234,7 @@ public sealed class GenesisRecordingLibraryDiscoveryTests : IDisposable
     public async Task EveryOutsideRootHistoryPathIsProbedWithoutParentRegistration(string kind, string expected)
     {
         AddRoot(Root);
-        var path = Path.Combine(OtherRoot, "past.mp4");
+        var path = Path.Combine(OtherRoot, "past.mkv");
         var fact = Fact(path); _history.ObserveTerminal(fact);
         if (kind == "available") _files.Metadata[path] = Metadata();
         else _files.Read = (_, _) => throw Failure(kind);

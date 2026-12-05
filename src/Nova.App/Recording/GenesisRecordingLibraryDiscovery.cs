@@ -242,11 +242,12 @@ internal sealed class GenesisRecordingLibraryDiscovery
     }
 
     private static bool IsPartial(string path) => ExtensionEquals(path, ".partial");
-    private static bool IsRootCandidate(string path) => ExtensionEquals(path, ".flv") || ExtensionEquals(path, ".bin");
+    private static bool IsRootCandidate(string path) => ExtensionEquals(path, ".flv") || ExtensionEquals(path, ".mp4") || ExtensionEquals(path, ".bin");
     private static bool ExtensionEquals(string path, string extension) => Paths.Equals(Path.GetExtension(path), extension);
     private static GenesisRecordingLibraryContainer Container(string path) => ExtensionEquals(path, ".flv")
-        ? GenesisRecordingLibraryContainer.FlvCandidate : ExtensionEquals(path, ".bin")
-            ? GenesisRecordingLibraryContainer.UnknownContainerCandidate : GenesisRecordingLibraryContainer.UnsupportedExtension;
+        ? GenesisRecordingLibraryContainer.FlvCandidate : ExtensionEquals(path, ".mp4")
+            ? GenesisRecordingLibraryContainer.Mp4Candidate : ExtensionEquals(path, ".bin")
+                ? GenesisRecordingLibraryContainer.UnknownContainerCandidate : GenesisRecordingLibraryContainer.UnsupportedExtension;
     private static bool IsFileSystemFailure(Exception exception) => exception is IOException or UnauthorizedAccessException or
         SecurityException or ArgumentException or NotSupportedException;
     private static (GenesisRecordingLibraryAvailability, GenesisRecordingLibraryFailure) MapFailure(Exception exception) => exception switch

@@ -139,14 +139,15 @@ internal static class GenesisChannelContextMenuNative
         bool fileExists,
         bool canPlayInInternalPlayer = false,
         bool isTimeshift = false,
-        bool canRemoveFromLibrary = false)
+        bool canRemoveFromLibrary = false,
+        bool canRemuxToMp4 = false)
     {
         if (owner == 0 || !GetCursorPos(out var cursor))
         {
             return GenesisRecordingFileContextCommand.None;
         }
 
-        return ShowRecordingFileAt(owner, cursor, fileExists, canPlayInInternalPlayer, isTimeshift, canRemoveFromLibrary);
+        return ShowRecordingFileAt(owner, cursor, fileExists, canPlayInInternalPlayer, isTimeshift, canRemoveFromLibrary, canRemuxToMp4);
     }
 
     internal static GenesisRecordingFileContextCommand ShowRecordingFileForRow(
@@ -156,7 +157,8 @@ internal static class GenesisChannelContextMenuNative
         bool fileExists,
         bool canPlayInInternalPlayer = false,
         bool isTimeshift = false,
-        bool canRemoveFromLibrary = false)
+        bool canRemoveFromLibrary = false,
+        bool canRemuxToMp4 = false)
     {
         if (owner == 0 || listView == 0 || row < 0)
         {
@@ -164,7 +166,7 @@ internal static class GenesisChannelContextMenuNative
         }
 
         return TryGetRowAnchor(listView, row, out var anchor)
-            ? ShowRecordingFileAt(owner, anchor, fileExists, canPlayInInternalPlayer, isTimeshift, canRemoveFromLibrary)
+            ? ShowRecordingFileAt(owner, anchor, fileExists, canPlayInInternalPlayer, isTimeshift, canRemoveFromLibrary, canRemuxToMp4)
             : GenesisRecordingFileContextCommand.None;
     }
 
@@ -481,7 +483,8 @@ internal static class GenesisChannelContextMenuNative
         bool fileExists,
         bool canPlayInInternalPlayer,
         bool isTimeshift,
-        bool canRemoveFromLibrary)
+        bool canRemoveFromLibrary,
+        bool canRemuxToMp4)
     {
         var menu = CreatePopupMenu();
         if (menu == 0)
@@ -517,6 +520,16 @@ internal static class GenesisChannelContextMenuNative
                     availableFlag,
                     (nuint)GenesisRecordingFileContextCommand.PromoteToPermanent,
                     "永久保存に昇格"))
+            {
+                return GenesisRecordingFileContextCommand.None;
+            }
+
+            if (canRemuxToMp4 &&
+                !AppendMenuW(
+                    menu,
+                    availableFlag,
+                    (nuint)GenesisRecordingFileContextCommand.RemuxToMp4,
+                    "MP4 に変換（無劣化）"))
             {
                 return GenesisRecordingFileContextCommand.None;
             }

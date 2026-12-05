@@ -5,7 +5,7 @@ namespace PeerCast.Nova.App;
 internal enum GenesisRecordingLibraryObservationState { NotObservedYet, Observed }
 internal enum GenesisRecordingLibraryAvailability { Available, Missing, Unavailable }
 internal enum GenesisRecordingLibraryFailure { None, AccessDenied, Io, InvalidPath, NotRegularFile, ReparsePoint }
-internal enum GenesisRecordingLibraryContainer { FlvCandidate, UnknownContainerCandidate, UnsupportedExtension }
+internal enum GenesisRecordingLibraryContainer { FlvCandidate, Mp4Candidate, UnknownContainerCandidate, UnsupportedExtension }
 internal enum GenesisRecordingLibraryLink { LegacyOrUnlinked, HistoryLinked }
 internal enum GenesisRecordingLibraryRefreshStatus { Published, Unchanged, Cancelled }
 internal enum GenesisRecordingStorageKind { Standard = 0, Timeshift = 1 }

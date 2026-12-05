@@ -200,6 +200,7 @@ internal sealed class LibMpvPlaybackPlayerLauncher : IDailyPlaybackPlayerLaunche
 
         var ext = Path.GetExtension(path);
         if (!string.Equals(ext, ".flv", StringComparison.OrdinalIgnoreCase) &&
+            !string.Equals(ext, ".mp4", StringComparison.OrdinalIgnoreCase) &&
             !string.Equals(ext, ".bin", StringComparison.OrdinalIgnoreCase))
         {
             return false;
@@ -251,7 +252,12 @@ internal sealed class LibMpvPlaybackPlayerLauncher : IDailyPlaybackPlayerLaunche
         LibMpvPlaybackWindowStateStore? windowStateStore,
         CancellationToken cancellationToken)
     {
-        var format = source.Container == PlaybackMediaContainer.FragmentedMp4 ? "fMP4" : "FLV";
+        var format = source.IsLocalRecordedFile &&
+                     string.Equals(Path.GetExtension(source.StreamUrl), ".mp4", StringComparison.OrdinalIgnoreCase)
+            ? "MP4"
+            : source.Container == PlaybackMediaContainer.FragmentedMp4
+                ? "fMP4"
+                : "FLV";
         var prefix = source.IsLocalRecordedFile
             ? "[録画再生] "
             : source.IsTimeshift

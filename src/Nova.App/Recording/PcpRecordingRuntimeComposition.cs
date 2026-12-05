@@ -22,6 +22,7 @@ public sealed class PcpRecordingRuntimeComposition : IAsyncDisposable
     private readonly RecordingTransformDiagnosticFile? diagnostics;
     private readonly GenesisRecordingOutputDirectorySettings? outputDirectorySettings;
     private readonly GenesisRecordingTimeshiftManager timeshiftManager;
+    private readonly GenesisRecordingRemuxService remuxService;
     private readonly HashSet<Task> coordinatorReleaseTasks = [];
     private Func<IReadOnlyCollection<string>>? protectedPlaybackPathsProvider;
     private Task? disposeTask;
@@ -118,6 +119,7 @@ public sealed class PcpRecordingRuntimeComposition : IAsyncDisposable
             recordingRuntime.GetActiveLiveFileHandles,
             () => protectedPlaybackPathsProvider?.Invoke() ?? Array.Empty<string>(),
             observationTimeProvider);
+        remuxService = new GenesisRecordingRemuxService(recordingRuntime.GetActiveLiveFileHandles);
         RecordingHistory.Changed += OnRecordingHistoryChanged;
     }
 
@@ -141,6 +143,8 @@ public sealed class PcpRecordingRuntimeComposition : IAsyncDisposable
         protectedPlaybackPathsProvider = provider;
 
     internal GenesisRecordingTimeshiftManager TimeshiftManager => timeshiftManager;
+
+    internal GenesisRecordingRemuxService RemuxService => remuxService;
 
     internal string RecordingDirectory => filePathProvider.BaseDirectory;
 
@@ -240,6 +244,15 @@ public sealed class PcpRecordingRuntimeComposition : IAsyncDisposable
         }
 
         List<Exception>? failures = null;
+
+        try
+        {
+            await remuxService.DisposeAsync().ConfigureAwait(false);
+        }
+        catch (Exception exception)
+        {
+            (failures ??= []).Add(exception);
+        }
 
         try
         {

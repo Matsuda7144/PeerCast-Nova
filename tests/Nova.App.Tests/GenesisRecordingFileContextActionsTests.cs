@@ -238,6 +238,61 @@ public sealed class GenesisRecordingFileContextActionsTests
         Assert.Equal(1, refreshes);
     }
 
+    [Fact]
+    public async Task ExecuteAsyncDispatchesRemuxToMp4AndValidatesConstraints()
+    {
+        var flvPath = Path.Combine(SampleRoot, "record.flv");
+        var mp4Path = Path.Combine(SampleRoot, "record.mp4");
+        var flvTarget = new GenesisRecordingFileContextTarget(flvPath, "record.flv", IsLibraryRow: true);
+        Assert.True(flvTarget.CanRemuxToMp4);
+
+        var successEffects = new FakeEffects
+        {
+            Exists = true,
+            RemuxResult = new(GenesisRecordingRemuxStatus.Succeeded, mp4Path, TimeSpan.FromSeconds(10), 4096, "完了"),
+        };
+        var refreshes = 0;
+        Assert.True(await GenesisRecordingFileContextActions.ExecuteAsync(
+            flvTarget,
+            GenesisRecordingFileContextCommand.RemuxToMp4,
+            successEffects,
+            () =>
+            {
+                refreshes++;
+                return Task.CompletedTask;
+            }));
+        Assert.Equal([flvPath], successEffects.Remuxed);
+        Assert.Single(successEffects.Infos);
+        Assert.Empty(successEffects.Errors);
+        Assert.Equal(1, refreshes);
+
+        var mp4Target = new GenesisRecordingFileContextTarget(mp4Path, "record.mp4", IsLibraryRow: true);
+        Assert.False(mp4Target.CanRemuxToMp4);
+        Assert.False(await GenesisRecordingFileContextActions.ExecuteAsync(
+            mp4Target,
+            GenesisRecordingFileContextCommand.RemuxToMp4,
+            successEffects));
+        Assert.Single(successEffects.Errors);
+
+        var missingEffects = new FakeEffects { Exists = false };
+        Assert.False(await GenesisRecordingFileContextActions.ExecuteAsync(
+            flvTarget,
+            GenesisRecordingFileContextCommand.RemuxToMp4,
+            missingEffects));
+        Assert.Single(missingEffects.Errors);
+
+        var failEffects = new FakeEffects
+        {
+            Exists = true,
+            RemuxResult = new(GenesisRecordingRemuxStatus.UnsupportedCodec, Message: "非対応コーデック"),
+        };
+        Assert.False(await GenesisRecordingFileContextActions.ExecuteAsync(
+            flvTarget,
+            GenesisRecordingFileContextCommand.RemuxToMp4,
+            failEffects));
+        Assert.Single(failEffects.Errors);
+    }
+
     private sealed class FakeEffects : IGenesisRecordingFileContextEffects
     {
         public bool Exists { get; init; }
@@ -248,14 +303,18 @@ public sealed class GenesisRecordingFileContextActionsTests
             new(GenesisRecordingPromoteStatus.Failed, Message: "failed");
         public GenesisRecordingLibraryExcludeResult RemoveFromLibraryResult { get; init; } =
             new(GenesisRecordingLibraryExcludeStatus.Failed, "failed");
+        public GenesisRecordingRemuxResult RemuxResult { get; init; } =
+            new(GenesisRecordingRemuxStatus.Failed, Message: "failed");
         public List<string> Played { get; } = [];
         public List<(string Path, string? Title)> InternalPlayed { get; } = [];
         public List<string> Promoted { get; } = [];
         public List<string> RemovedFromLibrary { get; } = [];
+        public List<string> Remuxed { get; } = [];
         public List<string> Revealed { get; } = [];
         public List<string> Copied { get; } = [];
         public List<string> Deleted { get; } = [];
         public List<(string Title, string Message)> Errors { get; } = [];
+        public List<(string Title, string Message)> Infos { get; } = [];
 
         public bool FileExists(string filePath) => Exists;
         public void PlayFile(string filePath) => Played.Add(filePath);
@@ -264,6 +323,7 @@ public sealed class GenesisRecordingFileContextActionsTests
         public bool ConfirmDelete(string displayName, string filePath) => ConfirmDeleteResult;
         public void DeleteFile(string filePath) => Deleted.Add(filePath);
         public void ReportError(string title, string message) => Errors.Add((title, message));
+        public void ReportInfo(string title, string message) => Infos.Add((title, message));
         public ValueTask<GenesisTimeshiftPlaybackCommandOutcome> PlayInInternalPlayerAsync(string filePath, string? displayTitle)
         {
             InternalPlayed.Add((filePath, displayTitle));
@@ -278,6 +338,11 @@ public sealed class GenesisRecordingFileContextActionsTests
         {
             RemovedFromLibrary.Add(filePath);
             return ValueTask.FromResult(RemoveFromLibraryResult);
+        }
+        public ValueTask<GenesisRecordingRemuxResult> RemuxToMp4Async(string filePath)
+        {
+            Remuxed.Add(filePath);
+            return ValueTask.FromResult(RemuxResult);
         }
     }
 }

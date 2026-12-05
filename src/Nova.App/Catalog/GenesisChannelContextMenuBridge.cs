@@ -641,13 +641,15 @@ internal sealed class GenesisChannelContextMenuBridge : IAsyncDisposable
                     fileExists,
                     canPlayInInternal,
                     target.IsTimeshift,
-                    target.IsLibraryRow)
+                    target.IsLibraryRow,
+                    target.CanRemuxToMp4)
                 : GenesisChannelContextMenuNative.ShowRecordingFile(
                     menuOwner,
                     fileExists,
                     canPlayInInternal,
                     target.IsTimeshift,
-                    target.IsLibraryRow);
+                    target.IsLibraryRow,
+                    target.CanRemuxToMp4);
             if (command == GenesisRecordingFileContextCommand.None)
             {
                 return;

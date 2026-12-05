@@ -13,6 +13,7 @@ internal enum GenesisRecordingFileContextCommand
     PlayInInternalPlayer = 5,
     PromoteToPermanent = 6,
     RemoveFromLibrary = 7,
+    RemuxToMp4 = 8,
 }
 
 internal sealed record GenesisRecordingFileContextTarget(
@@ -20,7 +21,11 @@ internal sealed record GenesisRecordingFileContextTarget(
     string DisplayName,
     bool IsLibraryRow,
     string? ChannelTitle = null,
-    bool IsTimeshift = false);
+    bool IsTimeshift = false)
+{
+    public bool CanRemuxToMp4 =>
+        string.Equals(Path.GetExtension(FilePath), ".flv", StringComparison.OrdinalIgnoreCase);
+}
 
 internal interface IGenesisRecordingFileContextEffects
 {
@@ -31,6 +36,7 @@ internal interface IGenesisRecordingFileContextEffects
     bool ConfirmDelete(string displayName, string filePath);
     void DeleteFile(string filePath);
     void ReportError(string title, string message);
+    void ReportInfo(string title, string message) { }
 
     ValueTask<GenesisTimeshiftPlaybackCommandOutcome> PlayInInternalPlayerAsync(
         string filePath,
@@ -48,6 +54,11 @@ internal interface IGenesisRecordingFileContextEffects
         ValueTask.FromResult(new GenesisRecordingLibraryExcludeResult(
             GenesisRecordingLibraryExcludeStatus.Failed,
             "ライブラリからの削除は利用できません。"));
+
+    ValueTask<GenesisRecordingRemuxResult> RemuxToMp4Async(string filePath) =>
+        ValueTask.FromResult(new GenesisRecordingRemuxResult(
+            GenesisRecordingRemuxStatus.Failed,
+            Message: "MP4 への変換は利用できません。"));
 }
 
 internal static class GenesisRecordingFileContextActions
@@ -173,6 +184,49 @@ internal static class GenesisRecordingFileContextActions
 
                     return true;
 
+                case GenesisRecordingFileContextCommand.RemuxToMp4:
+                    if (!target.CanRemuxToMp4)
+                    {
+                        effects.ReportError(
+                            "MP4 変換（無劣化）",
+                            "無劣化 MP4 変換は .flv ファイルのみ対応しています。");
+                        return false;
+                    }
+
+                    if (!effects.FileExists(target.FilePath))
+                    {
+                        effects.ReportError(
+                            "録画ファイル操作",
+                            $"録画ファイルが見つかりません:\n{target.FilePath}");
+                        return false;
+                    }
+
+                    var remuxResult = await effects.RemuxToMp4Async(target.FilePath)
+                        .ConfigureAwait(false);
+                    if (!remuxResult.Succeeded)
+                    {
+                        effects.ReportError(
+                            "MP4 変換（無劣化）",
+                            remuxResult.Message ?? "MP4 への変換に失敗しました。");
+                        return false;
+                    }
+
+                    if (refreshAfterDelete is not null)
+                    {
+                        try
+                        {
+                            await refreshAfterDelete().ConfigureAwait(false);
+                        }
+                        catch
+                        {
+                        }
+                    }
+
+                    effects.ReportInfo(
+                        "MP4 変換（無劣化）",
+                        remuxResult.Message ?? $"無劣化 MP4 変換が完了しました:\n{remuxResult.DestinationPath}");
+                    return true;
+
                 case GenesisRecordingFileContextCommand.PlayFile:
                     if (!effects.FileExists(target.FilePath))
                     {
@@ -277,6 +331,7 @@ internal sealed class SystemGenesisRecordingFileContextEffects(
     private const uint MbYesNo = 0x00000004;
     private const uint MbIconError = 0x00000010;
     private const uint MbIconWarning = 0x00000030;
+    private const uint MbIconInformation = 0x00000040;
     private const uint MbDefButton2 = 0x00000100;
     private const int IdYes = 6;
 
@@ -321,6 +376,9 @@ internal sealed class SystemGenesisRecordingFileContextEffects(
     public void ReportError(string title, string message) =>
         _ = MessageBoxW(owner, message, title, MbOk | MbIconError);
 
+    public void ReportInfo(string title, string message) =>
+        _ = MessageBoxW(owner, message, title, MbOk | MbIconInformation);
+
     public ValueTask<GenesisTimeshiftPlaybackCommandOutcome> PlayInInternalPlayerAsync(
         string filePath,
         string? displayTitle) =>
@@ -343,4 +401,11 @@ internal sealed class SystemGenesisRecordingFileContextEffects(
             : ValueTask.FromResult(new GenesisRecordingLibraryExcludeResult(
                 GenesisRecordingLibraryExcludeStatus.Failed,
                 "ライブラリからの削除は利用できません。"));
+
+    public ValueTask<GenesisRecordingRemuxResult> RemuxToMp4Async(string filePath) =>
+        viewModel is not null
+            ? viewModel.RemuxRecordedFileToMp4Async(filePath)
+            : ValueTask.FromResult(new GenesisRecordingRemuxResult(
+                GenesisRecordingRemuxStatus.Failed,
+                Message: "MP4 への変換は利用できません。"));
 }

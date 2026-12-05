@@ -204,6 +204,15 @@ internal sealed class GuiNextDailyPlaybackSessionController :
                 GenesisRecordingLibraryExcludeStatus.Failed,
                 "ライブラリからの削除は利用できません。"));
 
+    public ValueTask<GenesisRecordingRemuxResult> RemuxRecordedFileToMp4Async(
+        string filePath,
+        CancellationToken cancellationToken = default) =>
+        _dailyController is IGenesisRecordedFileOperationsController ops
+            ? ops.RemuxRecordedFileToMp4Async(filePath, cancellationToken)
+            : ValueTask.FromResult(new GenesisRecordingRemuxResult(
+                GenesisRecordingRemuxStatus.Failed,
+                Message: "MP4 への変換は利用できません。"));
+
     public ValueTask<PlaybackSessionCommandOutcome> PlayAsync(
         string source,
         CancellationToken cancellationToken = default) =>

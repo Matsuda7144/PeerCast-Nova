@@ -41,4 +41,8 @@ internal interface IGenesisRecordedFileOperationsController
     ValueTask<GenesisRecordingLibraryExcludeResult> RemoveFromLibraryAsync(
         string filePath,
         CancellationToken cancellationToken = default);
+
+    ValueTask<GenesisRecordingRemuxResult> RemuxRecordedFileToMp4Async(
+        string filePath,
+        CancellationToken cancellationToken = default);
 }

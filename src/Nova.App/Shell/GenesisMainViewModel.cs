@@ -267,6 +267,15 @@ public sealed partial class GenesisMainViewModel : INotifyPropertyChanged
                 GenesisRecordingLibraryExcludeStatus.Failed,
                 "ライブラリからの削除は利用できません。"));
 
+    internal ValueTask<GenesisRecordingRemuxResult> RemuxRecordedFileToMp4Async(
+        string filePath,
+        CancellationToken cancellationToken = default) =>
+        _recordedFileOperationsController is not null
+            ? _recordedFileOperationsController.RemuxRecordedFileToMp4Async(filePath, cancellationToken)
+            : ValueTask.FromResult(new GenesisRecordingRemuxResult(
+                GenesisRecordingRemuxStatus.Failed,
+                Message: "MP4 への変換は利用できません。"));
+
     internal ValueTask<GenesisTimeshiftPlaybackCommandOutcome> StartTimeshiftPlaybackAsync(
         ChannelId channelId,
         string? channelName,
