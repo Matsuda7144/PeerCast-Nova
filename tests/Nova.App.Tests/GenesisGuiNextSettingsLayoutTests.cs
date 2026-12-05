@@ -79,9 +79,14 @@ public sealed class GenesisGuiNextSettingsLayoutTests
                         GenesisGuiNextSettingsLayout.TimeshiftMaxGbLabel, GenesisGuiNextSettingsLayout.TimeshiftMaxGbInput,
                         layout.TimeshiftSummaryLabel, GenesisGuiNextSettingsLayout.AutoRemuxToMp4Check,
                         layout.DeleteFlvAfterAutoRemuxCheck]);
+                    Assert.True(GenesisGuiNextSettingsLayout.TimeshiftRetentionLabel.Width >= 160);
+                    Assert.True(GenesisGuiNextSettingsLayout.TimeshiftMaxGbLabel.Width >= 152);
+                    Assert.True(GenesisGuiNextSettingsLayout.AutoRemuxToMp4Check.Width >= 360);
+                    Assert.True(layout.DeleteFlvAfterAutoRemuxCheck.Width >= 330);
                 }
                 Assert.True(layout.PathStatus(playback).Bottom < layout.Card.Bottom);
             }
+            Assert.True(layout.PathNotice(playback).Height >= 40);
             foreach (var b in boxes)
             {
                 Assert.True(b.Width > 0 && b.Height > 0);
