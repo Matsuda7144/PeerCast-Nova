@@ -31,6 +31,8 @@ internal sealed class GenesisRecordingOutputDirectorySettings
     private string? _configuredDirectory;
     private int? _configuredTimeshiftRetentionHours;
     private int? _configuredTimeshiftMaxTotalGigabytes;
+    private bool _autoRemuxRecordingToMp4;
+    private bool _deleteFlvAfterAutoRemux;
     private string? _error;
 
     internal event Action<string>? EffectiveDirectoryChanged;
@@ -85,6 +87,9 @@ internal sealed class GenesisRecordingOutputDirectorySettings
                     _error ??= "保存済みのタイムシフト最大容量が無効です。既定値を使用します。";
                 }
             }
+
+            _autoRemuxRecordingToMp4 = options.AutoRemuxRecordingToMp4;
+            _deleteFlvAfterAutoRemux = options.DeleteFlvAfterAutoRemux;
         }
         catch (Exception exception) when (IsSettingsFailure(exception))
         {
@@ -161,6 +166,35 @@ internal sealed class GenesisRecordingOutputDirectorySettings
             }
         }
     }
+
+    public bool AutoRemuxRecordingToMp4
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _autoRemuxRecordingToMp4;
+            }
+        }
+    }
+
+    public bool DeleteFlvAfterAutoRemux
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _deleteFlvAfterAutoRemux;
+            }
+        }
+    }
+
+    internal static string FormatAutoRemuxSummary(bool autoRemux, bool deleteFlv) =>
+        !autoRemux
+            ? "無効"
+            : deleteFlv
+                ? "有効（変換後に元 FLV を削除）"
+                : "有効（元 FLV を保持）";
 
     internal static string FormatTimeshiftRetentionSummary(int hours, int maxGb)
     {
@@ -287,7 +321,9 @@ internal sealed class GenesisRecordingOutputDirectorySettings
         string? directoryValue,
         bool updateDirectory,
         int? retentionHours,
-        int? maxTotalGigabytes)
+        int? maxTotalGigabytes,
+        bool? autoRemuxToMp4 = null,
+        bool? deleteFlvAfterAutoRemux = null)
     {
         string? normalizedDirectory = null;
         if (updateDirectory && !TryNormalize(directoryValue, out normalizedDirectory))
@@ -319,16 +355,22 @@ internal sealed class GenesisRecordingOutputDirectorySettings
                     _configuredTimeshiftRetentionHours,
                     _configuredTimeshiftMaxTotalGigabytes);
                 var targetDirectory = updateDirectory ? normalizedDirectory : _configuredDirectory;
+                var targetAutoRemux = autoRemuxToMp4 ?? _autoRemuxRecordingToMp4;
+                var targetDeleteFlv = deleteFlvAfterAutoRemux ?? _deleteFlvAfterAutoRemux;
                 _store.UpdateAsync(current => current with
                 {
                     RecordingOutputDirectory = targetDirectory,
                     TimeshiftRetentionHours = retentionHours,
                     TimeshiftMaxTotalGigabytes = maxTotalGigabytes,
+                    AutoRemuxRecordingToMp4 = targetAutoRemux,
+                    DeleteFlvAfterAutoRemux = targetDeleteFlv,
                 }).GetAwaiter().GetResult();
 
                 _configuredDirectory = targetDirectory;
                 _configuredTimeshiftRetentionHours = retentionHours;
                 _configuredTimeshiftMaxTotalGigabytes = maxTotalGigabytes;
+                _autoRemuxRecordingToMp4 = targetAutoRemux;
+                _deleteFlvAfterAutoRemux = targetDeleteFlv;
                 _error = null;
 
                 var nextEffective = _configuredDirectory ?? _defaultDirectory;

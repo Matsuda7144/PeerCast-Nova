@@ -77,7 +77,8 @@ public sealed class GenesisGuiNextSettingsLayoutTests
                 {
                     boxes.AddRange([GenesisGuiNextSettingsLayout.TimeshiftRetentionLabel, GenesisGuiNextSettingsLayout.TimeshiftRetentionInput,
                         GenesisGuiNextSettingsLayout.TimeshiftMaxGbLabel, GenesisGuiNextSettingsLayout.TimeshiftMaxGbInput,
-                        layout.TimeshiftSummaryLabel]);
+                        layout.TimeshiftSummaryLabel, GenesisGuiNextSettingsLayout.AutoRemuxToMp4Check,
+                        layout.DeleteFlvAfterAutoRemuxCheck]);
                 }
                 Assert.True(layout.PathStatus(playback).Bottom < layout.Card.Bottom);
             }

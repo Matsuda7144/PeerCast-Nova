@@ -47,6 +47,8 @@ internal sealed partial class GenesisGuiNextAppShellBridge
     internal const int NotifySoundResetId = 1205;
     internal const int TimeshiftRetentionHoursId = 1206;
     internal const int TimeshiftMaxGigabytesId = 1207;
+    internal const int AutoRemuxToMp4Id = 1208;
+    internal const int DeleteFlvAfterAutoRemuxId = 1209;
     internal const int ConnectionInputId = 1210;
     internal const int ConnectionAutoMappingId = 1216;
     internal const int ConnectionWanId = 1217;

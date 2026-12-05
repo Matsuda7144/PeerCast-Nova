@@ -24,7 +24,8 @@ internal sealed record GenesisRecordingRemuxResult(
     string? DestinationPath = null,
     TimeSpan Duration = default,
     long OutputBytes = 0,
-    string? Message = null)
+    string? Message = null,
+    bool SourceDeleted = false)
 {
     public bool Succeeded => Status == GenesisRecordingRemuxStatus.Succeeded;
 }
@@ -39,23 +40,34 @@ internal sealed class GenesisRecordingRemuxService : IAsyncDisposable
 
     private readonly Func<IReadOnlyList<RecordingLiveFileHandle>> _getActiveLiveHandles;
     private readonly Func<string, string, IProgress<FlvToMp4RemuxProgress>?, CancellationToken, Task<FlvToMp4RemuxResult>> _remuxFileAsync;
+    private readonly Func<IReadOnlyCollection<string>>? _getProtectedPlaybackPaths;
     private readonly CancellationTokenSource _shutdown = new();
     private readonly object _gate = new();
     private readonly HashSet<string> _inProgressPaths = new(PathComparer);
     private readonly List<Task> _activeTasks = [];
     private Task? _disposeTask;
 
+    internal event Action<GenesisRecordingRemuxResult>? AutoRemuxCompleted;
+
     internal GenesisRecordingRemuxService(
         Func<IReadOnlyList<RecordingLiveFileHandle>> getActiveLiveHandles,
-        Func<string, string, IProgress<FlvToMp4RemuxProgress>?, CancellationToken, Task<FlvToMp4RemuxResult>>? remuxFileAsync = null)
+        Func<string, string, IProgress<FlvToMp4RemuxProgress>?, CancellationToken, Task<FlvToMp4RemuxResult>>? remuxFileAsync = null,
+        Func<IReadOnlyCollection<string>>? getProtectedPlaybackPaths = null)
     {
         ArgumentNullException.ThrowIfNull(getActiveLiveHandles);
         _getActiveLiveHandles = getActiveLiveHandles;
         _remuxFileAsync = remuxFileAsync ?? FlvToMp4Remuxer.RemuxFileAsync;
+        _getProtectedPlaybackPaths = getProtectedPlaybackPaths;
     }
+
+    internal ValueTask<GenesisRecordingRemuxResult> RemuxToMp4Async(
+        string? filePath,
+        CancellationToken cancellationToken = default) =>
+        RemuxToMp4Async(filePath, deleteSourceOnSuccess: false, cancellationToken);
 
     internal async ValueTask<GenesisRecordingRemuxResult> RemuxToMp4Async(
         string? filePath,
+        bool deleteSourceOnSuccess,
         CancellationToken cancellationToken = default)
     {
         if (!GenesisRecordingLibraryKnownRootRegistry.TryNormalize(filePath, out var normalizedPath) ||
@@ -158,11 +170,12 @@ internal sealed class GenesisRecordingRemuxService : IAsyncDisposable
             if (remuxResult.Succeeded)
             {
                 var finalOutput = remuxResult.OutputPath ?? destinationPath;
+                var sourceDeleted = deleteSourceOnSuccess && TryDeleteSourceFlvSafely(normalizedPath, finalOutput);
                 FileNovaLogger.Default.Log(
                     LogLevel.Information,
                     string.Create(
                         CultureInfo.InvariantCulture,
-                        $"録画ファイルを無劣化 MP4 へ変換しました: {normalizedPath} -> {finalOutput} ({remuxResult.OutputBytes:N0} B)"));
+                        $"録画ファイルを無劣化 MP4 へ変換しました: {normalizedPath} -> {finalOutput} ({remuxResult.OutputBytes:N0} B){(sourceDeleted ? "（元 FLV 削除済み）" : string.Empty)}"));
                 return new(
                     GenesisRecordingRemuxStatus.Succeeded,
                     DestinationPath: finalOutput,
@@ -170,7 +183,8 @@ internal sealed class GenesisRecordingRemuxService : IAsyncDisposable
                     OutputBytes: remuxResult.OutputBytes,
                     Message: string.Create(
                         CultureInfo.InvariantCulture,
-                        $"無劣化 MP4 変換が完了しました。\n\n出力先: {finalOutput}\nサイズ: {remuxResult.OutputBytes:N0} B\n再生時間: {remuxResult.Duration:hh\\:mm\\:ss}"));
+                        $"無劣化 MP4 変換が完了しました。\n\n出力先: {finalOutput}\nサイズ: {remuxResult.OutputBytes:N0} B\n再生時間: {remuxResult.Duration:hh\\:mm\\:ss}"),
+                    SourceDeleted: sourceDeleted);
             }
 
             var mappedStatus = remuxResult.Status switch
@@ -213,6 +227,75 @@ internal sealed class GenesisRecordingRemuxService : IAsyncDisposable
                 }
             }
         }
+    }
+
+    /// <summary>
+    /// 録画完了後の自動無劣化 MP4 変換をバックグラウンドで開始する。
+    /// 録画終了コールバックをブロックしないよう非同期にキューイングし、アプリ終了時は安全に待機する。
+    /// </summary>
+    internal void ScheduleAutoRemux(string? filePath, bool deleteSourceOnSuccess)
+    {
+        if (string.IsNullOrWhiteSpace(filePath) ||
+            !string.Equals(Path.GetExtension(filePath), ".flv", StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        Task? scheduledTask = null;
+        lock (_gate)
+        {
+            if (_disposeTask is not null || _shutdown.IsCancellationRequested)
+            {
+                return;
+            }
+
+            scheduledTask = Task.Run(async () =>
+            {
+                try
+                {
+                    var result = await RemuxToMp4Async(filePath, deleteSourceOnSuccess, _shutdown.Token)
+                        .ConfigureAwait(false);
+                    try
+                    {
+                        AutoRemuxCompleted?.Invoke(result);
+                    }
+                    catch (Exception callbackException)
+                    {
+                        FileNovaLogger.Default.Log(
+                            LogLevel.Warning,
+                            "自動 MP4 変換完了後の後処理でエラーが発生しました。",
+                            callbackException);
+                    }
+                }
+                catch (OperationCanceledException) when (_shutdown.IsCancellationRequested)
+                {
+                    // シャットダウン時のキャンセルは正常終了扱い。
+                }
+                catch (Exception exception)
+                {
+                    FileNovaLogger.Default.Log(
+                        LogLevel.Warning,
+                        $"録画完了後の自動 MP4 変換で予期しないエラーが発生しました: {filePath}",
+                        exception);
+                }
+            }, CancellationToken.None);
+
+            _activeTasks.Add(scheduledTask);
+        }
+
+        _ = scheduledTask.ContinueWith(
+            static (completed, state) =>
+            {
+                var service = (GenesisRecordingRemuxService)state!;
+                lock (service._gate)
+                {
+                    service._activeTasks.Remove(completed);
+                }
+            },
+            this,
+            CancellationToken.None,
+            TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
     }
 
     public ValueTask DisposeAsync()
@@ -275,6 +358,104 @@ internal sealed class GenesisRecordingRemuxService : IAsyncDisposable
         }
 
         return false;
+    }
+
+    private bool IsProtectedPlaybackPath(string normalizedPath)
+    {
+        if (_getProtectedPlaybackPaths is null)
+        {
+            return false;
+        }
+
+        IReadOnlyCollection<string> protectedPaths;
+        try
+        {
+            protectedPaths = _getProtectedPlaybackPaths();
+        }
+        catch (Exception exception)
+        {
+            FileNovaLogger.Default.Log(
+                LogLevel.Warning,
+                "再生中ファイル一覧の取得に失敗したため、元 FLV ファイルの削除を安全のためスキップします。",
+                exception);
+            return true;
+        }
+
+        foreach (var path in protectedPaths)
+        {
+            if (GenesisRecordingLibraryKnownRootRegistry.TryNormalize(path, out var normalizedProtected) &&
+                normalizedProtected is not null &&
+                PathComparer.Equals(normalizedProtected, normalizedPath))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private bool TryDeleteSourceFlvSafely(string normalizedSourcePath, string destinationMp4Path)
+    {
+        try
+        {
+            if (!File.Exists(destinationMp4Path))
+            {
+                FileNovaLogger.Default.Log(
+                    LogLevel.Warning,
+                    $"変換先 MP4 が確認できないため、元 FLV の削除をスキップしました: {normalizedSourcePath}");
+                return false;
+            }
+
+            var outputInfo = new FileInfo(destinationMp4Path);
+            if (outputInfo.Length <= 0)
+            {
+                FileNovaLogger.Default.Log(
+                    LogLevel.Warning,
+                    $"変換先 MP4 のサイズが 0 のため、元 FLV の削除をスキップしました: {normalizedSourcePath}");
+                return false;
+            }
+
+            if (!File.Exists(normalizedSourcePath))
+            {
+                return false;
+            }
+
+            var sourceAttrs = File.GetAttributes(normalizedSourcePath);
+            if ((sourceAttrs & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0)
+            {
+                FileNovaLogger.Default.Log(
+                    LogLevel.Warning,
+                    $"シンボリックリンク等のため、元 FLV の削除をスキップしました: {normalizedSourcePath}");
+                return false;
+            }
+
+            if (IsActiveRecordingPath(normalizedSourcePath))
+            {
+                FileNovaLogger.Default.Log(
+                    LogLevel.Information,
+                    $"録画中のため元 FLV の削除をスキップしました: {normalizedSourcePath}");
+                return false;
+            }
+
+            if (IsProtectedPlaybackPath(normalizedSourcePath))
+            {
+                FileNovaLogger.Default.Log(
+                    LogLevel.Information,
+                    $"再生中のため元 FLV の削除をスキップしました: {normalizedSourcePath}");
+                return false;
+            }
+
+            File.Delete(normalizedSourcePath);
+            return true;
+        }
+        catch (Exception exception) when (IsSafeIoFailure(exception))
+        {
+            FileNovaLogger.Default.Log(
+                LogLevel.Warning,
+                $"MP4 変換後の元 FLV 削除に失敗しました（MP4 は保持されています）: {normalizedSourcePath}",
+                exception);
+            return false;
+        }
     }
 
     internal static string ResolveUniqueMp4Path(string directory, string sourceFileName)

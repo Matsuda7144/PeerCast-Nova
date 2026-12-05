@@ -319,6 +319,49 @@ public sealed class GenesisPathSettingsPageTests : IDisposable
         Assert.Equal(20, recording.CurrentTimeshiftMaxTotalGigabytes);
     }
 
+    [Fact]
+    public void RecordingAutoRemuxSettingsEditSaveCancelAndReset()
+    {
+        var store = new NovaSettingsStore(SettingsFile);
+        var recording = new GenesisRecordingOutputDirectorySettings(store, _root);
+        var page = new GenesisPathSettingsPage(null, recording);
+        Assert.True(page.Open(GenesisIntegratedSettingsCategory.Recording));
+        Assert.False(page.AutoRemuxToMp4Draft);
+        Assert.False(page.DeleteFlvAfterAutoRemuxDraft);
+        Assert.False(page.CanEditDeleteFlvAfterAutoRemux);
+        Assert.False(page.IsDirty);
+
+        // 自動 MP4 変換がオフの間は元 FLV 削除は編集不可
+        page.SetDeleteFlvAfterAutoRemux(true);
+        Assert.False(page.DeleteFlvAfterAutoRemuxDraft);
+        Assert.False(page.IsDirty);
+
+        page.SetAutoRemuxToMp4(true);
+        Assert.True(page.CanEditDeleteFlvAfterAutoRemux);
+        page.SetDeleteFlvAfterAutoRemux(true);
+        Assert.True(page.IsDirty);
+        page.Cancel();
+        Assert.False(page.AutoRemuxToMp4Draft);
+        Assert.False(page.DeleteFlvAfterAutoRemuxDraft);
+        Assert.False(page.IsDirty);
+
+        page.SetAutoRemuxToMp4(true);
+        page.SetDeleteFlvAfterAutoRemux(true);
+        Assert.True(page.Save());
+        Assert.False(page.IsDirty);
+        Assert.True(recording.AutoRemuxRecordingToMp4);
+        Assert.True(recording.DeleteFlvAfterAutoRemux);
+
+        // 再読み込みしても設定が保持されること
+        var reloaded = new GenesisRecordingOutputDirectorySettings(store, _root);
+        Assert.True(reloaded.AutoRemuxRecordingToMp4);
+        Assert.True(reloaded.DeleteFlvAfterAutoRemux);
+
+        Assert.True(page.Save(reset: true));
+        Assert.False(recording.AutoRemuxRecordingToMp4);
+        Assert.False(recording.DeleteFlvAfterAutoRemux);
+    }
+
     private sealed class TestSound : IGenesisSystemNotificationSoundPlayer
     {
         internal int Calls;

@@ -77,6 +77,121 @@ public sealed class GenesisRecordingRemuxServiceTests : IDisposable
         Assert.Equal(GenesisRecordingRemuxStatus.InvalidTarget, (await concurrentService.RemuxToMp4Async("relative.flv")).Status);
     }
 
+    [Fact]
+    public async Task Remux_with_delete_source_removes_flv_only_after_successful_mp4_output()
+    {
+        Directory.CreateDirectory(_directory);
+        var flvPath = Path.Combine(_directory, "auto_delete.flv");
+        await File.WriteAllBytesAsync(flvPath, BuildMinimalValidFlv());
+
+        await using var service = new GenesisRecordingRemuxService(static () => []);
+        var result = await service.RemuxToMp4Async(flvPath, deleteSourceOnSuccess: true);
+
+        Assert.True(result.Succeeded);
+        Assert.True(result.SourceDeleted);
+        Assert.NotNull(result.DestinationPath);
+        Assert.True(File.Exists(result.DestinationPath));
+        Assert.False(File.Exists(flvPath));
+    }
+
+    [Fact]
+    public async Task Remux_with_delete_source_preserves_flv_when_protected_by_playback_or_remux_fails()
+    {
+        Directory.CreateDirectory(_directory);
+        var protectedFlv = Path.Combine(_directory, "playing.flv");
+        var brokenFlv = Path.Combine(_directory, "broken.flv");
+        await File.WriteAllBytesAsync(protectedFlv, BuildMinimalValidFlv());
+        await File.WriteAllBytesAsync(brokenFlv, [0x00, 0x01, 0x02, 0x03]);
+
+        await using var service = new GenesisRecordingRemuxService(
+            static () => [],
+            getProtectedPlaybackPaths: () => [protectedFlv]);
+
+        var protectedResult = await service.RemuxToMp4Async(protectedFlv, deleteSourceOnSuccess: true);
+        Assert.True(protectedResult.Succeeded);
+        Assert.False(protectedResult.SourceDeleted);
+        Assert.True(File.Exists(protectedResult.DestinationPath));
+        Assert.True(File.Exists(protectedFlv));
+
+        var failedResult = await service.RemuxToMp4Async(brokenFlv, deleteSourceOnSuccess: true);
+        Assert.False(failedResult.Succeeded);
+        Assert.False(failedResult.SourceDeleted);
+        Assert.True(File.Exists(brokenFlv));
+    }
+
+    [Fact]
+    public async Task Composition_auto_remuxes_completed_recording_when_enabled_and_skips_hydrated_entries()
+    {
+        Directory.CreateDirectory(_directory);
+        var settingsPath = Path.Combine(_directory, "settings.json");
+        var store = new NovaSettingsStore(settingsPath);
+        var outputSettings = new GenesisRecordingOutputDirectorySettings(store, _directory);
+        Assert.Equal(
+            GenesisRecordingOutputDirectorySaveResult.Saved,
+            outputSettings.SaveRecordingSettings(
+                directoryValue: null,
+                updateDirectory: false,
+                retentionHours: null,
+                maxTotalGigabytes: null,
+                autoRemuxToMp4: true,
+                deleteFlvAfterAutoRemux: true));
+
+        var hydratedFlv = Path.Combine(_directory, "hydrated.flv");
+        var completedFlv = Path.Combine(_directory, "completed.flv");
+        await File.WriteAllBytesAsync(hydratedFlv, BuildMinimalValidFlv());
+        await File.WriteAllBytesAsync(completedFlv, BuildMinimalValidFlv());
+
+        await using var composition = new PcpRecordingRuntimeComposition(
+            () => _directory,
+            historyStore: null,
+            outputDirectorySettings: outputSettings);
+
+        var tcs = new TaskCompletionSource<GenesisRecordingRemuxResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        composition.RemuxService.AutoRemuxCompleted += result => tcs.TrySetResult(result);
+
+        var now = DateTimeOffset.UtcNow;
+        var hydratedFact = CreateCompletedFact(hydratedFlv, now.AddMinutes(-10));
+        composition.RecordingHistory.Hydrate(new GenesisRecordingHistorySnapshot(1, [hydratedFact], 0, 0));
+
+        // Hydrate では自動変換されないこと
+        Assert.False(tcs.Task.IsCompleted);
+        Assert.True(File.Exists(hydratedFlv));
+        Assert.False(File.Exists(Path.ChangeExtension(hydratedFlv, ".mp4")));
+
+        var completedFact = CreateCompletedFact(completedFlv, now);
+        composition.RecordingHistory.ObserveTerminal(completedFact);
+
+        var autoResult = await tcs.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.True(autoResult.Succeeded);
+        Assert.True(autoResult.SourceDeleted);
+        Assert.Equal(Path.ChangeExtension(completedFlv, ".mp4"), autoResult.DestinationPath);
+        Assert.True(File.Exists(autoResult.DestinationPath));
+        Assert.False(File.Exists(completedFlv));
+        // Hydrate 側の FLV は手付かずのまま
+        Assert.True(File.Exists(hydratedFlv));
+        Assert.False(File.Exists(Path.ChangeExtension(hydratedFlv, ".mp4")));
+    }
+
+    private static RecordingSessionTerminalFact CreateCompletedFact(string flvPath, DateTimeOffset observedAtUtc)
+    {
+        var session = RecordingSinkSession.Manual(
+            new RecordingSessionId(Guid.NewGuid()),
+            new ChannelId(Guid.NewGuid()));
+        var writeResult = RecordingFileWriteResult.FromFinalizedFacts(
+            flvPath,
+            new FileInfo(flvPath).Length,
+            RecordingFileWriteCompletionKind.Stopped);
+        return new RecordingSessionTerminalFact(
+            session,
+            channelName: "TestChannel",
+            streamType: "FLV",
+            requestedFileExtension: ".flv",
+            admissionObservedAtUtc: observedAtUtc.AddMinutes(-1),
+            terminalObservedAtUtc: observedAtUtc,
+            kind: RecordingSinkSessionLifecycleKind.Completed,
+            writeResult: writeResult);
+    }
+
     public void Dispose()
     {
         if (Directory.Exists(_directory))
