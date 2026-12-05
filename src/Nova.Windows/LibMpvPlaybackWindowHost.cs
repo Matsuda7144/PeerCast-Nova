@@ -45,6 +45,7 @@ internal sealed class LibMpvPlaybackWindowHost : IAsyncDisposable
     private const int ThreadBarHeight = 20;
     private const int BbsInputBarHeight = 22;
     private const int BbsSendButtonWidth = 26;
+    internal const int BbsSidePanelSplitterWidth = 4;
     private const int VolumeButtonWidth = 58;
     private const int ClockWidth = 44;
 
@@ -60,6 +61,7 @@ internal sealed class LibMpvPlaybackWindowHost : IAsyncDisposable
     private const int ShowWindowNormal = 1;
     private const int ShowWindowMinimize = 6;
     private const int CursorArrow = 32512;
+    private const int CursorSizeWe = 32644;
     private const int StockBlackBrush = 4;
     private const int StockDefaultGuiFont = 17;
     private const uint CommonControlsBarClasses = 0x00000004;
@@ -70,6 +72,7 @@ internal sealed class LibMpvPlaybackWindowHost : IAsyncDisposable
     private const uint WindowMessageActivate = 0x0006;
     private const uint WindowMessagePaint = 0x000F;
     private const uint WindowMessageClose = 0x0010;
+    private const uint WindowMessageSetCursor = 0x0020;
     private const uint WindowMessageDrawItem = 0x002B;
     private const uint WindowMessageSetFont = 0x0030;
     private const uint WindowMessageNcHitTest = 0x0084;
@@ -147,6 +150,7 @@ internal sealed class LibMpvPlaybackWindowHost : IAsyncDisposable
     private const uint MenuCmdToggleSage = 2002;
     private const uint MenuCmdOpenBrowser = 2003;
     private const uint MenuCmdToggleBbsCommentOverlay = 2004;
+    private const uint MenuCmdToggleBbsSidePanel = 2005;
     private const uint MenuCmdToggleAlwaysOnTop = 2101;
     private const uint MenuCmdToggleBorderless = 2102;
     private const uint MenuCmdToggleFullscreen = 2103;
@@ -204,6 +208,7 @@ internal sealed class LibMpvPlaybackWindowHost : IAsyncDisposable
     private const nuint VirtualKeyRight = 0x27;
     private const nuint VirtualKeyDown = 0x28;
     private const nuint VirtualKeyB = 0x42;
+    private const nuint VirtualKeyC = 0x43;
     private const nuint VirtualKeyF = 0x46;
     private const nuint VirtualKeyM = 0x4D;
     private const nuint VirtualKeyN = 0x4E;
@@ -234,6 +239,7 @@ internal sealed class LibMpvPlaybackWindowHost : IAsyncDisposable
     private nint _bbsInputEdit;
     private nint _bbsSendButton;
     private LibMpvPlaybackBbsPopup? _bbsPopup;
+    private LibMpvPlaybackBbsPopup? _bbsSidePanel;
     private LibMpvPlaybackCaptionOverlay? _captionOverlay;
     private nint _panelBrush;
     private nint _inputBrush;
@@ -246,6 +252,9 @@ internal sealed class LibMpvPlaybackWindowHost : IAsyncDisposable
     private bool _disposed;
     private bool _bbsUseSage = true;
     private bool _bbsCommentOverlayEnabled = true;
+    private bool _bbsSidePanelEnabled;
+    private int _bbsSidePanelWidth = LibMpvPlaybackWindowState.DefaultBbsSidePanelWidth;
+    private bool _bbsSplitterDragging;
     private bool _bbsPosting;
     private bool _bbsHoverTimerActive;
     private string? _bbsPostError;
@@ -301,6 +310,8 @@ internal sealed class LibMpvPlaybackWindowHost : IAsyncDisposable
         _borderless = initialState.Borderless;
         _bbsUseSage = initialState.BbsUseSage;
         _bbsCommentOverlayEnabled = initialState.BbsCommentOverlayEnabled;
+        _bbsSidePanelEnabled = initialState.BbsSidePanelEnabled;
+        _bbsSidePanelWidth = initialState.BbsSidePanelWidth;
         _autoResizeTo100PercentOnStart = initialState.AutoResizeTo100PercentOnStart;
         _mouseGesturesEnabled = initialState.MouseGesturesEnabled;
         _rightWheelAction = initialState.RightWheelAction;
@@ -446,6 +457,8 @@ internal sealed class LibMpvPlaybackWindowHost : IAsyncDisposable
 
     public bool BbsCommentOverlayEnabled => Volatile.Read(ref _bbsCommentOverlayEnabled);
 
+    public bool BbsSidePanelEnabled => Volatile.Read(ref _bbsSidePanelEnabled);
+
     public LibMpvPlaybackWindowState WindowState
     {
         get
@@ -588,7 +601,7 @@ internal sealed class LibMpvPlaybackWindowHost : IAsyncDisposable
             }
 
             var initial = WindowState;
-            var clientWidth = Math.Max(LibMpvPlaybackWindowState.MinVideoWidth, initial.VideoWidth);
+            var clientWidth = Math.Max(LibMpvPlaybackWindowState.MinVideoWidth, initial.VideoWidth) + EffectiveSidePanelTotalWidth;
             var clientHeight = Math.Max(LibMpvPlaybackWindowState.MinVideoHeight, initial.VideoHeight) + BottomBarsHeight;
             var windowStyle = _borderless ? WindowStyleBorderlessClipChildren : WindowStyleOverlappedClipChildren;
             var rectangle = new WindowRectangle
@@ -700,6 +713,9 @@ internal sealed class LibMpvPlaybackWindowHost : IAsyncDisposable
                     0);
                 _bbsPopup = new LibMpvPlaybackBbsPopup(instance, window);
                 _bbsPopup.UpdatePosts(_options.BbsSession.Snapshot.Posts, _options.BbsSession.Snapshot.StatusMessage);
+                _bbsSidePanel = new LibMpvPlaybackBbsPopup(instance, window, embedded: true);
+                _bbsSidePanel.UpdatePosts(_options.BbsSession.Snapshot.Posts, _options.BbsSession.Snapshot.StatusMessage);
+                _bbsSidePanel.RightClicked += () => ShowBbsThreadMenuAtCursor(window);
             }
             _volumeButton = CreateWindowExW(
                 0,
@@ -751,6 +767,13 @@ internal sealed class LibMpvPlaybackWindowHost : IAsyncDisposable
                     "BBS 書き込み欄",
                     help: "Enter で送信、Shift+Enter で改行");
                 _ = Win32AccessibilityAnnotation.SetName(_bbsSendButton, "BBS へ送信");
+                if (_bbsSidePanel is { Handle: not 0 } sidePanel)
+                {
+                    _ = Win32AccessibilityAnnotation.SetNameAndDescription(
+                        sidePanel.Handle,
+                        "BBS レス一覧",
+                        help: "ホイールでスクロール、右クリックでメニューを表示");
+                }
             }
             LayoutControls(clientWidth, clientHeight);
             _ = SetTimer(window, ClockTimerId, 1000, 0);
@@ -909,6 +932,8 @@ internal sealed class LibMpvPlaybackWindowHost : IAsyncDisposable
 
             _captionOverlay?.Dispose();
             _captionOverlay = null;
+            _bbsSidePanel?.Dispose();
+            _bbsSidePanel = null;
             _bbsPopup?.Dispose();
             _bbsPopup = null;
 
@@ -1030,6 +1055,12 @@ internal sealed class LibMpvPlaybackWindowHost : IAsyncDisposable
             return true;
         }
 
+        if (HasBbs && virtualKey == VirtualKeyC)
+        {
+            ToggleBbsSidePanel(window);
+            return true;
+        }
+
         if (virtualKey == VirtualKeyT)
         {
             ToggleAlwaysOnTop(window);
@@ -1137,7 +1168,25 @@ internal sealed class LibMpvPlaybackWindowHost : IAsyncDisposable
 
                 return 1;
 
+            case WindowMessageSetCursor:
+                if (!_fullscreen && IsBbsSidePanelActive && (_bbsSplitterDragging || IsCursorOnBbsSplitter(window)))
+                {
+                    var resizeCursor = LoadCursorW(0, (nint)CursorSizeWe);
+                    if (resizeCursor != 0)
+                    {
+                        _ = SetCursor(resizeCursor);
+                        return 1;
+                    }
+                }
+
+                return DefWindowProcW(window, message, wParam, lParam);
+
             case WindowMessageLeftButtonDown:
+                if (IsBbsSidePanelActive && TryHandleBbsSplitterLeftButtonDown(window, lParam))
+                {
+                    return 0;
+                }
+
                 if (IsTimeshift && !_fullscreen && TryHandleTimeshiftLeftButtonDown(window, lParam))
                 {
                     return 0;
@@ -1153,6 +1202,15 @@ internal sealed class LibMpvPlaybackWindowHost : IAsyncDisposable
                 return DefWindowProcW(window, message, wParam, lParam);
 
             case WindowMessageLeftButtonUp:
+                if (_bbsSplitterDragging)
+                {
+                    _bbsSplitterDragging = false;
+                    _ = ReleaseCapture();
+                    UpdateSavedWindowState(s => s with { BbsSidePanelWidth = _bbsSidePanelWidth });
+                    _ = InvalidateRect(window, 0, false);
+                    return 0;
+                }
+
                 if (_timeshiftDragging)
                 {
                     _timeshiftDragging = false;
@@ -1188,6 +1246,19 @@ internal sealed class LibMpvPlaybackWindowHost : IAsyncDisposable
                 return DefWindowProcW(window, message, wParam, lParam);
 
             case WindowMessageMouseMove:
+                if (_bbsSplitterDragging && IsBbsSidePanelActive && GetClientRect(window, out var dragClient))
+                {
+                    var splitterX = unchecked((short)(lParam.ToInt64() & 0xFFFF));
+                    var nextPanelWidth = ClampSidePanelWidthFromSplitterX(dragClient.Right - dragClient.Left, splitterX);
+                    if (nextPanelWidth != _bbsSidePanelWidth)
+                    {
+                        _bbsSidePanelWidth = nextPanelWidth;
+                        LayoutControls(dragClient.Right - dragClient.Left, dragClient.Bottom - dragClient.Top);
+                    }
+
+                    return 0;
+                }
+
                 if (_timeshiftDragging)
                 {
                     var dragX = unchecked((short)(lParam.ToInt64() & 0xFFFF));
@@ -1250,6 +1321,7 @@ internal sealed class LibMpvPlaybackWindowHost : IAsyncDisposable
 
             case WindowMessageCancelMode:
             case WindowMessageCaptureChanged:
+                _bbsSplitterDragging = false;
                 _timeshiftDragging = false;
                 if (_gestureTracker.IsActive)
                 {
@@ -1400,6 +1472,10 @@ internal sealed class LibMpvPlaybackWindowHost : IAsyncDisposable
                     _ = Win32AccessibilityAnnotation.Clear(_bbsThreadBar);
                     _ = Win32AccessibilityAnnotation.Clear(_bbsInputEdit);
                     _ = Win32AccessibilityAnnotation.Clear(_bbsSendButton);
+                    if (_bbsSidePanel is { Handle: not 0 } sidePanelHandle)
+                    {
+                        _ = Win32AccessibilityAnnotation.Clear(sidePanelHandle.Handle);
+                    }
                 }
                 _ = DestroyWindow(window);
                 return 0;
@@ -1417,11 +1493,188 @@ internal sealed class LibMpvPlaybackWindowHost : IAsyncDisposable
 
     private bool IsTimeshift => _options.IsTimeshift;
 
+    private bool IsBbsSidePanelActive => HasBbs && !_fullscreen && Volatile.Read(ref _bbsSidePanelEnabled);
+
+    private int EffectiveSidePanelTotalWidth => IsBbsSidePanelActive ? _bbsSidePanelWidth + BbsSidePanelSplitterWidth : 0;
+
     private int BottomBarsHeight => _fullscreen
         ? 0
-        : (HasBbs ? ThreadBarHeight + BbsInputBarHeight : 0) +
+        : (HasBbs && !IsBbsSidePanelActive ? ThreadBarHeight + BbsInputBarHeight : 0) +
           (IsTimeshift ? TimeshiftBarHeight : 0) +
           StatusBarHeight;
+
+    internal readonly record struct PlaybackClientLayout(
+        WindowRectangle VideoRect,
+        WindowRectangle SplitterRect,
+        WindowRectangle BbsThreadBarRect,
+        WindowRectangle BbsSidePanelRect,
+        WindowRectangle BbsInputAreaRect,
+        WindowRectangle TimeshiftBarRect,
+        int StatusBarTop);
+
+    internal static PlaybackClientLayout ComputeClientLayout(
+        int clientWidth,
+        int clientHeight,
+        bool hasBbs,
+        bool bbsSidePanelActive,
+        int preferredSidePanelWidth,
+        bool isTimeshift,
+        bool fullscreen)
+    {
+        var safeWidth = Math.Max(0, clientWidth);
+        var safeHeight = Math.Max(0, clientHeight);
+        if (fullscreen)
+        {
+            return new PlaybackClientLayout(
+                new WindowRectangle { Left = 0, Top = 0, Right = safeWidth, Bottom = safeHeight },
+                default,
+                default,
+                default,
+                default,
+                default,
+                safeHeight);
+        }
+
+        var statusTop = Math.Max(0, safeHeight - StatusBarHeight);
+        if (hasBbs && bbsSidePanelActive)
+        {
+            var clampedPref = Math.Clamp(
+                preferredSidePanelWidth,
+                LibMpvPlaybackWindowState.MinBbsSidePanelWidth,
+                LibMpvPlaybackWindowState.MaxBbsSidePanelWidth);
+            var maxAllowedPanel = Math.Max(0, safeWidth - LibMpvPlaybackWindowState.MinVideoWidth - BbsSidePanelSplitterWidth);
+            var panelWidth = Math.Min(clampedPref, maxAllowedPanel);
+            var splitterWidth = panelWidth > 0 ? BbsSidePanelSplitterWidth : 0;
+            var videoWidth = Math.Max(0, safeWidth - panelWidth - splitterWidth);
+            var videoHeight = Math.Max(0, statusTop - (isTimeshift ? TimeshiftBarHeight : 0));
+
+            var videoRect = new WindowRectangle { Left = 0, Top = 0, Right = videoWidth, Bottom = videoHeight };
+            var splitterRect = new WindowRectangle { Left = videoWidth, Top = 0, Right = videoWidth + splitterWidth, Bottom = statusTop };
+            var panelLeft = videoWidth + splitterWidth;
+            var threadRect = panelWidth > 0
+                ? new WindowRectangle { Left = panelLeft, Top = 0, Right = panelLeft + panelWidth, Bottom = Math.Min(ThreadBarHeight, statusTop) }
+                : default;
+            var inputTop = Math.Max(threadRect.Bottom, statusTop - BbsInputBarHeight);
+            var sidePanelRect = panelWidth > 0
+                ? new WindowRectangle { Left = panelLeft, Top = threadRect.Bottom, Right = panelLeft + panelWidth, Bottom = inputTop }
+                : default;
+            var inputAreaRect = panelWidth > 0
+                ? new WindowRectangle { Left = panelLeft, Top = inputTop, Right = panelLeft + panelWidth, Bottom = statusTop }
+                : default;
+            var timeshiftRect = isTimeshift
+                ? new WindowRectangle { Left = 0, Top = videoHeight, Right = videoWidth, Bottom = statusTop }
+                : default;
+
+            return new PlaybackClientLayout(
+                videoRect,
+                splitterRect,
+                threadRect,
+                sidePanelRect,
+                inputAreaRect,
+                timeshiftRect,
+                statusTop);
+        }
+
+        var bottomBarsHeight = (hasBbs ? ThreadBarHeight + BbsInputBarHeight : 0) +
+                               (isTimeshift ? TimeshiftBarHeight : 0) +
+                               StatusBarHeight;
+        var legacyVideoHeight = Math.Max(0, safeHeight - bottomBarsHeight);
+        var nextY = legacyVideoHeight;
+        WindowRectangle legacyThreadRect = default;
+        WindowRectangle legacyInputRect = default;
+        if (hasBbs)
+        {
+            legacyThreadRect = new WindowRectangle { Left = 0, Top = nextY, Right = safeWidth, Bottom = nextY + ThreadBarHeight };
+            nextY += ThreadBarHeight;
+            legacyInputRect = new WindowRectangle { Left = 0, Top = nextY, Right = safeWidth, Bottom = nextY + BbsInputBarHeight };
+            nextY += BbsInputBarHeight;
+        }
+
+        var legacyTimeshiftRect = isTimeshift
+            ? new WindowRectangle { Left = 0, Top = nextY, Right = safeWidth, Bottom = nextY + TimeshiftBarHeight }
+            : default;
+
+        return new PlaybackClientLayout(
+            new WindowRectangle { Left = 0, Top = 0, Right = safeWidth, Bottom = legacyVideoHeight },
+            default,
+            legacyThreadRect,
+            default,
+            legacyInputRect,
+            legacyTimeshiftRect,
+            statusTop);
+    }
+
+    internal static int ClampSidePanelWidthFromSplitterX(int clientWidth, int splitterX)
+    {
+        var maxAllowed = Math.Min(
+            LibMpvPlaybackWindowState.MaxBbsSidePanelWidth,
+            Math.Max(LibMpvPlaybackWindowState.MinBbsSidePanelWidth, clientWidth - LibMpvPlaybackWindowState.MinVideoWidth - BbsSidePanelSplitterWidth));
+        var rawWidth = clientWidth - splitterX - (BbsSidePanelSplitterWidth / 2);
+        return Math.Clamp(rawWidth, LibMpvPlaybackWindowState.MinBbsSidePanelWidth, maxAllowed);
+    }
+
+    internal static WindowRectangle ComputeToggledSidePanelOuterRect(
+        WindowRectangle currentOuter,
+        int currentClientWidth,
+        int currentClientHeight,
+        int targetClientWidth,
+        int targetClientHeight,
+        WindowRectangle workArea)
+    {
+        var frameWidth = Math.Max(0, (currentOuter.Right - currentOuter.Left) - currentClientWidth);
+        var frameHeight = Math.Max(0, (currentOuter.Bottom - currentOuter.Top) - currentClientHeight);
+        var workWidth = Math.Max(1, workArea.Right - workArea.Left);
+        var workHeight = Math.Max(1, workArea.Bottom - workArea.Top);
+
+        var nextOuterWidth = Math.Min(workWidth, targetClientWidth + frameWidth);
+        var nextOuterHeight = Math.Min(workHeight, targetClientHeight + frameHeight);
+
+        var nextLeft = currentOuter.Left;
+        var nextTop = currentOuter.Top;
+        if (nextLeft + nextOuterWidth > workArea.Right)
+        {
+            nextLeft = Math.Max(workArea.Left, workArea.Right - nextOuterWidth);
+        }
+
+        if (nextLeft < workArea.Left)
+        {
+            nextLeft = workArea.Left;
+        }
+
+        if (nextTop + nextOuterHeight > workArea.Bottom)
+        {
+            nextTop = Math.Max(workArea.Top, workArea.Bottom - nextOuterHeight);
+        }
+
+        if (nextTop < workArea.Top)
+        {
+            nextTop = workArea.Top;
+        }
+
+        return new WindowRectangle
+        {
+            Left = nextLeft,
+            Top = nextTop,
+            Right = nextLeft + nextOuterWidth,
+            Bottom = nextTop + nextOuterHeight,
+        };
+    }
+
+    internal static bool IsClientPointInVideoAreaRect(PlaybackClientLayout layout, int x, int y) =>
+        x >= layout.VideoRect.Left &&
+        x < layout.VideoRect.Right &&
+        y >= layout.VideoRect.Top &&
+        y < layout.VideoRect.Bottom;
+
+    private PlaybackClientLayout GetCurrentLayout(int clientWidth, int clientHeight) =>
+        ComputeClientLayout(
+            clientWidth,
+            clientHeight,
+            HasBbs,
+            IsBbsSidePanelActive,
+            _bbsSidePanelWidth,
+            IsTimeshift,
+            _fullscreen);
 
     private void PaintControlBar(nint window)
     {
@@ -1430,7 +1683,10 @@ internal sealed class LibMpvPlaybackWindowHost : IAsyncDisposable
         {
             if (hdc != 0 && GetClientRect(window, out var client))
             {
-                var barTop = Math.Max(0, client.Bottom - BottomBarsHeight);
+                var layout = GetCurrentLayout(client.Right - client.Left, client.Bottom - client.Top);
+                var barTop = IsBbsSidePanelActive
+                    ? layout.StatusBarTop
+                    : Math.Max(0, client.Bottom - BottomBarsHeight);
                 var barRect = new WindowRectangle
                 {
                     Left = 0,
@@ -1443,11 +1699,53 @@ internal sealed class LibMpvPlaybackWindowHost : IAsyncDisposable
                     _ = FillRect(hdc, ref barRect, _panelBrush);
                 }
 
-                var statusTop = Math.Max(0, client.Bottom - StatusBarHeight);
+                if (IsBbsSidePanelActive && layout.SplitterRect.Right > layout.SplitterRect.Left)
+                {
+                    var splitterBg = layout.SplitterRect;
+                    if (_panelBrush != 0)
+                    {
+                        _ = FillRect(hdc, ref splitterBg, _panelBrush);
+                    }
+
+                    var lineX = splitterBg.Left + ((splitterBg.Right - splitterBg.Left) / 2);
+                    var lineRect = new WindowRectangle
+                    {
+                        Left = lineX,
+                        Top = splitterBg.Top,
+                        Right = lineX + 1,
+                        Bottom = splitterBg.Bottom,
+                    };
+                    var lineBrush = _bbsSplitterDragging ? _accentBrush : _borderBrush;
+                    if (lineBrush != 0)
+                    {
+                        _ = FillRect(hdc, ref lineRect, lineBrush);
+                    }
+                }
+
+                var statusTop = layout.StatusBarTop;
                 if (IsTimeshift && !_fullscreen)
                 {
+                    var timeshiftWidth = IsBbsSidePanelActive ? layout.VideoRect.Right : client.Right;
                     var timeshiftTop = Math.Max(0, statusTop - TimeshiftBarHeight);
-                    PaintTimeshiftBar(hdc, client.Right, timeshiftTop);
+                    if (_panelBrush != 0)
+                    {
+                        var tsBg = new WindowRectangle
+                        {
+                            Left = 0,
+                            Top = timeshiftTop,
+                            Right = timeshiftWidth,
+                            Bottom = statusTop,
+                        };
+                        _ = FillRect(hdc, ref tsBg, _panelBrush);
+                    }
+
+                    PaintTimeshiftBar(hdc, timeshiftWidth, timeshiftTop);
+                }
+
+                if (IsBbsSidePanelActive && _panelBrush != 0 && layout.BbsInputAreaRect.Bottom > layout.BbsInputAreaRect.Top)
+                {
+                    var inputBg = layout.BbsInputAreaRect;
+                    _ = FillRect(hdc, ref inputBg, _panelBrush);
                 }
 
                 if (_separatorBrush != 0 && statusTop < client.Bottom)
@@ -1563,46 +1861,55 @@ internal sealed class LibMpvPlaybackWindowHost : IAsyncDisposable
             return;
         }
 
-        var safeWidth = Math.Max(0, clientWidth);
-        var safeHeight = Math.Max(0, clientHeight);
-        var videoHeight = Math.Max(0, safeHeight - BottomBarsHeight);
-        _ = MoveWindow(_videoWindow, 0, 0, safeWidth, videoHeight, true);
+        var layout = GetCurrentLayout(clientWidth, clientHeight);
+        var videoWidth = Math.Max(0, layout.VideoRect.Right - layout.VideoRect.Left);
+        var videoHeight = Math.Max(0, layout.VideoRect.Bottom - layout.VideoRect.Top);
+        _ = MoveWindow(_videoWindow, layout.VideoRect.Left, layout.VideoRect.Top, videoWidth, videoHeight, true);
 
-        var nextY = videoHeight;
         if (HasBbs)
         {
+            var threadWidth = Math.Max(0, layout.BbsThreadBarRect.Right - layout.BbsThreadBarRect.Left);
+            var threadHeight = Math.Max(0, layout.BbsThreadBarRect.Bottom - layout.BbsThreadBarRect.Top);
             if (_bbsThreadBar != 0)
             {
-                _ = MoveWindow(_bbsThreadBar, 0, nextY, safeWidth, ThreadBarHeight, true);
+                _ = MoveWindow(_bbsThreadBar, layout.BbsThreadBarRect.Left, layout.BbsThreadBarRect.Top, threadWidth, threadHeight, true);
             }
 
-            nextY += ThreadBarHeight;
-            var editTop = nextY + 1;
-            var editHeight = BbsInputBarHeight - 2;
+            if (IsBbsSidePanelActive)
+            {
+                _bbsSidePanel?.SetEmbeddedBounds(
+                    layout.BbsSidePanelRect.Left,
+                    layout.BbsSidePanelRect.Top,
+                    Math.Max(0, layout.BbsSidePanelRect.Right - layout.BbsSidePanelRect.Left),
+                    Math.Max(0, layout.BbsSidePanelRect.Bottom - layout.BbsSidePanelRect.Top),
+                    visible: true);
+            }
+            else
+            {
+                _bbsSidePanel?.Hide();
+            }
+
+            var inputAreaWidth = Math.Max(0, layout.BbsInputAreaRect.Right - layout.BbsInputAreaRect.Left);
+            var editTop = layout.BbsInputAreaRect.Top + 1;
+            var editHeight = Math.Max(1, (layout.BbsInputAreaRect.Bottom - layout.BbsInputAreaRect.Top) - 2);
             var sendWidth = BbsSendButtonWidth;
-            var editWidth = Math.Max(60, safeWidth - sendWidth - 2);
+            var editWidth = Math.Max(40, inputAreaWidth - sendWidth - 2);
             if (_bbsInputEdit != 0)
             {
-                _ = MoveWindow(_bbsInputEdit, 1, editTop, editWidth, editHeight, true);
+                _ = MoveWindow(_bbsInputEdit, layout.BbsInputAreaRect.Left + 1, editTop, editWidth, editHeight, true);
             }
 
             if (_bbsSendButton != 0)
             {
-                _ = MoveWindow(_bbsSendButton, editWidth + 1, editTop, sendWidth, editHeight, true);
+                _ = MoveWindow(_bbsSendButton, layout.BbsInputAreaRect.Left + editWidth + 1, editTop, sendWidth, editHeight, true);
             }
-
-            nextY += BbsInputBarHeight;
-        }
-
-        if (IsTimeshift)
-        {
-            nextY += TimeshiftBarHeight;
         }
 
         if (_volumeButton != 0)
         {
+            var safeWidth = Math.Max(0, clientWidth);
             var volumeX = Math.Max(0, safeWidth - VolumeButtonWidth);
-            _ = MoveWindow(_volumeButton, volumeX, nextY + 1, VolumeButtonWidth, StatusBarHeight - 1, true);
+            _ = MoveWindow(_volumeButton, volumeX, layout.StatusBarTop + 1, VolumeButtonWidth, StatusBarHeight - 1, true);
         }
 
         if (_window != 0)
@@ -1634,6 +1941,7 @@ internal sealed class LibMpvPlaybackWindowHost : IAsyncDisposable
 
         var snapshot = _options.BbsSession!.Snapshot;
         _bbsPopup?.UpdatePosts(snapshot.Posts, snapshot.StatusMessage);
+        _bbsSidePanel?.UpdatePosts(snapshot.Posts, snapshot.StatusMessage);
         if (_bbsThreadBar != 0)
         {
             var displayText = FormatThreadBarDisplayText(snapshot);
@@ -1735,7 +2043,7 @@ internal sealed class LibMpvPlaybackWindowHost : IAsyncDisposable
 
     private void ShowBbsPopup()
     {
-        if (!HasBbs || _bbsPopup is null || _bbsThreadBar == 0 || _videoWindow == 0)
+        if (!HasBbs || IsBbsSidePanelActive || _bbsPopup is null || _bbsThreadBar == 0 || _videoWindow == 0)
         {
             return;
         }
@@ -1806,6 +2114,19 @@ internal sealed class LibMpvPlaybackWindowHost : IAsyncDisposable
         {
             passToControl = true;
             return true;
+        }
+
+        if (IsBbsSidePanelActive && _bbsSidePanel is { IsVisible: true })
+        {
+            var overSidePanel = _bbsSidePanel.ContainsScreenPoint(point.X, point.Y);
+            var overThreadBarInSide = _bbsThreadBar != 0 && IsScreenPointInWindow(_bbsThreadBar, point.X, point.Y);
+            if (overSidePanel || overThreadBarInSide)
+            {
+                _bbsSidePanel.ScrollByWheelDelta(wheelDelta);
+                return true;
+            }
+
+            return false;
         }
 
         var overPopup = _bbsPopup is { IsVisible: true } && _bbsPopup.ContainsScreenPoint(point.X, point.Y);
@@ -1921,6 +2242,30 @@ internal sealed class LibMpvPlaybackWindowHost : IAsyncDisposable
             return;
         }
 
+        var sidePanelActive = IsBbsSidePanelActive;
+        var anchor = GetWindowRect(_bbsThreadBar, out var barRect)
+            ? new WindowPoint { X = barRect.Left + 8, Y = sidePanelActive ? barRect.Bottom : barRect.Top }
+            : new WindowPoint { X = 0, Y = 0 };
+        ShowBbsThreadMenuAt(window, anchor, alignBottom: !sidePanelActive);
+    }
+
+    private void ShowBbsThreadMenuAtCursor(nint window)
+    {
+        if (!HasBbs || !GetCursorPos(out var cursor))
+        {
+            return;
+        }
+
+        ShowBbsThreadMenuAt(window, cursor, alignBottom: false);
+    }
+
+    private void ShowBbsThreadMenuAt(nint window, WindowPoint anchor, bool alignBottom)
+    {
+        if (!HasBbs)
+        {
+            return;
+        }
+
         HideBbsPopup();
         var bbs = _options.BbsSession!;
         var snapshot = bbs.Snapshot;
@@ -1954,12 +2299,11 @@ internal sealed class LibMpvPlaybackWindowHost : IAsyncDisposable
             _ = AppendMenuW(menu, MenuFlagString, MenuCmdRefresh, "掲示板を更新");
             _ = AppendMenuW(menu, MenuFlagString | (_bbsUseSage ? MenuFlagChecked : 0), MenuCmdToggleSage, "sage で書き込む");
             _ = AppendMenuW(menu, MenuFlagString | (BbsCommentOverlayEnabled ? MenuFlagChecked : 0), MenuCmdToggleBbsCommentOverlay, "新着コメントを映像上に表示");
+            _ = AppendMenuW(menu, MenuFlagString | (BbsSidePanelEnabled ? MenuFlagChecked : 0), MenuCmdToggleBbsSidePanel, "掲示板を横に常に表示 (C)");
             _ = AppendMenuW(menu, MenuFlagString, MenuCmdOpenBrowser, "ブラウザで開く");
 
-            var anchor = GetWindowRect(_bbsThreadBar, out var barRect)
-                ? new WindowPoint { X = barRect.Left + 8, Y = barRect.Top }
-                : new WindowPoint { X = 0, Y = 0 };
-            var selected = TrackPopupMenuEx(menu, TrackPopupReturnCmd | TrackPopupBottomAlign, anchor.X, anchor.Y, window, 0);
+            var trackFlags = TrackPopupReturnCmd | (alignBottom ? TrackPopupBottomAlign : 0u);
+            var selected = TrackPopupMenuEx(menu, trackFlags, anchor.X, anchor.Y, window, 0);
             if (selected == MenuCmdRefresh)
             {
                 _ = Task.Run(() => bbs.RefreshAsync());
@@ -1972,6 +2316,10 @@ internal sealed class LibMpvPlaybackWindowHost : IAsyncDisposable
             else if (selected == MenuCmdToggleBbsCommentOverlay)
             {
                 ToggleBbsCommentOverlay();
+            }
+            else if (selected == MenuCmdToggleBbsSidePanel)
+            {
+                ToggleBbsSidePanel(window);
             }
             else if (selected == MenuCmdOpenBrowser)
             {
@@ -2100,7 +2448,7 @@ internal sealed class LibMpvPlaybackWindowHost : IAsyncDisposable
         {
             Left = 0,
             Top = 0,
-            Right = Math.Max(LibMpvPlaybackWindowState.MinVideoWidth, client.Right - client.Left),
+            Right = Math.Max(LibMpvPlaybackWindowState.MinVideoWidth + EffectiveSidePanelTotalWidth, client.Right - client.Left),
             Bottom = Math.Max(LibMpvPlaybackWindowState.MinVideoHeight + BottomBarsHeight, client.Bottom - client.Top),
         };
         _ = AdjustWindowRectEx(ref adjusted, style, false, 0);
@@ -2175,7 +2523,7 @@ internal sealed class LibMpvPlaybackWindowHost : IAsyncDisposable
                 _alwaysOnTop ? HwndTopMost : HwndNoTopMost,
                 _preFullscreenRect.Left,
                 _preFullscreenRect.Top,
-                Math.Max(LibMpvPlaybackWindowState.MinVideoWidth, _preFullscreenRect.Right - _preFullscreenRect.Left),
+                Math.Max(LibMpvPlaybackWindowState.MinVideoWidth + EffectiveSidePanelTotalWidth, _preFullscreenRect.Right - _preFullscreenRect.Left),
                 Math.Max(LibMpvPlaybackWindowState.MinVideoHeight + BottomBarsHeight, _preFullscreenRect.Bottom - _preFullscreenRect.Top),
                 SwpFrameChanged | SwpShowWindow);
             if (!_borderless)
@@ -2324,7 +2672,7 @@ internal sealed class LibMpvPlaybackWindowHost : IAsyncDisposable
         else
         {
             _borderlessMaximized = false;
-            var width = Math.Max(LibMpvPlaybackWindowState.MinVideoWidth, _preMaximizeRect.Right - _preMaximizeRect.Left);
+            var width = Math.Max(LibMpvPlaybackWindowState.MinVideoWidth + EffectiveSidePanelTotalWidth, _preMaximizeRect.Right - _preMaximizeRect.Left);
             var height = Math.Max(LibMpvPlaybackWindowState.MinVideoHeight + BottomBarsHeight, _preMaximizeRect.Bottom - _preMaximizeRect.Top);
             _ = SetWindowPos(
                 window,
@@ -2369,6 +2717,11 @@ internal sealed class LibMpvPlaybackWindowHost : IAsyncDisposable
         {
             _ = ShowWindow(_bbsSendButton, cmd);
         }
+
+        if (!visible)
+        {
+            _bbsSidePanel?.Hide();
+        }
     }
 
     private void ResizeVideoArea(nint window, int videoWidth, int videoHeight)
@@ -2389,7 +2742,7 @@ internal sealed class LibMpvPlaybackWindowHost : IAsyncDisposable
         {
             Left = 0,
             Top = 0,
-            Right = videoWidth,
+            Right = videoWidth + EffectiveSidePanelTotalWidth,
             Bottom = videoHeight + BottomBarsHeight,
         };
         _ = AdjustWindowRectEx(ref rect, style, false, 0);
@@ -2471,7 +2824,7 @@ internal sealed class LibMpvPlaybackWindowHost : IAsyncDisposable
                 var currentVideoH = 0;
                 if (GetClientRect(window, out var clientRect))
                 {
-                    currentVideoW = clientRect.Right - clientRect.Left;
+                    currentVideoW = (clientRect.Right - clientRect.Left) - EffectiveSidePanelTotalWidth;
                     currentVideoH = (clientRect.Bottom - clientRect.Top) - BottomBarsHeight;
                 }
 
@@ -2518,6 +2871,7 @@ internal sealed class LibMpvPlaybackWindowHost : IAsyncDisposable
             if (HasBbs)
             {
                 _ = AppendMenuW(menu, MenuFlagString | (BbsCommentOverlayEnabled ? MenuFlagChecked : 0), MenuCmdToggleBbsCommentOverlay, "新着コメントを映像上に表示");
+                _ = AppendMenuW(menu, MenuFlagString | (BbsSidePanelEnabled ? MenuFlagChecked : 0), MenuCmdToggleBbsSidePanel, "掲示板を横に常に表示 (C)");
             }
             _ = AppendMenuW(menu, MenuFlagSeparator, 0, string.Empty);
             _ = AppendMenuW(menu, MenuFlagString, MenuCmdScreenshot, "スナップショットを保存 (S)");
@@ -2824,6 +3178,9 @@ internal sealed class LibMpvPlaybackWindowHost : IAsyncDisposable
                 case MenuCmdToggleBbsCommentOverlay:
                     ToggleBbsCommentOverlay();
                     break;
+                case MenuCmdToggleBbsSidePanel:
+                    ToggleBbsSidePanel(window);
+                    break;
                 case MenuCmdToggleBorderless:
                     ToggleBorderless(window);
                     break;
@@ -3055,7 +3412,7 @@ internal sealed class LibMpvPlaybackWindowHost : IAsyncDisposable
                     return;
                 }
 
-                var currentW = client.Right - client.Left;
+                var currentW = Math.Max(LibMpvPlaybackWindowState.MinVideoWidth, (client.Right - client.Left) - EffectiveSidePanelTotalWidth);
                 var currentH = Math.Max(LibMpvPlaybackWindowState.MinVideoHeight, (client.Bottom - client.Top) - BottomBarsHeight);
                 var nativeW = Volatile.Read(ref _nativeVideoWidth);
                 var nativeH = Volatile.Read(ref _nativeVideoHeight);
@@ -3207,9 +3564,59 @@ internal sealed class LibMpvPlaybackWindowHost : IAsyncDisposable
             return false;
         }
 
+        var x = unchecked((short)(lParam.ToInt64() & 0xFFFF));
         var y = unchecked((short)((lParam.ToInt64() >> 16) & 0xFFFF));
-        var videoBottom = Math.Max(0, (client.Bottom - client.Top) - BottomBarsHeight);
-        return y >= 0 && y < videoBottom;
+        var layout = GetCurrentLayout(client.Right - client.Left, client.Bottom - client.Top);
+        return IsClientPointInVideoAreaRect(layout, x, y);
+    }
+
+    private bool IsCursorOnBbsSplitter(nint window)
+    {
+        if (!IsBbsSidePanelActive || _videoWindow == 0 || !GetCursorPos(out var point) ||
+            !GetWindowRect(_videoWindow, out var videoRect) || !GetClientRect(window, out var client))
+        {
+            return false;
+        }
+
+        var layout = GetCurrentLayout(client.Right - client.Left, client.Bottom - client.Top);
+        var splitterScreenLeft = videoRect.Right;
+        var splitterScreenRight = splitterScreenLeft + BbsSidePanelSplitterWidth;
+        var splitterScreenTop = videoRect.Top;
+        var splitterScreenBottom = videoRect.Top + layout.StatusBarTop;
+
+        return point.X >= splitterScreenLeft - 2 &&
+               point.X <= splitterScreenRight + 2 &&
+               point.Y >= splitterScreenTop &&
+               point.Y < splitterScreenBottom;
+    }
+
+    private bool TryHandleBbsSplitterLeftButtonDown(nint window, nint lParam)
+    {
+        if (!IsBbsSidePanelActive || !GetClientRect(window, out var client))
+        {
+            return false;
+        }
+
+        var x = unchecked((short)(lParam.ToInt64() & 0xFFFF));
+        var y = unchecked((short)((lParam.ToInt64() >> 16) & 0xFFFF));
+        var layout = GetCurrentLayout(client.Right - client.Left, client.Bottom - client.Top);
+        if (layout.SplitterRect.Right <= layout.SplitterRect.Left)
+        {
+            return false;
+        }
+
+        if (x < layout.SplitterRect.Left - 2 ||
+            x > layout.SplitterRect.Right + 2 ||
+            y < layout.SplitterRect.Top ||
+            y >= layout.SplitterRect.Bottom)
+        {
+            return false;
+        }
+
+        _bbsSplitterDragging = true;
+        _ = SetCapture(window);
+        _ = InvalidateRect(window, 0, false);
+        return true;
     }
 
     private void CaptureNormalWindowBounds(nint window)
@@ -3219,7 +3626,7 @@ internal sealed class LibMpvPlaybackWindowHost : IAsyncDisposable
             return;
         }
 
-        var videoWidth = client.Right - client.Left;
+        var videoWidth = (client.Right - client.Left) - EffectiveSidePanelTotalWidth;
         var videoHeight = (client.Bottom - client.Top) - BottomBarsHeight;
         if (videoWidth < LibMpvPlaybackWindowState.MinVideoWidth || videoHeight < LibMpvPlaybackWindowState.MinVideoHeight)
         {
@@ -3270,6 +3677,80 @@ internal sealed class LibMpvPlaybackWindowHost : IAsyncDisposable
         Volatile.Write(ref _bbsCommentOverlayEnabled, next);
         UpdateSavedWindowState(s => s with { BbsCommentOverlayEnabled = next });
         OsdMessageRequested?.Invoke(next ? "コメント表示: ON" : "コメント表示: OFF", 1500);
+    }
+
+    private void ToggleBbsSidePanel(nint window)
+    {
+        if (!HasBbs)
+        {
+            return;
+        }
+
+        HideBbsPopup();
+
+        var currentVideoWidth = WindowState.VideoWidth;
+        var currentVideoHeight = WindowState.VideoHeight;
+        var currentClientWidth = 0;
+        var currentClientHeight = 0;
+        if (window != 0 && IsWindow(window) && GetClientRect(window, out var currentClient))
+        {
+            currentClientWidth = currentClient.Right - currentClient.Left;
+            currentClientHeight = currentClient.Bottom - currentClient.Top;
+            var currentLayout = GetCurrentLayout(currentClientWidth, currentClientHeight);
+            var layoutVideoW = currentLayout.VideoRect.Right - currentLayout.VideoRect.Left;
+            var layoutVideoH = currentLayout.VideoRect.Bottom - currentLayout.VideoRect.Top;
+            if (layoutVideoW >= LibMpvPlaybackWindowState.MinVideoWidth)
+            {
+                currentVideoWidth = layoutVideoW;
+            }
+
+            if (layoutVideoH >= LibMpvPlaybackWindowState.MinVideoHeight)
+            {
+                currentVideoHeight = layoutVideoH;
+            }
+        }
+
+        var next = !Volatile.Read(ref _bbsSidePanelEnabled);
+        Volatile.Write(ref _bbsSidePanelEnabled, next);
+        UpdateSavedWindowState(s => s with { BbsSidePanelEnabled = next });
+
+        if (window != 0 && IsWindow(window))
+        {
+            if (!_fullscreen && !_borderlessMaximized && !IsZoomed(window) && GetWindowRect(window, out var currentOuter))
+            {
+                var targetClientWidth = Math.Max(LibMpvPlaybackWindowState.MinVideoWidth, currentVideoWidth) + EffectiveSidePanelTotalWidth;
+                var targetClientHeight = Math.Max(LibMpvPlaybackWindowState.MinVideoHeight, currentVideoHeight) + BottomBarsHeight;
+                var monitor = MonitorFromWindow(window, MonitorDefaultToNearest);
+                var monitorInfo = new MonitorInfo { Size = (uint)Marshal.SizeOf<MonitorInfo>() };
+                if (monitor != 0 && GetMonitorInfoW(monitor, ref monitorInfo))
+                {
+                    var nextOuter = ComputeToggledSidePanelOuterRect(
+                        currentOuter,
+                        currentClientWidth,
+                        currentClientHeight,
+                        targetClientWidth,
+                        targetClientHeight,
+                        monitorInfo.Work);
+                    _ = SetWindowPos(
+                        window,
+                        0,
+                        nextOuter.Left,
+                        nextOuter.Top,
+                        nextOuter.Right - nextOuter.Left,
+                        nextOuter.Bottom - nextOuter.Top,
+                        SwpNoZOrder | SwpNoActivate);
+                }
+            }
+
+            if (GetClientRect(window, out var newClient))
+            {
+                LayoutControls(newClient.Right - newClient.Left, newClient.Bottom - newClient.Top);
+            }
+
+            _ = UpdateWindow(window);
+        }
+
+        OsdMessageRequested?.Invoke(next ? "掲示板を横に常に表示: ON" : "掲示板を横に常に表示: OFF", 1500);
     }
 
     private void UpdateSavedWindowState(Func<LibMpvPlaybackWindowState, LibMpvPlaybackWindowState> updater)
@@ -3500,25 +3981,32 @@ internal sealed class LibMpvPlaybackWindowHost : IAsyncDisposable
             return false;
         }
 
-        var layout = TimeshiftBarLayout.Compute(client.Right, timeshiftTop);
+        var layout = GetCurrentLayout(client.Right - client.Left, client.Bottom - client.Top);
+        var timeshiftWidth = IsBbsSidePanelActive ? layout.VideoRect.Right : client.Right;
+        if (x < 0 || x >= timeshiftWidth)
+        {
+            return false;
+        }
+
+        var tsLayout = TimeshiftBarLayout.Compute(timeshiftWidth, timeshiftTop);
 
         static bool Hit(WindowRectangle r, int px, int py) =>
             px >= r.Left && px < r.Right && py >= r.Top && py < r.Bottom;
 
-        if (Hit(layout.StartButton, x, y))
+        if (Hit(tsLayout.StartButton, x, y))
         {
             SeekToStartRequested?.Invoke();
             return true;
         }
 
-        if (Hit(layout.PauseButton, x, y))
+        if (Hit(tsLayout.PauseButton, x, y))
         {
             TogglePause();
             _ = InvalidateRect(window, 0, false);
             return true;
         }
 
-        if (Hit(layout.SpeedButton, x, y))
+        if (Hit(tsLayout.SpeedButton, x, y))
         {
             var nextIndex = 0;
             for (var i = 0; i < TimeshiftSpeedCycle.Length; i++)
@@ -3535,7 +4023,7 @@ internal sealed class LibMpvPlaybackWindowHost : IAsyncDisposable
             return true;
         }
 
-        if (Hit(layout.LiveButton, x, y))
+        if (Hit(tsLayout.LiveButton, x, y))
         {
             JumpToLiveRequested?.Invoke();
             return true;
@@ -3543,19 +4031,19 @@ internal sealed class LibMpvPlaybackWindowHost : IAsyncDisposable
 
         var hitTrack = new WindowRectangle
         {
-            Left = layout.SeekTrack.Left,
+            Left = tsLayout.SeekTrack.Left,
             Top = timeshiftTop,
-            Right = layout.SeekTrack.Right,
+            Right = tsLayout.SeekTrack.Right,
             Bottom = statusTop,
         };
-        if (layout.SeekTrack.Right - layout.SeekTrack.Left >= 24 && Hit(hitTrack, x, y))
+        if (tsLayout.SeekTrack.Right - tsLayout.SeekTrack.Left >= 24 && Hit(hitTrack, x, y))
         {
             double dur;
             lock (_timeshiftSync)
             {
                 dur = Math.Max(_timeshiftDurationSeconds, _timeshiftPositionSeconds);
                 _timeshiftDragging = true;
-                _timeshiftDragSeconds = CalculateSeekSecondsFromX(x, layout.SeekTrack.Left, layout.SeekTrack.Right, dur);
+                _timeshiftDragSeconds = CalculateSeekSecondsFromX(x, tsLayout.SeekTrack.Left, tsLayout.SeekTrack.Right, dur);
             }
 
             _ = SetCapture(window);
@@ -3575,12 +4063,14 @@ internal sealed class LibMpvPlaybackWindowHost : IAsyncDisposable
 
         var statusTop = Math.Max(0, client.Bottom - StatusBarHeight);
         var timeshiftTop = Math.Max(0, statusTop - TimeshiftBarHeight);
-        var layout = TimeshiftBarLayout.Compute(client.Right, timeshiftTop);
+        var layout = GetCurrentLayout(client.Right - client.Left, client.Bottom - client.Top);
+        var timeshiftWidth = IsBbsSidePanelActive ? layout.VideoRect.Right : client.Right;
+        var tsLayout = TimeshiftBarLayout.Compute(timeshiftWidth, timeshiftTop);
 
         lock (_timeshiftSync)
         {
             var dur = Math.Max(_timeshiftDurationSeconds, _timeshiftPositionSeconds);
-            _timeshiftDragSeconds = CalculateSeekSecondsFromX(x, layout.SeekTrack.Left, layout.SeekTrack.Right, dur);
+            _timeshiftDragSeconds = CalculateSeekSecondsFromX(x, tsLayout.SeekTrack.Left, tsLayout.SeekTrack.Right, dur);
         }
 
         _ = InvalidateRect(window, 0, false);

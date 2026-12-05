@@ -18,7 +18,9 @@ internal sealed record LibMpvPlaybackWindowState(
     bool BbsCommentOverlayEnabled = true,
     bool PerChannelVolumeEnabled = true,
     LibMpvLoudnessNormalizationMode LoudnessNormalization = LibMpvLoudnessNormalizationMode.Off,
-    Dictionary<string, int>? ChannelVolumes = null)
+    Dictionary<string, int>? ChannelVolumes = null,
+    bool BbsSidePanelEnabled = false,
+    int BbsSidePanelWidth = LibMpvPlaybackWindowState.DefaultBbsSidePanelWidth)
 {
     public const int MinVideoWidth = 160;
     public const int MinVideoHeight = 90;
@@ -27,6 +29,9 @@ internal sealed record LibMpvPlaybackWindowState(
     public const int DefaultSnapDistance = 12;
     public const int MaxChannelVolumeEntries = 256;
     public const int MaxChannelVolumeKeyLength = 200;
+    public const int MinBbsSidePanelWidth = 240;
+    public const int MaxBbsSidePanelWidth = 640;
+    public const int DefaultBbsSidePanelWidth = 340;
 
     public static int[] ScalePresets { get; } = [25, 50, 75, 100, 125, 150, 200];
 
@@ -201,6 +206,7 @@ internal sealed record LibMpvPlaybackWindowState(
             ? LoudnessNormalization
             : LibMpvLoudnessNormalizationMode.Off,
         ChannelVolumes = NormalizeChannelVolumes(ChannelVolumes),
+        BbsSidePanelWidth = Math.Clamp(BbsSidePanelWidth, MinBbsSidePanelWidth, MaxBbsSidePanelWidth),
     };
 
     public bool Equals(LibMpvPlaybackWindowState? other)
@@ -232,7 +238,9 @@ internal sealed record LibMpvPlaybackWindowState(
                BbsCommentOverlayEnabled == other.BbsCommentOverlayEnabled &&
                PerChannelVolumeEnabled == other.PerChannelVolumeEnabled &&
                LoudnessNormalization == other.LoudnessNormalization &&
-               AreChannelVolumesEqual(ChannelVolumes, other.ChannelVolumes);
+               AreChannelVolumesEqual(ChannelVolumes, other.ChannelVolumes) &&
+               BbsSidePanelEnabled == other.BbsSidePanelEnabled &&
+               BbsSidePanelWidth == other.BbsSidePanelWidth;
     }
 
     public override int GetHashCode()
@@ -254,6 +262,8 @@ internal sealed record LibMpvPlaybackWindowState(
         hash.Add(BbsCommentOverlayEnabled);
         hash.Add(PerChannelVolumeEnabled);
         hash.Add(LoudnessNormalization);
+        hash.Add(BbsSidePanelEnabled);
+        hash.Add(BbsSidePanelWidth);
         if (MouseGestureBindings is not null)
         {
             foreach (var pair in MouseGestureBindings.OrderBy(static entry => entry.Key, StringComparer.Ordinal))

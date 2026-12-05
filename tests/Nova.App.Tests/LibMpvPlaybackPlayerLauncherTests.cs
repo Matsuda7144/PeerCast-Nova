@@ -1258,4 +1258,151 @@ public sealed class LibMpvPlaybackPlayerLauncherTests
     {
         Assert.Equal(expected, PeerCast.Nova.Windows.LibMpvPlaybackWindowHost.NormalizeExternalWebUrl(input));
     }
+
+    [Fact]
+    public void BbsSidePanelWindowStatePersistsClampsAndDefaultsForLegacyJson()
+    {
+        var tempDir = Directory.CreateTempSubdirectory("nova-bbsside-");
+        try
+        {
+            var path = Path.Combine(tempDir.FullName, "embedded-player-window.json");
+            var store = new LibMpvPlaybackWindowStateStore(path);
+            store.Update(new LibMpvPlaybackWindowState(
+                BbsSidePanelEnabled: true,
+                BbsSidePanelWidth: 420));
+
+            var reloaded = new LibMpvPlaybackWindowStateStore(path);
+            Assert.True(reloaded.Current.BbsSidePanelEnabled);
+            Assert.Equal(420, reloaded.Current.BbsSidePanelWidth);
+
+            // 範囲外の幅は最小・最大値へクランプされる。
+            store.Update(s => s with { BbsSidePanelWidth = 50 });
+            Assert.Equal(LibMpvPlaybackWindowState.MinBbsSidePanelWidth, store.Current.BbsSidePanelWidth);
+            store.Update(s => s with { BbsSidePanelWidth = 2000 });
+            Assert.Equal(LibMpvPlaybackWindowState.MaxBbsSidePanelWidth, store.Current.BbsSidePanelWidth);
+
+            // Equals / GetHashCode がサイドパネル設定の差異を検出する。
+            var stateA = LibMpvPlaybackWindowState.Default with { BbsSidePanelEnabled = true, BbsSidePanelWidth = 360 };
+            var stateB = LibMpvPlaybackWindowState.Default with { BbsSidePanelEnabled = false, BbsSidePanelWidth = 360 };
+            var stateC = LibMpvPlaybackWindowState.Default with { BbsSidePanelEnabled = true, BbsSidePanelWidth = 400 };
+            Assert.NotEqual(stateA, stateB);
+            Assert.NotEqual(stateA, stateC);
+            Assert.NotEqual(stateA.GetHashCode(), stateB.GetHashCode());
+
+            // 既存 JSON に新フィールドがない場合はデフォルト値（OFF / 340px）になる。
+            File.WriteAllText(path, """{"VideoWidth":960,"VideoHeight":540}""");
+            var legacyReloaded = new LibMpvPlaybackWindowStateStore(path);
+            Assert.False(legacyReloaded.Current.BbsSidePanelEnabled);
+            Assert.Equal(LibMpvPlaybackWindowState.DefaultBbsSidePanelWidth, legacyReloaded.Current.BbsSidePanelWidth);
+        }
+        finally
+        {
+            tempDir.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public void BbsSidePanelLayoutComputesDockedLegacyTimeshiftAndFullscreenRects()
+    {
+        // 1. サイドパネル ON（通常視聴）
+        var docked = LibMpvPlaybackWindowHost.ComputeClientLayout(
+            clientWidth: 960 + 340 + LibMpvPlaybackWindowHost.BbsSidePanelSplitterWidth,
+            clientHeight: 540 + 20,
+            hasBbs: true,
+            bbsSidePanelActive: true,
+            preferredSidePanelWidth: 340,
+            isTimeshift: false,
+            fullscreen: false);
+        Assert.Equal(0, docked.VideoRect.Left);
+        Assert.Equal(960, docked.VideoRect.Right);
+        Assert.Equal(540, docked.VideoRect.Bottom);
+        Assert.Equal(960, docked.SplitterRect.Left);
+        Assert.Equal(964, docked.SplitterRect.Right);
+        Assert.Equal(964, docked.BbsThreadBarRect.Left);
+        Assert.Equal(1304, docked.BbsThreadBarRect.Right);
+        Assert.Equal(20, docked.BbsThreadBarRect.Bottom);
+        Assert.Equal(20, docked.BbsSidePanelRect.Top);
+        Assert.Equal(518, docked.BbsSidePanelRect.Bottom);
+        Assert.Equal(518, docked.BbsInputAreaRect.Top);
+        Assert.Equal(540, docked.BbsInputAreaRect.Bottom);
+        Assert.Equal(540, docked.StatusBarTop);
+
+        Assert.True(LibMpvPlaybackWindowHost.IsClientPointInVideoAreaRect(docked, 100, 100));
+        Assert.False(LibMpvPlaybackWindowHost.IsClientPointInVideoAreaRect(docked, 962, 100));
+        Assert.False(LibMpvPlaybackWindowHost.IsClientPointInVideoAreaRect(docked, 1000, 100));
+        Assert.False(LibMpvPlaybackWindowHost.IsClientPointInVideoAreaRect(docked, 100, 545));
+
+        // 2. サイドパネル ON + タイムシフトバー併用（タイムシフトバーは映像幅のみ）
+        var timeshift = LibMpvPlaybackWindowHost.ComputeClientLayout(
+            clientWidth: 1304,
+            clientHeight: 588,
+            hasBbs: true,
+            bbsSidePanelActive: true,
+            preferredSidePanelWidth: 340,
+            isTimeshift: true,
+            fullscreen: false);
+        Assert.Equal(540, timeshift.VideoRect.Bottom);
+        Assert.Equal(0, timeshift.TimeshiftBarRect.Left);
+        Assert.Equal(960, timeshift.TimeshiftBarRect.Right);
+        Assert.Equal(540, timeshift.TimeshiftBarRect.Top);
+        Assert.Equal(568, timeshift.TimeshiftBarRect.Bottom);
+        Assert.Equal(568, timeshift.StatusBarTop);
+
+        // 3. サイドパネル OFF（従来の縦配置）
+        var legacy = LibMpvPlaybackWindowHost.ComputeClientLayout(
+            clientWidth: 960,
+            clientHeight: 540 + 20 + 22 + 20,
+            hasBbs: true,
+            bbsSidePanelActive: false,
+            preferredSidePanelWidth: 340,
+            isTimeshift: false,
+            fullscreen: false);
+        Assert.Equal(960, legacy.VideoRect.Right);
+        Assert.Equal(540, legacy.VideoRect.Bottom);
+        Assert.Equal(0, legacy.SplitterRect.Right);
+        Assert.Equal(0, legacy.BbsSidePanelRect.Right);
+        Assert.Equal(540, legacy.BbsThreadBarRect.Top);
+        Assert.Equal(560, legacy.BbsInputAreaRect.Top);
+
+        // 4. フルスクリーン時は全面映像・サイドパネル非表示
+        var fs = LibMpvPlaybackWindowHost.ComputeClientLayout(
+            clientWidth: 1920,
+            clientHeight: 1080,
+            hasBbs: true,
+            bbsSidePanelActive: false,
+            preferredSidePanelWidth: 340,
+            isTimeshift: true,
+            fullscreen: true);
+        Assert.Equal(1920, fs.VideoRect.Right);
+        Assert.Equal(1080, fs.VideoRect.Bottom);
+        Assert.Equal(0, fs.BbsSidePanelRect.Right);
+
+        // 5. 狭いウィンドウ時は映像最小幅を維持しつつパネル幅を縮小
+        var narrow = LibMpvPlaybackWindowHost.ComputeClientLayout(
+            clientWidth: 320,
+            clientHeight: 300,
+            hasBbs: true,
+            bbsSidePanelActive: true,
+            preferredSidePanelWidth: 340,
+            isTimeshift: false,
+            fullscreen: false);
+        Assert.True(narrow.VideoRect.Right - narrow.VideoRect.Left >= LibMpvPlaybackWindowState.MinVideoWidth);
+
+        // 6. スプリッター幅クランプとトグル時モニタークランプ
+        Assert.Equal(LibMpvPlaybackWindowState.MinBbsSidePanelWidth, LibMpvPlaybackWindowHost.ClampSidePanelWidthFromSplitterX(1200, 1180));
+        Assert.Equal(LibMpvPlaybackWindowState.MaxBbsSidePanelWidth, LibMpvPlaybackWindowHost.ClampSidePanelWidthFromSplitterX(1200, 100));
+
+        var currentOuter = new Win32WindowNativeMethods.WindowRectangle { Left = 800, Top = 100, Right = 1776, Bottom = 740 };
+        var workArea = new Win32WindowNativeMethods.WindowRectangle { Left = 0, Top = 0, Right = 1920, Bottom = 1040 };
+        var toggledOn = LibMpvPlaybackWindowHost.ComputeToggledSidePanelOuterRect(
+            currentOuter,
+            currentClientWidth: 960,
+            currentClientHeight: 602,
+            targetClientWidth: 960 + 344,
+            targetClientHeight: 560,
+            workArea);
+        Assert.True(toggledOn.Right <= workArea.Right);
+        Assert.True(toggledOn.Left < currentOuter.Left);
+        Assert.Equal(960 + 344 + 16, toggledOn.Right - toggledOn.Left);
+    }
 }
