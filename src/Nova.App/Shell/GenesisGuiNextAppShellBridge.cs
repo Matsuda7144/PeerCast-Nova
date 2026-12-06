@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.ComponentModel;
 using System.Runtime.InteropServices;
 using PeerCast.Nova.Foundation.Logging;
+using PeerCast.Nova.Foundation.Threading;
 using static PeerCast.Nova.App.Win32NativeMethods;
 
 namespace PeerCast.Nova.App;
@@ -1457,19 +1458,19 @@ internal sealed partial class GenesisGuiNextAppShellBridge : IAsyncDisposable
             if (_tabs.SelectedTab == GenesisGuiNextTab.Publishing &&
                 lParam == _publishingStartButton && commandId == PublishingStartControlId)
             {
-                _ = _tabs.RequestPublishingStartAsync();
+                BackgroundTaskRunner.Observe(_tabs.RequestPublishingStartAsync(), "Shell.PublishingStart");
                 return;
             }
             if (_tabs.SelectedTab == GenesisGuiNextTab.Publishing &&
                 lParam == _publishingInterruptButton && commandId == PublishingInterruptControlId)
             {
-                _ = _tabs.RequestPublishingInterruptAsync();
+                BackgroundTaskRunner.Observe(_tabs.RequestPublishingInterruptAsync(), "Shell.PublishingInterrupt");
                 return;
             }
             if (_tabs.SelectedTab == GenesisGuiNextTab.Publishing &&
                 lParam == _publishingFinishButton && commandId == PublishingFinishControlId)
             {
-                _ = _tabs.RequestPublishingFinishAsync();
+                BackgroundTaskRunner.Observe(_tabs.RequestPublishingFinishAsync(), "Shell.PublishingFinish");
                 return;
             }
             if (_publishing.ProcessGuideCommand(commandId, lParam)) return;
@@ -1477,14 +1478,16 @@ internal sealed partial class GenesisGuiNextAppShellBridge : IAsyncDisposable
                 !IsPublishingNavigationCommand(commandId)) return;
             if (lParam == _relayStop && commandId == RelayStopControlId)
             {
-                _ = GenesisGuiNextRelayCommandDispatch.StopAsync(_viewModel);
+                BackgroundTaskRunner.Observe(GenesisGuiNextRelayCommandDispatch.StopAsync(_viewModel), "Shell.RelayStop");
                 return;
             }
             if (lParam == _relayStart && commandId == RelayStartControlId)
             {
                 SynchronizeNativeSelection();
                 var index = SendMessageW(_listView, ListViewMessageGetNextItem, nuint.MaxValue, (nint)ListViewNextItemSelected).ToInt32();
-                _ = GenesisGuiNextRelayCommandDispatch.StartAsync(_viewModel, GenesisChannelListRenderedChannels.FindRow(_listView, index));
+                BackgroundTaskRunner.Observe(
+                    GenesisGuiNextRelayCommandDispatch.StartAsync(_viewModel, GenesisChannelListRenderedChannels.FindRow(_listView, index)),
+                    "Shell.RelayStart");
                 return;
             }
             if (_tabs.IsRecordingHistoryPage && !IsHistoryNavigationCommand(commandId)) return;
@@ -1569,7 +1572,10 @@ internal sealed partial class GenesisGuiNextAppShellBridge : IAsyncDisposable
             }
             if (lParam == _recordingHistoryRefreshButton && commandId == RecordingHistoryRefreshControlId)
             {
-                if (_tabs.CanRefreshRecordingHistory) _ = _tabs.RefreshRecordingHistoryAsync();
+                if (_tabs.CanRefreshRecordingHistory)
+                {
+                    BackgroundTaskRunner.Observe(_tabs.RefreshRecordingHistoryAsync(), "Shell.RefreshRecordingHistory");
+                }
                 return;
             }
             if (lParam == _recordingLibraryModeButton && commandId == RecordingLibraryModeControlId)
@@ -1580,7 +1586,10 @@ internal sealed partial class GenesisGuiNextAppShellBridge : IAsyncDisposable
             }
             if (lParam == _recordingLibraryRefreshButton && commandId == RecordingLibraryRefreshControlId)
             {
-                if (_tabs.CanRefreshRecordingLibrary) _ = _tabs.RefreshRecordingLibraryAsync();
+                if (_tabs.CanRefreshRecordingLibrary)
+                {
+                    BackgroundTaskRunner.Observe(_tabs.RefreshRecordingLibraryAsync(), "Shell.RefreshRecordingLibrary");
+                }
                 return;
             }
 
@@ -1616,7 +1625,7 @@ internal sealed partial class GenesisGuiNextAppShellBridge : IAsyncDisposable
                     MoveRuleDownControlId => GenesisRecordingRuleQuickAction.MoveDown,
                     _ => rule?.IsEnabled == true ? GenesisRecordingRuleQuickAction.Disable : GenesisRecordingRuleQuickAction.Enable,
                 };
-                _ = ObserveQuickRuleMutationAsync(selectedId, action);
+                BackgroundTaskRunner.Observe(ObserveQuickRuleMutationAsync(selectedId, action), "Shell.QuickRuleMutation");
                 return;
             }
 
@@ -1699,7 +1708,7 @@ internal sealed partial class GenesisGuiNextAppShellBridge : IAsyncDisposable
                     if (_tabs.RecordingPageMode ==
                         GenesisGuiNextRecordingPageMode.Rules)
                     {
-                        _ = _tabs.ReloadRecordingRulesAsync();
+                        BackgroundTaskRunner.Observe(_tabs.ReloadRecordingRulesAsync(), "Shell.ReloadRecordingRules");
                     }
                 }
 

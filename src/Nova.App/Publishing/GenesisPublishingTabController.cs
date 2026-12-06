@@ -1,3 +1,4 @@
+using PeerCast.Nova.Foundation.Threading;
 using PeerCast.Nova.Windows;
 
 using static PeerCast.Nova.App.GenesisGuiNextAppShellBridge;
@@ -158,12 +159,14 @@ internal sealed partial class GenesisPublishingTabController(IGenesisGuiNextShel
             return true;
         }
         if (commandId == PublishingKeyRevealControlId && control == _publishingKeyReveal)
-        { _ = _host.Tabs.TogglePublishingKeyAsync(); return true; }
+        { BackgroundTaskRunner.Observe(_host.Tabs.TogglePublishingKeyAsync(), "Publishing.ToggleKey"); return true; }
         var key = commandId == PublishingKeyCopyControlId && control == _publishingKeyCopy;
         if (!key && !(commandId == PublishingServerCopyControlId && control == _publishingServerCopy)) return false;
-        _ = _host.Tabs.CopyPublishingConnectionAsync(key, (value, current) =>
-            !_host.IsDetached &&
-            GenesisChannelContextMenuNative.CopySourceToClipboard(_host.DetailsPane, value, current));
+        BackgroundTaskRunner.Observe(
+            _host.Tabs.CopyPublishingConnectionAsync(key, (value, current) =>
+                !_host.IsDetached &&
+                GenesisChannelContextMenuNative.CopySourceToClipboard(_host.DetailsPane, value, current)),
+            "Publishing.CopyConnection");
         return true;
     }
 

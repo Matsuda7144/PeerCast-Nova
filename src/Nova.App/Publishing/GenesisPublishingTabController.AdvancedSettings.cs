@@ -230,7 +230,10 @@ internal sealed partial class GenesisPublishingTabController
                 ShowYellowPagePresetMenu(editor);
             }
         }
-        else if (id == AdvancedSaveId && control == _publishingAdvancedSave) _ = SaveInlineAsync();
+        else if (id == AdvancedSaveId && control == _publishingAdvancedSave)
+        {
+            BackgroundTaskRunner.Observe(SaveInlineAsync(), "Publishing.SaveInline");
+        }
         else if (id == AdvancedCancelId && control == _publishingAdvancedCancel) _ = editor.Cancel();
         else return false;
         if (editor.Editing && !_publishingEditAdvanced) InitializeBasicInputs();

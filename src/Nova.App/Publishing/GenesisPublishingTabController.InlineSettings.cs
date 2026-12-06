@@ -1,5 +1,7 @@
 using System.Collections.Concurrent;
 using System.Runtime.InteropServices;
+using PeerCast.Nova.Foundation.Logging;
+using PeerCast.Nova.Foundation.Threading;
 
 using static PeerCast.Nova.App.GenesisGuiNextAppShellBridge;
 using static PeerCast.Nova.App.Win32NativeMethods;
@@ -105,7 +107,7 @@ internal sealed partial class GenesisPublishingTabController
         }
         else if (id == PublishingSaveId && control == _publishingSave)
         {
-            _ = SaveInlineAsync();
+            BackgroundTaskRunner.Observe(SaveInlineAsync(), "Publishing.SaveInline");
         }
         else if (id == PublishingCancelId && control == _publishingCancel)
         {
@@ -121,7 +123,15 @@ internal sealed partial class GenesisPublishingTabController
         if (_publishingEditor is not { Editing: true, Saving: false } editor) return;
         var save = editor.SaveAsync();
         _host.SynchronizeNativeSelection();
-        await save.ConfigureAwait(false);
+        try
+        {
+            await save.ConfigureAwait(false);
+        }
+        catch (Exception exception)
+        {
+            FileNovaLogger.Default.Log(LogLevel.Warning, "Inline publishing settings save failed.", exception);
+        }
+
         _host.EnqueueUiAction(() =>
         {
             if (editor.Editing)
@@ -289,7 +299,10 @@ internal sealed partial class GenesisPublishingTabController
         {
             if (IsAdvancedCombo(window) && SendMessageW(window, 0x0157, 0, 0) != 0) return false;
             if (key == 0x1B) { if (CanLeaveEditor()) { _host.SynchronizeNativeSelection(); _ = SetFocus(_publishingEdit); } }
-            else if (index >= 0 || advanced || window == _publishingSave || window == _publishingAdvancedSave) _ = SaveInlineAsync();
+            else if (index >= 0 || advanced || window == _publishingSave || window == _publishingAdvancedSave)
+            {
+                BackgroundTaskRunner.Observe(SaveInlineAsync(), "Publishing.SaveInline");
+            }
             else _ = SendMessageW(window, 0x00F5, 0, 0);
             return true;
         }

@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.ComponentModel;
 using System.Runtime.InteropServices;
+using PeerCast.Nova.Foundation.Threading;
 
 using static PeerCast.Nova.App.Win32NativeMethods;
 
@@ -451,7 +452,9 @@ internal sealed class SystemGenesisMainWindowInteractionBridgeFactory :
             // Reuse the existing one-second UI clock so idle rates age to zero.
             _viewModel.RefreshRelayStatus();
             if (_guiNextTabs?.IsRecordingHistoryPage == true)
-                _ = _guiNextTabs.RefreshRecordingHistoryAsync();
+            {
+                BackgroundTaskRunner.Observe(_guiNextTabs.RefreshRecordingHistoryAsync(), "MainWindowBridge.RefreshRecordingHistory");
+            }
             PostRefresh();
         }
 

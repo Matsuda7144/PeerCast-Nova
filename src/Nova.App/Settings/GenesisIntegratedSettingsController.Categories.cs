@@ -527,7 +527,7 @@ internal sealed partial class GenesisIntegratedSettingsController
         {
             if (id == TestSoundId && control == _testSound)
             {
-                _ = RequestSettingsSoundAsync(notifications);
+                BackgroundTaskRunner.Observe(RequestSettingsSoundAsync(notifications), "Settings.TestSound");
                 _notificationMessage = "通知音テストを要求しました（自動通知音の設定は変更しません）。";
                 _notificationError = false;
             }

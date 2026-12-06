@@ -1,5 +1,7 @@
 using System.Collections.Concurrent;
 using System.Runtime.InteropServices;
+using PeerCast.Nova.Foundation.Logging;
+using PeerCast.Nova.Foundation.Threading;
 
 using static PeerCast.Nova.App.Win32NativeMethods;
 
@@ -575,8 +577,10 @@ internal sealed class GenesisChannelContextMenuBridge : IAsyncDisposable
 
             if (GenesisChannelContextActions.IsAction(command))
             {
-                _ = GenesisChannelContextActions.ExecuteAsync(
-                    _viewModel, actions, command, new SystemGenesisChannelContextEffects(_container));
+                BackgroundTaskRunner.Observe(
+                    GenesisChannelContextActions.ExecuteAsync(
+                        _viewModel, actions, command, new SystemGenesisChannelContextEffects(_container)),
+                    "ContextMenu.ExecuteChannelAction");
             }
             else if (command == GenesisChannelContextMenuCommand.Play &&
                 row.InteractiveChannel is { } interactiveChannel &&
@@ -655,12 +659,13 @@ internal sealed class GenesisChannelContextMenuBridge : IAsyncDisposable
                 return;
             }
 
-            _ = ObserveCommandAsync(new ValueTask(
+            BackgroundTaskRunner.Observe(
                 GenesisRecordingFileContextActions.ExecuteAsync(
                     target,
                     command,
                     new SystemGenesisRecordingFileContextEffects(menuOwner, _viewModel),
-                    RefreshRecordingViewsAfterDeleteAsync)));
+                    RefreshRecordingViewsAfterDeleteAsync),
+                "ContextMenu.ExecuteRecordingFileAction");
         }
 
         private async Task RefreshRecordingViewsAfterDeleteAsync()
@@ -694,9 +699,12 @@ internal sealed class GenesisChannelContextMenuBridge : IAsyncDisposable
             {
                 await operation.ConfigureAwait(false);
             }
-            catch
+            catch (OperationCanceledException)
             {
-                // GUI commands convert expected failures to bounded state.
+            }
+            catch (Exception exception)
+            {
+                FileNovaLogger.Default.Log(LogLevel.Warning, "Channel context menu command failed.", exception);
             }
         }
 
@@ -706,9 +714,12 @@ internal sealed class GenesisChannelContextMenuBridge : IAsyncDisposable
             {
                 _ = await activation.ConfigureAwait(false);
             }
-            catch
+            catch (OperationCanceledException)
             {
-                // Playback activation converts failures to bounded GUI state.
+            }
+            catch (Exception exception)
+            {
+                FileNovaLogger.Default.Log(LogLevel.Warning, "Channel playback activation failed.", exception);
             }
         }
     }

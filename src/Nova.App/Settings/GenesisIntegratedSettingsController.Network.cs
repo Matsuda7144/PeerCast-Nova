@@ -1,3 +1,5 @@
+using PeerCast.Nova.Foundation.Threading;
+
 using static PeerCast.Nova.App.GenesisGuiNextAppShellBridge;
 using static PeerCast.Nova.App.Win32NativeMethods;
 
@@ -289,7 +291,9 @@ internal sealed partial class GenesisIntegratedSettingsController
         {
             if (_natSettingsPage is { } nat && nat.Refresh().CanEdit)
             {
-                _ = nat.SetEnabledAsync(SendMessageW(_connectionAutoMapping, 0xF0, 0, 0) == 1);
+                BackgroundTaskRunner.Observe(
+                    nat.SetEnabledAsync(SendMessageW(_connectionAutoMapping, 0xF0, 0, 0) == 1),
+                    "Settings.NatSetEnabled");
             }
         }
         else if (ConnectionCategory && id == ConnectionPortCheckId && control == _connectionPortCheck)

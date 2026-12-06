@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Runtime.InteropServices;
+using PeerCast.Nova.Foundation.Threading;
 
 using static PeerCast.Nova.App.Win32NativeMethods;
 
@@ -218,7 +219,7 @@ internal sealed partial class GenesisNetworkSettingsWindow
             if ((int)(command & 0xffff) != NatCheckboxId || !Model.Refresh().CanEdit) return;
             var enabled = SendMessageW(checkbox, 0x00F0, 0, 0) == 1;
             // CompleteAsync consumes failures and only posts a generation-tagged message.
-            _ = Model.SetEnabledAsync(enabled);
+            BackgroundTaskRunner.Observe(Model.SetEnabledAsync(enabled), "NatSettingsWindow.SetEnabled");
             Render();
         }
 

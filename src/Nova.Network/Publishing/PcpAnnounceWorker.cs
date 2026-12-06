@@ -1,4 +1,5 @@
 using System.Threading.Channels;
+using PeerCast.Nova.Foundation.Threading;
 using PeerCast.Nova.Protocol.Pcp;
 
 namespace PeerCast.Nova.Network.Publishing;
@@ -67,7 +68,8 @@ internal sealed class PcpAnnounceWorker : IAsyncDisposable
         {
             if (_run is not null || _reason.HasValue) throw new InvalidOperationException("Generation was already started or stopped.");
             _run = Task.Run(RunAsync);
-            _externalStop = cancellationToken.Register(() => { _ = StopAsync(PcpAnnounceStopReason.Cancelled); });
+            _externalStop = cancellationToken.Register(() =>
+                BackgroundTaskRunner.Observe(StopAsync(PcpAnnounceStopReason.Cancelled), "PcpAnnounce.ExternalStop"));
             _ = _run.ContinueWith(_ => _externalStop.Unregister(), CancellationToken.None,
                 TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
         }

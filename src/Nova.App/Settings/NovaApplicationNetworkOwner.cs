@@ -1,4 +1,5 @@
 using PeerCast.Nova.Foundation.Configuration;
+using PeerCast.Nova.Foundation.Threading;
 using PeerCast.Nova.Network.PortMapping;
 using PeerCast.Nova.Network.Publishing;
 
@@ -124,7 +125,7 @@ internal sealed class NovaApplicationNetworkOwner : INovaApplicationNetworkOwner
                         throw new GenesisPublicRelayStartException();
                     var stale = sharedRelay;
                     sharedRelay = null;
-                    _ = stale.DisposeAsync().AsTask();
+                    BackgroundTaskRunner.Observe(stale.DisposeAsync(), "NetworkOwner.DisposeStaleSharedRelay");
                 }
                 else if (!Equals(sharedResolver, resolveOwner) && state != GenesisSharedPublicRelayState.Stopped)
                 {
