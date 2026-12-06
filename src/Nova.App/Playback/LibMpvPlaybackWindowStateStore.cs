@@ -1,4 +1,5 @@
 using System.Text.Json;
+using PeerCast.Nova.Foundation.Storage;
 using PeerCast.Nova.Windows;
 
 namespace PeerCast.Nova.App;
@@ -115,15 +116,7 @@ internal sealed class LibMpvPlaybackWindowStateStore
     {
         try
         {
-            var directory = Path.GetDirectoryName(filePath);
-            if (!string.IsNullOrEmpty(directory))
-            {
-                Directory.CreateDirectory(directory);
-            }
-
-            var tempPath = $"{filePath}.{Guid.NewGuid():N}.tmp";
-            File.WriteAllText(tempPath, JsonSerializer.Serialize(state, JsonOptions));
-            File.Move(tempPath, filePath, overwrite: true);
+            AtomicFileWriter.WriteText(filePath, JsonSerializer.Serialize(state, JsonOptions));
         }
         catch
         {

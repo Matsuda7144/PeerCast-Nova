@@ -1,4 +1,5 @@
 using System.Net;
+using PeerCast.Nova.Foundation.Threading;
 
 namespace PeerCast.Nova.App;
 
@@ -51,9 +52,9 @@ internal sealed class NovaSharedPublicRelayOwner(
                     {
                         var created = new Entry(++epoch, identity);
                         current = created;
-                        // Task.Run prevents driver factories or synchronous bind
+                        // BackgroundTaskRunner prevents driver factories or synchronous bind
                         // from running inside caller admission / snapshot locks.
-                        _ = Task.Run(() => RunEntryAsync(created), CancellationToken.None);
+                        BackgroundTaskRunner.Run(() => RunEntryAsync(created), "SharedPublicRelay.RunEntry");
                     }
                     entry = current;
                     entry.References.Add(leaseId);

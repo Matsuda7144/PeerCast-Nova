@@ -1,5 +1,7 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using PeerCast.Nova.Foundation.Logging;
+using PeerCast.Nova.Foundation.Threading;
 using PeerCast.Nova.Playback.Bbs;
 using static PeerCast.Nova.Windows.Win32WindowNativeMethods;
 
@@ -1954,10 +1956,13 @@ internal sealed class LibMpvPlaybackWindowHost : IAsyncDisposable
         }
     }
 
-    private string FormatThreadBarDisplayText(BbsSessionSnapshot snapshot) =>
-        !string.IsNullOrWhiteSpace(_bbsPostError)
-            ? $"[ {_bbsPostError} ]  {snapshot.FormatThreadBarText()}"
+    private string FormatThreadBarDisplayText(BbsSessionSnapshot snapshot)
+    {
+        var postError = Volatile.Read(ref _bbsPostError);
+        return !string.IsNullOrWhiteSpace(postError)
+            ? $"[ {postError} ]  {snapshot.FormatThreadBarText()}"
             : snapshot.FormatThreadBarText();
+    }
 
     private void DrawBbsThreadBar(nint drawItemPointer)
     {
@@ -2156,7 +2161,7 @@ internal sealed class LibMpvPlaybackWindowHost : IAsyncDisposable
 
         if (_options.BbsSession is { } bbs)
         {
-            _ = Task.Run(() => bbs.RefreshAsync());
+            BackgroundTaskRunner.Run(() => bbs.RefreshAsync(), "LibMpvPlaybackWindowHost.RefreshBbs");
         }
     }
 
@@ -2174,7 +2179,7 @@ internal sealed class LibMpvPlaybackWindowHost : IAsyncDisposable
         }
 
         _bbsPosting = true;
-        _bbsPostError = null;
+        Volatile.Write(ref _bbsPostError, null);
         _lastBbsThreadBarText = null;
         if (_bbsSendButton != 0)
         {
@@ -2189,25 +2194,37 @@ internal sealed class LibMpvPlaybackWindowHost : IAsyncDisposable
 
         var bbs = _options.BbsSession!;
         var mail = _bbsUseSage ? "sage" : string.Empty;
-        _ = Task.Run(async () =>
+        BackgroundTaskRunner.Run(async () =>
         {
-            var result = await bbs.PostAsync(string.Empty, mail, text).ConfigureAwait(false);
-            if (!result.Succeeded)
+            var succeeded = false;
+            try
             {
-                _bbsPostError = result.ErrorMessage ?? "書き込みに失敗しました";
+                var result = await bbs.PostAsync(string.Empty, mail, text).ConfigureAwait(false);
+                succeeded = result.Succeeded;
+                if (!succeeded)
+                {
+                    Volatile.Write(ref _bbsPostError, result.ErrorMessage ?? "書き込みに失敗しました");
+                }
             }
+            catch (Exception exception)
+            {
+                FileNovaLogger.Default.Log(LogLevel.Warning, "BBS post failed with an unexpected exception.", exception);
+                Volatile.Write(ref _bbsPostError, "書き込みに失敗しました");
+            }
+            finally
+            {
+                nint window;
+                lock (_sync)
+                {
+                    window = _window;
+                }
 
-            nint window;
-            lock (_sync)
-            {
-                window = _window;
+                if (window != 0 && IsWindow(window))
+                {
+                    _ = PostMessageW(window, WindowMessageBbsPostCompleted, succeeded ? (nuint)1 : 0, 0);
+                }
             }
-
-            if (window != 0 && IsWindow(window))
-            {
-                _ = PostMessageW(window, WindowMessageBbsPostCompleted, result.Succeeded ? (nuint)1 : 0, 0);
-            }
-        });
+        }, "LibMpvPlaybackWindowHost.SubmitBbsPost");
     }
 
     private void CompleteBbsPostOnUiThread(bool succeeded)
@@ -2216,7 +2233,7 @@ internal sealed class LibMpvPlaybackWindowHost : IAsyncDisposable
         _lastBbsThreadBarText = null;
         if (succeeded)
         {
-            _bbsPostError = null;
+            Volatile.Write(ref _bbsPostError, null);
             if (_bbsInputEdit != 0)
             {
                 _ = SetWindowTextW(_bbsInputEdit, string.Empty);
@@ -2306,7 +2323,7 @@ internal sealed class LibMpvPlaybackWindowHost : IAsyncDisposable
             var selected = TrackPopupMenuEx(menu, trackFlags, anchor.X, anchor.Y, window, 0);
             if (selected == MenuCmdRefresh)
             {
-                _ = Task.Run(() => bbs.RefreshAsync());
+                BackgroundTaskRunner.Run(() => bbs.RefreshAsync(), "LibMpvPlaybackWindowHost.RefreshBbsMenu");
             }
             else if (selected == MenuCmdToggleSage)
             {
@@ -2341,7 +2358,7 @@ internal sealed class LibMpvPlaybackWindowHost : IAsyncDisposable
                 if (threadIndex >= 0 && threadIndex < threads.Length)
                 {
                     var key = threads[threadIndex].Key;
-                    _ = Task.Run(() => bbs.SelectThreadAsync(key));
+                    BackgroundTaskRunner.Run(() => bbs.SelectThreadAsync(key), "LibMpvPlaybackWindowHost.SelectBbsThread");
                 }
             }
         }

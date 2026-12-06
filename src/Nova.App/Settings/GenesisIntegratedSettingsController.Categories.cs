@@ -1,3 +1,5 @@
+using PeerCast.Nova.Foundation.Logging;
+using PeerCast.Nova.Foundation.Threading;
 using PeerCast.Nova.Windows;
 
 using static PeerCast.Nova.App.GenesisGuiNextAppShellBridge;
@@ -810,9 +812,19 @@ internal sealed partial class GenesisIntegratedSettingsController
             }
         }));
 
-        _ = Task.Run(async () =>
+        BackgroundTaskRunner.Run(async () =>
         {
-            var result = await provisioner.ProvisionAsync(targetDir, progress).ConfigureAwait(false);
+            LibMpvSetupResult result;
+            try
+            {
+                result = await provisioner.ProvisionAsync(targetDir, progress).ConfigureAwait(false);
+            }
+            catch (Exception exception)
+            {
+                FileNovaLogger.Default.Log(LogLevel.Warning, "libmpv setup background operation failed.", exception);
+                result = new LibMpvSetupResult(false, ErrorMessage: "libmpv の自動導入中にエラーが発生しました。");
+            }
+
             _host.EnqueueUiAction(() =>
             {
                 _settingUpLibMpv = false;
@@ -844,7 +856,7 @@ internal sealed partial class GenesisIntegratedSettingsController
 
                 Refresh();
             });
-        });
+        }, "Settings.LibMpvSetup");
     }
 
     private void StartUpdateCheck()
@@ -857,25 +869,42 @@ internal sealed partial class GenesisIntegratedSettingsController
         _checkingUpdates = true;
         Refresh();
 
-        _ = Task.Run(async () =>
+        BackgroundTaskRunner.Run(async () =>
         {
-            using var checker = new NovaReleaseUpdateChecker();
-            var result = await checker.CheckForUpdatesAsync().ConfigureAwait(false);
+            NovaUpdateCheckResult result;
+            try
+            {
+                using var checker = new NovaReleaseUpdateChecker();
+                result = await checker.CheckForUpdatesAsync().ConfigureAwait(false);
+            }
+            catch (Exception exception)
+            {
+                FileNovaLogger.Default.Log(LogLevel.Warning, "Update check background operation failed.", exception);
+                result = new NovaUpdateCheckResult(
+                    NovaUpdateCheckStatus.Failed,
+                    NovaReleaseUpdateChecker.GetCurrentVersion(),
+                    null,
+                    null,
+                    null,
+                    null,
+                    "更新確認中に予期しないエラーが発生しました。");
+            }
+
             _host.EnqueueUiAction(() =>
             {
+                _checkingUpdates = false;
+                _lastUpdateResult = result;
                 if (_settingsPane == 0)
                 {
                     return;
                 }
 
-                _checkingUpdates = false;
-                _lastUpdateResult = result;
                 if (_settingsCategory == GenesisIntegratedSettingsCategory.General)
                 {
                     Refresh();
                 }
             });
-        });
+        }, "Settings.CheckUpdates");
     }
 
     internal static async Task RequestSettingsSoundAsync(GenesisChannelNotificationSettings settings)

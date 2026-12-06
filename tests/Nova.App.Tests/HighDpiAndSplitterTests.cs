@@ -254,6 +254,32 @@ public sealed class HighDpiAndSplitterTests
         }
     }
 
+    [Fact]
+    public void GenesisMainWindowPlacementStore_SaveDoesNotLeaveTemporaryFiles()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), $"PeerCastNova-PlacementAtomic-{Guid.NewGuid():N}");
+        try
+        {
+            var path = Path.Combine(directory, "main-window-placement.json");
+            var store = new GenesisMainWindowPlacementStore(path);
+            store.Save(new GenesisMainWindowPlacement(10, 20, 1200, 800, false, 220));
+            store.Save(new GenesisMainWindowPlacement(30, 40, 1280, 860, true, 260));
+
+            Assert.Empty(Directory.GetFiles(directory, "*.tmp"));
+            var loaded = store.Load();
+            Assert.NotNull(loaded);
+            Assert.Equal(30, loaded!.Left);
+            Assert.True(loaded.Maximized);
+        }
+        finally
+        {
+            if (Directory.Exists(directory))
+            {
+                Directory.Delete(directory, recursive: true);
+            }
+        }
+    }
+
     private static string FindRepositoryFile(params string[] segments) =>
         RepositorySourceTestHelper.FindRepositoryFile(segments);
 

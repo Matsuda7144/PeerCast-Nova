@@ -1,5 +1,6 @@
 using System.Security;
 using System.Text.Json;
+using PeerCast.Nova.Foundation.Storage;
 
 namespace PeerCast.Nova.App;
 
@@ -202,7 +203,6 @@ internal sealed class GenesisRecordingLibraryExclusionRegistry
             return true;
         }
 
-        string? temporary = null;
         try
         {
             var document = new StorageDocument
@@ -218,30 +218,13 @@ internal sealed class GenesisRecordingLibraryExclusionRegistry
                 return false;
             }
 
-            var directory = Path.GetDirectoryName(_filePath)!;
-            Directory.CreateDirectory(directory);
-            temporary = Path.Combine(directory, $".{Path.GetFileName(_filePath)}.{Guid.NewGuid():N}.tmp");
-            File.WriteAllBytes(temporary, bytes);
-            File.Move(temporary, _filePath, overwrite: true);
+            AtomicFileWriter.WriteBytes(_filePath, bytes);
             return true;
         }
         catch (Exception exception) when (IsSafeSaveFailure(exception))
         {
             error = $"ライブラリ除外リストを保存できませんでした:\n{exception.Message}";
             return false;
-        }
-        finally
-        {
-            if (temporary is not null)
-            {
-                try
-                {
-                    File.Delete(temporary);
-                }
-                catch (Exception exception) when (IsSafeSaveFailure(exception))
-                {
-                }
-            }
         }
     }
 

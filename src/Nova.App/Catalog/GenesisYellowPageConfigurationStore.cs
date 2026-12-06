@@ -1,4 +1,5 @@
 using System.Text.Json;
+using PeerCast.Nova.Foundation.Storage;
 
 namespace PeerCast.Nova.App;
 
@@ -73,7 +74,7 @@ internal sealed class JsonGenesisYellowPageConfigurationStore :
                 .DeserializeAsync<PersistedYellowPageDefinition[]>(
                     stream,
                     SerializerOptions,
-                    cancellationToken)
+                    cancellationToken: cancellationToken)
                 .ConfigureAwait(false);
             if (persisted is null)
             {
@@ -102,52 +103,17 @@ internal sealed class JsonGenesisYellowPageConfigurationStore :
                 PersistedYellowPageDefinition.FromDefinition(definition))
             .ToArray();
 
-        var directory = Path.GetDirectoryName(_path);
-        if (!string.IsNullOrEmpty(directory))
-        {
-            Directory.CreateDirectory(directory);
-        }
-
-        var temporaryPath = Path.Combine(
-            directory ?? string.Empty,
-            $".{Path.GetFileName(_path)}.{Guid.NewGuid():N}.tmp");
-        try
-        {
-            await using (var stream = new FileStream(
-                temporaryPath,
-                FileMode.CreateNew,
-                FileAccess.Write,
-                FileShare.None,
-                bufferSize: 4096,
-                FileOptions.Asynchronous | FileOptions.SequentialScan))
-            {
-                await JsonSerializer.SerializeAsync(
-                        stream,
-                        persisted,
-                        SerializerOptions,
-                        cancellationToken)
-                    .ConfigureAwait(false);
-                await stream.FlushAsync(cancellationToken).ConfigureAwait(false);
-            }
-
-            cancellationToken.ThrowIfCancellationRequested();
-            File.Move(temporaryPath, _path, overwrite: true);
-        }
-        finally
-        {
-            try
-            {
-                File.Delete(temporaryPath);
-            }
-            catch (IOException)
-            {
-                // A failed best-effort cleanup must not hide the original save result.
-            }
-            catch (UnauthorizedAccessException)
-            {
-                // A failed best-effort cleanup must not hide the original save result.
-            }
-        }
+        await AtomicFileWriter.WriteAsync(
+                _path,
+                async (stream, token) =>
+                    await JsonSerializer.SerializeAsync(
+                            stream,
+                            persisted,
+                            SerializerOptions,
+                            token)
+                        .ConfigureAwait(false),
+                cancellationToken: cancellationToken)
+            .ConfigureAwait(false);
     }
 
     private static System.Collections.ObjectModel.ReadOnlyCollection<GenesisYellowPageDefinition>

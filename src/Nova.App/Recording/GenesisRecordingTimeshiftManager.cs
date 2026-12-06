@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Security;
 using PeerCast.Nova.Core.Recording;
 using PeerCast.Nova.Foundation.Logging;
+using PeerCast.Nova.Foundation.Threading;
 
 namespace PeerCast.Nova.App;
 
@@ -99,7 +100,7 @@ internal sealed class GenesisRecordingTimeshiftManager : IAsyncDisposable
             return;
         }
 
-        _ = Task.Run(async () =>
+        BackgroundTaskRunner.Run(async () =>
         {
             try
             {
@@ -116,7 +117,7 @@ internal sealed class GenesisRecordingTimeshiftManager : IAsyncDisposable
             {
                 FileNovaLogger.Default.Log(LogLevel.Warning, "タイムシフト自動削除の実行に失敗しました。", exception);
             }
-        }, CancellationToken.None);
+        }, "RecordingTimeshift.Cleanup");
     }
 
     internal async Task<GenesisRecordingTimeshiftCleanupResult> RunCleanupAsync(CancellationToken cancellationToken = default)

@@ -138,6 +138,7 @@ internal sealed class NovaBackupService
         }
         catch (Exception exception) when (exception is IOException or InvalidDataException or JsonException or FormatException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
+            FileNovaLogger.Default.Log(LogLevel.Debug, $"Failed to inspect backup ZIP '{sourceZipPath}'.", exception);
             return new(false, $"バックアップファイルを読み込めません: {exception.Message}");
         }
     }
@@ -170,6 +171,7 @@ internal sealed class NovaBackupService
             }
             catch (Exception exception)
             {
+                FileNovaLogger.Default.Log(LogLevel.Debug, $"Failed to validate backup ZIP '{sourceZipPath}' before restore.", exception);
                 return new(false, $"バックアップファイルの検証に失敗しました。現在の設定は変更されていません。\r\n詳細: {exception.Message}");
             }
 

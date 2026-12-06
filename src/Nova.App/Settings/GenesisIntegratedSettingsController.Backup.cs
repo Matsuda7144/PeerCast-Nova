@@ -1,4 +1,6 @@
 using System.Globalization;
+using PeerCast.Nova.Foundation.Logging;
+using PeerCast.Nova.Foundation.Threading;
 
 using static PeerCast.Nova.App.GenesisGuiNextAppShellBridge;
 using static PeerCast.Nova.App.Win32NativeMethods;
@@ -158,9 +160,19 @@ internal sealed partial class GenesisIntegratedSettingsController
         Refresh();
 
         var path = selected.SelectedPath;
-        _ = Task.Run(async () =>
+        BackgroundTaskRunner.Run(async () =>
         {
-            var result = await backupService.ExportAsync(path).ConfigureAwait(false);
+            NovaBackupOperationResult result;
+            try
+            {
+                result = await backupService.ExportAsync(path).ConfigureAwait(false);
+            }
+            catch (Exception exception)
+            {
+                FileNovaLogger.Default.Log(LogLevel.Warning, "Backup export background operation failed.", exception);
+                result = new NovaBackupOperationResult(false, $"バックアップに失敗しました: {exception.Message}");
+            }
+
             _host.EnqueueUiAction(() =>
             {
                 _backupBusy = false;
@@ -171,7 +183,7 @@ internal sealed partial class GenesisIntegratedSettingsController
                     Refresh();
                 }
             });
-        });
+        }, "Settings.BackupExport");
     }
 
     private void StartBackupRestore(NovaBackupService backupService)
@@ -206,9 +218,19 @@ internal sealed partial class GenesisIntegratedSettingsController
         Refresh();
 
         var path = selected.SelectedPath;
-        _ = Task.Run(async () =>
+        BackgroundTaskRunner.Run(async () =>
         {
-            var inspected = await NovaBackupService.InspectAsync(path).ConfigureAwait(false);
+            NovaBackupInspectResult inspected;
+            try
+            {
+                inspected = await NovaBackupService.InspectAsync(path).ConfigureAwait(false);
+            }
+            catch (Exception exception)
+            {
+                FileNovaLogger.Default.Log(LogLevel.Warning, "Backup inspect background operation failed.", exception);
+                inspected = new NovaBackupInspectResult(false, $"バックアップファイルを読み込めません: {exception.Message}");
+            }
+
             _host.EnqueueUiAction(() =>
             {
                 if (!IsOpen || !BackupCategory || revision != _settingsCategoryRevision)
@@ -238,9 +260,19 @@ internal sealed partial class GenesisIntegratedSettingsController
                 _backupMessage = "バックアップから復元しています…";
                 Refresh();
 
-                _ = Task.Run(async () =>
+                BackgroundTaskRunner.Run(async () =>
                 {
-                    var result = await backupService.RestoreAsync(path).ConfigureAwait(false);
+                    NovaBackupOperationResult result;
+                    try
+                    {
+                        result = await backupService.RestoreAsync(path).ConfigureAwait(false);
+                    }
+                    catch (Exception exception)
+                    {
+                        FileNovaLogger.Default.Log(LogLevel.Warning, "Backup restore background operation failed.", exception);
+                        result = new NovaBackupOperationResult(false, $"復元の適用中にエラーが発生しました: {exception.Message}");
+                    }
+
                     _host.EnqueueUiAction(() =>
                     {
                         _backupBusy = false;
@@ -268,8 +300,8 @@ internal sealed partial class GenesisIntegratedSettingsController
                             Refresh();
                         }
                     });
-                });
+                }, "Settings.BackupRestore");
             });
-        });
+        }, "Settings.BackupInspect");
     }
 }

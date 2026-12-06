@@ -5,6 +5,7 @@ using System.Net.Sockets;
 using System.Text;
 using System.Xml;
 using System.Xml.Linq;
+using PeerCast.Nova.Foundation.Logging;
 
 namespace PeerCast.Nova.Network.PortMapping;
 
@@ -136,8 +137,14 @@ internal static class UpnpIgdProtocol
                     var service = ParseDescription(bytes, location, network);
                     if (service is not null) return service;
                 }
-                catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested) { }
-                catch (Exception exception) when (exception is XmlException or HttpRequestException or IOException) { }
+                catch (OperationCanceledException exception) when (!cancellationToken.IsCancellationRequested)
+                {
+                    FileNovaLogger.Default.Log(LogLevel.Debug, $"UPnP description fetch timed out for '{location}'.", exception);
+                }
+                catch (Exception exception) when (exception is XmlException or HttpRequestException or IOException)
+                {
+                    FileNovaLogger.Default.Log(LogLevel.Debug, $"UPnP description fetch or parse failed for '{location}'.", exception);
+                }
             }
         }
         cancellationToken.ThrowIfCancellationRequested();
@@ -168,7 +175,10 @@ internal static class UpnpIgdProtocol
                 }
             }
         }
-        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested) { }
+        catch (OperationCanceledException exception) when (!cancellationToken.IsCancellationRequested)
+        {
+            FileNovaLogger.Default.Log(LogLevel.Debug, $"UPnP SSDP search timed out for '{endpoint}' (discovered={locations.Count}).", exception);
+        }
         return locations;
     }
 
@@ -285,8 +295,9 @@ internal sealed class UpnpIgdTransport(NatNetworkIdentity network, UpnpIgdServic
                 ?.Value.Trim();
             return PeerCast.Nova.Network.Publishing.PublishingIpv4.IsPublicAddress(value) ? value : null;
         }
-        catch
+        catch (Exception exception)
         {
+            FileNovaLogger.Default.Log(LogLevel.Debug, "UPnP GetExternalIPAddress failed.", exception);
             return null;
         }
     }

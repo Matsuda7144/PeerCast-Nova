@@ -1,4 +1,5 @@
 using System.Text;
+using PeerCast.Nova.Foundation.Storage;
 
 namespace PeerCast.Nova.Core.Recording;
 
@@ -55,41 +56,11 @@ public static class RecordingRuleFileStore
                 $"Recording rule JSON exceeds the {MaximumFileByteCount}-byte persistence limit.");
         }
 
-        Directory.CreateDirectory(directory);
-
-        var temporaryPath = Path.Combine(
-            directory,
-            $".{Path.GetFileName(fullPath)}.{Guid.NewGuid():N}.tmp");
-
-        try
-        {
-            await using (var stream = new FileStream(
-                temporaryPath,
-                FileMode.CreateNew,
-                FileAccess.Write,
-                FileShare.None,
-                BufferSize,
-                FileOptions.Asynchronous | FileOptions.SequentialScan))
-            {
-                await stream.WriteAsync(
-                    bytes,
-                    cancellationToken).ConfigureAwait(false);
-                await stream.FlushAsync(
-                    cancellationToken).ConfigureAwait(false);
-                stream.Flush(flushToDisk: true);
-            }
-
-            cancellationToken.ThrowIfCancellationRequested();
-
-            File.Move(
-                temporaryPath,
+        await AtomicFileWriter.WriteBytesAsync(
                 fullPath,
-                overwrite: true);
-        }
-        finally
-        {
-            TryDeleteTemporaryFile(temporaryPath);
-        }
+                bytes,
+                cancellationToken: cancellationToken)
+            .ConfigureAwait(false);
     }
 
     public static async ValueTask<RecordingRuleSet> LoadAsync(
@@ -171,20 +142,6 @@ public static class RecordingRuleFileStore
         catch (DirectoryNotFoundException)
         {
             return null;
-        }
-    }
-
-    private static void TryDeleteTemporaryFile(string path)
-    {
-        try
-        {
-            File.Delete(path);
-        }
-        catch (IOException)
-        {
-        }
-        catch (UnauthorizedAccessException)
-        {
         }
     }
 }
