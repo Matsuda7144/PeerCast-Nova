@@ -2,7 +2,7 @@
 
 ## Read this first
 
-現在の開発・配布バージョンは `v0.4.0`（正本: `Directory.Build.props`）です。最新の機能一覧・ビルド手順は [README.md](README.md) を参照してください。
+現在の開発・配布バージョンは `v0.4.1`（正本: `Directory.Build.props`）です。最新の機能一覧・ビルド手順は [README.md](README.md) を参照してください。
 
 The Version 0.1.0 product MVP is complete and integrated into main: playback and relay are both established. PeerCastStation compatibility is the first protocol target.
 
