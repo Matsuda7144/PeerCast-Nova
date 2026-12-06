@@ -28,8 +28,6 @@ jobs:
             # Avoid running multiple test projects at once on the hosted Windows runner.
             test_msbuild_args: '-m:1'
     timeout-minutes: 15
-    env:
-      NUGET_PACKAGES: ${{ runner.temp }}/nuget-packages
 
     steps:
       - name: Checkout
@@ -43,7 +41,7 @@ jobs:
       - name: Cache NuGet packages
         uses: actions/cache@v4
         with:
-          path: ${{ env.NUGET_PACKAGES }}
+          path: ~/.nuget/packages
           key: ${{ runner.os }}-nuget-${{ hashFiles('Directory.Packages.props', 'global.json', '**/*.csproj') }}
           restore-keys: |
             ${{ runner.os }}-nuget-
@@ -95,7 +93,7 @@ jobs:
             $project = $file.Directory.Parent.Name
             "| $project | $($counters.total) | $($counters.passed) | $($counters.failed) | $($counters.notExecuted) |"
           }
-          if ($rows) {
+          if ($rows -and $env:GITHUB_STEP_SUMMARY) {
             @(
               "### Test Summary (${{ matrix.runner }})"
               ""
