@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-07
+
 - **PeCaRecorder（`PeCaRecorder.ini` / `Filter.ini`）からの設定インポーターを追加**:
   - モダン設定画面の「バックアップ」タブおよび従来設定メニューに「PeCaRecorder からインポート…」導線とウィザードダイアログを追加しました。フォルダ選択による自動検出（`Visual.ini` は意図的に非対象）または個別ファイル選択に対応し、CP932（Shift_JIS）デコード、Win32 `WritePrivateProfileStruct` チェックサム検証・`COLORREF` 変換、不正 URL・未存在パス・不正正規表現の隔離、ドライランプレビュー、既存設定を壊さない冪等マージ（重複スキップ）、適用前の自動 ZIP バックアップ生成を行います。
 

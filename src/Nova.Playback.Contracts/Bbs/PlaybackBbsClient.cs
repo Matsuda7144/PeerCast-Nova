@@ -16,7 +16,7 @@ public interface IPlaybackBbsClient : IDisposable
 
 public sealed partial class PlaybackBbsClient : IPlaybackBbsClient
 {
-    private const string FallbackVersion = "0.3.3";
+    private const string FallbackVersion = "0.4.0";
     private static readonly string DefaultUserAgent = $"Monazilla/1.00 (PeerCastNova/{ResolveProductVersion()})";
 
     private static string ResolveProductVersion()
