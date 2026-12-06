@@ -10,6 +10,8 @@ The accepted playback path hands a loopback-only HTTP-FLV stream to a compatible
 
 - User-facing summary and build instructions: [README.md](README.md)
 - MVP completion and post-MVP roadmap: [ROADMAP.md](ROADMAP.md)
+- Detailed historical roadmap (0.0.9–0.0.10): [docs/history/ROADMAP-HISTORY.md](docs/history/ROADMAP-HISTORY.md)
+- ADR index (all architecture decision records): [docs/adr/INDEX.md](docs/adr/INDEX.md)
 - Project principles: [PROJECT_CHARTER.md](docs/PROJECT_CHARTER.md)
 - Architecture and module boundaries: [PCN-0004](docs/architecture/PCN-0004-SYSTEM-ARCHITECTURE.md), [PCN-0005](docs/architecture/PCN-0005-SOLUTION-STRUCTURE.md), and [Control/Data Planes](docs/architecture/CONTROL-AND-DATA-PLANES.md)
 - Compatibility scope: [PCP Compatibility Plan](docs/protocol/PCP-COMPATIBILITY-PLAN.md)
