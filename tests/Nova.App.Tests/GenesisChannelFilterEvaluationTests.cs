@@ -140,6 +140,32 @@ public sealed class GenesisChannelFilterEvaluationTests
         Assert.Null(GenesisChannelFilterValidator.Validate(invalidRegex).Normalized);
     }
 
+    [Fact]
+    public void RegexCacheReusesInstancePerPatternAndIgnoreCaseAndSupportsLongPatterns()
+    {
+        var longPattern = string.Join("|", Enumerable.Range(1, 450).Select(i => $"ChannelToken{i:D4}"));
+        Assert.InRange(longPattern.Length, 7000, GenesisChannelFilterValidator.MaximumPatternCharacters);
+
+        var first = GenesisChannelFilterEvaluator.GetOrCreateRegex(longPattern, ignoreCase: true);
+        var second = GenesisChannelFilterEvaluator.GetOrCreateRegex(longPattern, ignoreCase: true);
+        var caseSensitive = GenesisChannelFilterEvaluator.GetOrCreateRegex(longPattern, ignoreCase: false);
+
+        Assert.NotNull(first);
+        Assert.Same(first, second);
+        Assert.NotNull(caseSensitive);
+        Assert.NotSame(first, caseSensitive);
+
+        Assert.Null(GenesisChannelFilterEvaluator.GetOrCreateRegex("[unclosed", ignoreCase: true));
+
+        var rule = new GenesisChannelFilterRule(
+            Guid.NewGuid(),
+            "LongPatternRule",
+            AddToFavorites: true,
+            BasicSearch: new GenesisChannelFilterTextCondition(longPattern, GenesisChannelFilterFields.ChannelName, UseRegex: true, IgnoreCase: true));
+        var matchedChannel = CreateFullChannel() with { Name = "ChannelToken0420 Live" };
+        Assert.True(GenesisChannelFilterEvaluator.Evaluate(matchedChannel, false, [rule], false, false).IsFavorite);
+    }
+
     private static GenesisChannelItem CreateFullChannel() =>
         new(
             "TestCh 雑談",
