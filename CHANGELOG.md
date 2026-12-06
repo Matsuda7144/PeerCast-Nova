@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-07
+
 - **チャンネルフィルタ評価の正規表現キャッシュ導入および PeCaRecorder インポーター堅牢化**:
   - `GenesisChannelFilterEvaluator` にパターン＋大文字小文字設定単位の有界 `Regex` キャッシュ（上限 256 件、200ms タイムアウト維持）を導入し、長大正規表現の毎回生成コストを削減しました。
   - PeCaRecorder インポーターの YP URL 正規化で全角空白＋`/` の除去と中間空白残存 URL の明示拒否を追加し、外部プレイヤー引数（`wsArg`）の空白区切りトークン検証と [PeCaRecorderIniReader.cs](src/Nova.Core/Import/PeCaRecorderIniReader.cs) / [PeCaRecorderFilterIniReader.cs](src/Nova.Core/Import/PeCaRecorderFilterIniReader.cs) への責務分割を実施しました。
