@@ -398,6 +398,69 @@ public sealed class PeCaRecorderImporterTests : IDisposable
         Assert.Empty(target.YellowPages);
     }
 
+    [Theory]
+    [InlineData("http://twitteryp.appspot.com/index.txt /", true, true, "http://twitteryp.appspot.com/index.txt")]
+    [InlineData("http://takami98.ddo.jp/yp/ /", true, true, "http://takami98.ddo.jp/yp/")]
+    [InlineData("http://1st.geocities.jp/hmx_12pr/peer/index.html /", true, true, "http://1st.geocities.jp/hmx_12pr/peer/index.html")]
+    [InlineData("http://example.com/yp/\u3000/", true, true, "http://example.com/yp/")]
+    [InlineData("http://example.com/yp/ / /", true, true, "http://example.com/yp/")]
+    [InlineData("http://example.com/yp/ foo", false, false, null)]
+    [InlineData("http://example.com/index.txt /bar", false, false, null)]
+    public void YellowPageUriNormalization_HandlesTrailingWhitespaceSlashAndRejectsInnerSpaces(
+        string rawUrl,
+        bool expectedValid,
+        bool expectedNormalized,
+        string? expectedUri)
+    {
+        var actualValid = PeCaRecorderImportSource.TryNormalizeYellowPageUri(
+            rawUrl,
+            out var uri,
+            out var wasNormalized,
+            out _);
+
+        Assert.Equal(expectedValid, actualValid);
+        if (expectedValid)
+        {
+            Assert.Equal(expectedNormalized, wasNormalized);
+            Assert.Equal(expectedUri, uri!.AbsoluteUri);
+        }
+        else
+        {
+            Assert.Null(uri);
+        }
+    }
+
+    [Fact]
+    public void ExternalPlayerArgs_RejectsCommentMixedAndUnsupportedPlaceholdersWithWarning()
+    {
+        var playerExe = Path.Combine(_tempDir, "player.exe");
+        var iniContent = string.Join("\r\n",
+        [
+            "[Player]",
+            "nCount=2",
+            "[Player0]",
+            "bCheck=1",
+            $"wsPath={playerExe}",
+            "wsArg=\"$x\" \"$9\" \"$0\" ⇒\u3000\"ストリームURL\" \"タイプ\" \"チャンネル名\"",
+            "[Player1]",
+            "bCheck=1",
+            $"wsPath={playerExe}",
+            "wsArg=\"$x\"   \"$0\"",
+        ]);
+
+        var iniPath = Path.Combine(_tempDir, "PeCaRecorder.ini");
+        File.WriteAllText(iniPath, iniContent, Encoding.UTF8);
+
+        var source = new PeCaRecorderImportSource(
+            fileExists: p => string.Equals(p, playerExe, StringComparison.OrdinalIgnoreCase));
+        var bundle = source.Load(PeCaRecorderImportInput.FromFiles(peCaRecorderIniPath: iniPath));
+
+        Assert.Equal(2, bundle.ExternalPlayers.Count);
+        Assert.Null(bundle.ExternalPlayers[0].ConvertedArguments);
+        Assert.Equal("\"{url}\" \"{title}\"", bundle.ExternalPlayers[1].ConvertedArguments);
+        Assert.Single(bundle.Diagnostics, d => d.Code == "ExternalPlayerArgsNotConverted" && d.Section == "Player0");
+    }
+
     private static string BuildStructHex(byte[] payload)
     {
         var sum = 0;

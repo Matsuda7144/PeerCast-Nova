@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Collections.ObjectModel;
 using System.Globalization;
 using System.Text.RegularExpressions;
@@ -332,7 +333,40 @@ internal static class GenesisChannelFilterValidator
 
 internal static class GenesisChannelFilterEvaluator
 {
+    internal const int MaximumRegexCacheEntries = 256;
     private static readonly TimeSpan RegexTimeout = TimeSpan.FromMilliseconds(200);
+    private static readonly ConcurrentDictionary<RegexCacheKey, Regex?> RegexCache = new();
+
+    private readonly record struct RegexCacheKey(string Pattern, bool IgnoreCase);
+
+    internal static Regex? GetOrCreateRegex(string pattern, bool ignoreCase)
+    {
+        var key = new RegexCacheKey(pattern, ignoreCase);
+        if (RegexCache.TryGetValue(key, out var cached))
+        {
+            return cached;
+        }
+
+        Regex? created;
+        try
+        {
+            var options = RegexOptions.CultureInvariant |
+                (ignoreCase ? RegexOptions.IgnoreCase : RegexOptions.None);
+            created = new Regex(pattern, options, RegexTimeout);
+        }
+        catch (ArgumentException)
+        {
+            created = null;
+        }
+
+        if (RegexCache.Count >= MaximumRegexCacheEntries)
+        {
+            RegexCache.Clear();
+        }
+
+        RegexCache[key] = created;
+        return created;
+    }
 
     public static GenesisChannelFilterEvaluationResult Evaluate(
         GenesisChannelItem channel,
@@ -482,13 +516,8 @@ internal static class GenesisChannelFilterEvaluator
         Regex? regex = null;
         if (condition.UseRegex)
         {
-            try
-            {
-                var options = RegexOptions.CultureInvariant |
-                    (condition.IgnoreCase ? RegexOptions.IgnoreCase : RegexOptions.None);
-                regex = new Regex(condition.Pattern, options, RegexTimeout);
-            }
-            catch (ArgumentException)
+            regex = GetOrCreateRegex(condition.Pattern, condition.IgnoreCase);
+            if (regex is null)
             {
                 return false;
             }
