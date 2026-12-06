@@ -153,11 +153,12 @@ internal sealed class GuiNextDailyPlaybackSessionController :
         GenesisRecordingOutputDirectorySettings? recordingSettings = null,
         GenesisRecordingHistoryStore? historyStore = null,
         GenesisGuiNextPublicChannelComposition? publicChannels = null,
-        Func<IDailyPlaybackPlayerLauncher?>? createTimeshiftPlayerLauncher = null) =>
+        Func<IDailyPlaybackPlayerLauncher?>? createTimeshiftPlayerLauncher = null,
+        int? maximumActiveRecordingSessions = null) =>
         new(NovaDailyHttpFlvPlaybackController.CreateWithPlayerLauncherFactory(
             createPlayerLauncher,
             static _ => { },
-            static _ => { }, recordingSettings, historyStore, publicChannels, createTimeshiftPlayerLauncher));
+            static _ => { }, recordingSettings, historyStore, publicChannels, createTimeshiftPlayerLauncher, maximumActiveRecordingSessions));
 
     public bool CanStartTimeshift(ChannelId channelId) =>
         (_dailyController as IGenesisTimeshiftPlaybackController)?.CanStartTimeshift(channelId) ?? false;

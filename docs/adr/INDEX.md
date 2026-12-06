@@ -1,6 +1,6 @@
 # Architecture Decision Records (ADR) Index
 
-全 **484** 件の ADR 一覧です。追加・更新時は以下を実行して再生成してください。
+全 **485** 件の ADR 一覧です。追加・更新時は以下を実行して再生成してください。
 
 ```pwsh
 pwsh -File scripts/update-adr-index.ps1
@@ -492,3 +492,4 @@ pwsh -File scripts/update-adr-index.ps1
 | [ADR-0493](ADR-0493-owner-scoped-pcp-host-directory-and-referrals.md) | Owner Scoped PCP HOST Directory and Referrals |
 | [ADR-0494](ADR-0494-opt-in-smart-relay-recovery.md) | Opt In Smart Relay Recovery |
 | [ADR-0495](ADR-0495-shared-public-smart-relay-owner-and-nat-integration.md) | Shared public Smart Relay Owner and NAT integration |
+| [ADR-0496](ADR-0496-pecarecorder-settings-importer.md) | PeCaRecorder 設定インポーター（Core / UI 分離およびバイナリ解析仕様） |

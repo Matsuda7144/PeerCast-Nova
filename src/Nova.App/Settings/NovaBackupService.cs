@@ -116,6 +116,39 @@ internal sealed class NovaBackupService
         }
     }
 
+    internal async ValueTask<NovaBackupOperationResult> CreatePreImportBackupAsync(
+        CancellationToken cancellationToken = default)
+    {
+        if (Interlocked.Exchange(ref _activeOperation, 1) != 0)
+        {
+            return new(false, "別のバックアップ／復元処理を実行中です。");
+        }
+
+        try
+        {
+            var bundle = await CaptureCurrentBundleAsync(cancellationToken).ConfigureAwait(false);
+            var backupPath = CreateAutoBackupFilePath("auto-before-pecarecorder-import");
+            await NovaBackupArchive.WriteAsync(backupPath, bundle, cancellationToken).ConfigureAwait(false);
+            return new(true, $"インポート前バックアップを作成しました: {backupPath}", DetailPath: backupPath);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception exception)
+        {
+            _logger.Log(LogLevel.Warning, "Failed to create pre-import automatic backup.", exception);
+            return new(false, $"インポート前バックアップの作成に失敗しました: {exception.Message}");
+        }
+        finally
+        {
+            Volatile.Write(ref _activeOperation, 0);
+        }
+    }
+
+    internal NovaPeCaRecorderImportTarget CreatePeCaRecorderImportTarget() =>
+        new(_settingsStore, _applicationState, this, _recordingOutputSettings);
+
     internal static ValueTask<NovaBackupInspectResult> InspectAsync(
         string sourceZipPath,
         CancellationToken cancellationToken = default) =>
@@ -404,16 +437,16 @@ internal sealed class NovaBackupService
         return Array.AsReadOnly(items.ToArray());
     }
 
-    private string CreateAutoBackupFilePath()
+    private string CreateAutoBackupFilePath(string prefix = "auto-before-restore")
     {
         var timestamp = DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture);
-        var path = Path.Combine(_autoBackupDirectory, $"auto-before-restore-{timestamp}.zip");
+        var path = Path.Combine(_autoBackupDirectory, $"{prefix}-{timestamp}.zip");
         if (!File.Exists(path))
         {
             return path;
         }
 
-        return Path.Combine(_autoBackupDirectory, $"auto-before-restore-{timestamp}-{Guid.NewGuid():N}.zip");
+        return Path.Combine(_autoBackupDirectory, $"{prefix}-{timestamp}-{Guid.NewGuid():N}.zip");
     }
 
     private static string FormatExportSuccessMessage(string fullPath, NovaBackupSummary summary) =>

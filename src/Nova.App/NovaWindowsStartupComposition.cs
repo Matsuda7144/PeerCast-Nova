@@ -124,13 +124,22 @@ public sealed class NovaWindowsStartupComposition
     {
         var settingsStore = _options.ValidationProfile?.Settings ?? NovaSettingsStore.CreateDefault();
         var appearance = new GenesisAppearanceSettings(settingsStore);
+        var loadedOptions = TryLoadOptions(settingsStore);
+        var autoRefreshInterval = _options.ChannelAutoRefreshInterval == GenesisChannelCatalogSession.DefaultAutoRefreshInterval &&
+            loadedOptions?.AutoRefreshIntervalMinutes is >= 1 and <= 60
+                ? TimeSpan.FromMinutes(loadedOptions.AutoRefreshIntervalMinutes.Value)
+                : _options.ChannelAutoRefreshInterval;
+        var startInitialRefresh = loadedOptions?.AutoRefreshAtStart ?? true;
+        var maxConcurrentRecordings = loadedOptions?.MaxConcurrentRecordings is >= 1 and <= 64
+            ? loadedOptions.MaxConcurrentRecordings
+            : null;
         return RunOwnedGenesisCoreAsync(
             (playbackPathSource, recordingSettings, publishingStatus, publishingCommands, rootState, backupService) =>
                 new SystemGenesisInteractiveMainWindowSurfaceTarget(
                     new SystemGenesisMainWindowSurfaceTarget(),
                     SystemGenesisMainWindowInteractionBridgeFactory.Instance,
                     _options.ChannelCatalog,
-                    _options.ChannelAutoRefreshInterval,
+                    autoRefreshInterval,
                     GenesisMainWindowResizeGuard.Create,
                     token =>
                     {
@@ -140,8 +149,20 @@ public sealed class NovaWindowsStartupComposition
                     },
                     CreateSystemNotificationRuntime,
                     token => CaptureSystemNotificationSettingsPlacement(token, appearance, backupService, rootState),
-                    _options.NetworkSettingsController, recordingSettings, ownsGuiNextState: false, appearanceSettings: appearance, backupService: backupService),
-            loadApplicationState: true, appearance: appearance, settingsStore: settingsStore, cancellationToken: cancellationToken);
+                    _options.NetworkSettingsController, recordingSettings, ownsGuiNextState: false, appearanceSettings: appearance, backupService: backupService, startInitialRefresh: startInitialRefresh),
+            loadApplicationState: true, appearance: appearance, settingsStore: settingsStore, maxConcurrentRecordings: maxConcurrentRecordings, cancellationToken: cancellationToken);
+    }
+
+    private static PeerCast.Nova.Foundation.Configuration.NovaOptions? TryLoadOptions(NovaSettingsStore settingsStore)
+    {
+        try
+        {
+            return settingsStore.Load();
+        }
+        catch (Exception exception) when (exception is IOException or InvalidDataException or UnauthorizedAccessException or System.Text.Json.JsonException or NotSupportedException or ArgumentException)
+        {
+            return null;
+        }
     }
 
     // The production root and managed composition tests use the same lifetime.
@@ -172,6 +193,7 @@ public sealed class NovaWindowsStartupComposition
         bool loadApplicationState = false,
         GenesisAppearanceSettings? appearance = null,
         NovaSettingsStore? settingsStore = null,
+        int? maxConcurrentRecordings = null,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(createSurface);
@@ -244,7 +266,8 @@ public sealed class NovaWindowsStartupComposition
                     explicitPlayerPath: _options.PlayerExecutablePath,
                     libMpvLibraryPath: _options.LibMpvLibraryPath,
                     publicChannels: applicationState?.PublicChannels,
-                    windowStateStore: windowStateStore)
+                    windowStateStore: windowStateStore,
+                    maximumActiveRecordingSessions: maxConcurrentRecordings)
                 : _genesisPlaybackControllerFactory!(paths, recordingSettings, applicationState?.PublicChannels);
             while (true)
             {
@@ -384,7 +407,8 @@ public sealed class NovaWindowsStartupComposition
         string? explicitPlayerPath = null,
         string? libMpvLibraryPath = null,
         GenesisGuiNextPublicChannelComposition? publicChannels = null,
-        LibMpvPlaybackWindowStateStore? windowStateStore = null)
+        LibMpvPlaybackWindowStateStore? windowStateStore = null,
+        int? maximumActiveRecordingSessions = null)
     {
         ArgumentNullException.ThrowIfNull(pathSource);
         windowStateStore ??= LibMpvPlaybackWindowStateStore.CreateSystem();
@@ -447,7 +471,7 @@ public sealed class NovaWindowsStartupComposition
         }
 
         return GuiNextDailyPlaybackSessionController.CreateSystemWithPlayerLauncherFactory(
-            CreateLauncher, recordingSettings, historyStore, publicChannels, CreateTimeshiftLauncher);
+            CreateLauncher, recordingSettings, historyStore, publicChannels, CreateTimeshiftLauncher, maximumActiveRecordingSessions);
     }
 
     internal static string? TryResolveAutoFallbackLibMpvPath(

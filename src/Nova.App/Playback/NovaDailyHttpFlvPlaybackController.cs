@@ -222,24 +222,30 @@ internal sealed class NovaDailyHttpFlvPlaybackController :
         GenesisRecordingOutputDirectorySettings? recordingSettings = null,
         GenesisRecordingHistoryStore? historyStore = null,
         GenesisGuiNextPublicChannelComposition? publicChannels = null,
-        Func<IDailyPlaybackPlayerLauncher?>? createTimeshiftPlayerLauncher = null) =>
+        Func<IDailyPlaybackPlayerLauncher?>? createTimeshiftPlayerLauncher = null,
+        int? maximumActiveRecordingSessions = null) =>
         new(
             createPlayerLauncher,
             setStatus,
             showError,
-            CreateProductionRecordingComposition(recordingSettings, historyStore),
+            CreateProductionRecordingComposition(recordingSettings, historyStore, maximumActiveRecordingSessions),
             publicChannels,
             createTimeshiftPlayerLauncher);
 
     internal static PcpRecordingRuntimeComposition CreateProductionRecordingComposition(
         GenesisRecordingOutputDirectorySettings? settings = null,
-        GenesisRecordingHistoryStore? historyStore = null)
+        GenesisRecordingHistoryStore? historyStore = null,
+        int? maximumActiveRecordingSessions = null)
     {
         settings ??= GenesisRecordingOutputDirectorySettings.CreateSystem();
         var diagnostics = RecordingTransformDiagnosticFile.FromEnvironment();
+        var maximumSessions = maximumActiveRecordingSessions is >= 1 and <= 64
+            ? maximumActiveRecordingSessions.Value
+            : PeerCast.Nova.Core.Recording.RecordingFileSink.DefaultMaximumActiveSessionCount;
         try
         {
             return new(() => settings.CurrentRuntimeDirectory, historyStore ?? GenesisRecordingHistoryStore.CreateSystem(),
+                maximumActiveSessionCount: maximumSessions,
                 defaultRecordingDirectory: settings.DefaultDirectory, diagnostics: diagnostics,
                 outputDirectorySettings: settings);
         }

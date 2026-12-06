@@ -68,6 +68,7 @@ internal sealed partial class GenesisGuiNextAppShellBridge
     internal const int BackupCategoryId = 1270;
     internal const int BackupExportId = 1271;
     internal const int BackupRestoreId = 1272;
+    internal const int BackupImportPeCaRecorderId = 1273;
     internal const uint NetworkSettingsSaveCompleted = 0x8730;
     internal const uint NatSettingsSaveCompleted = 0x8731;
     internal const uint LivePublicSettingsApplied = 0x8732;

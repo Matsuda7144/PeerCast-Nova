@@ -60,7 +60,8 @@ internal readonly record struct GenesisGuiNextSettingsLayout(int Width, int Heig
     internal GenesisGuiNextAppShellPlacement.WindowRectangle NotificationStatus => Box(32, 296, Width - 64, 20);
     internal GenesisGuiNextAppShellPlacement.WindowRectangle BackupNotice => Box(32, 146, Width - 64, 50);
     internal GenesisGuiNextAppShellPlacement.WindowRectangle BackupSummary => Box(32, 200, Width - 64, 34);
-    internal static GenesisGuiNextAppShellPlacement.WindowRectangle BackupExport => Box(32, 240, 204, 30);
-    internal static GenesisGuiNextAppShellPlacement.WindowRectangle BackupRestore => Box(248, 240, 204, 30);
+    internal static GenesisGuiNextAppShellPlacement.WindowRectangle BackupExport => Box(32, 240, 180, 30);
+    internal static GenesisGuiNextAppShellPlacement.WindowRectangle BackupRestore => Box(224, 240, 180, 30);
+    internal static GenesisGuiNextAppShellPlacement.WindowRectangle BackupImportPeCaRecorder => Box(416, 240, 216, 30);
     internal GenesisGuiNextAppShellPlacement.WindowRectangle BackupStatus => Box(32, 276, Width - 64, Math.Max(34, Card.Bottom - 284));
 }
