@@ -201,7 +201,8 @@ public sealed class GenesisGuiNextSettingsLayoutTests
                 GenesisGuiNextSettingsLayout.PlaybackTab, GenesisGuiNextSettingsLayout.RecordingTab, GenesisGuiNextSettingsLayout.NotificationsTab,
                 GenesisGuiNextSettingsLayout.ConnectionTab, GenesisGuiNextSettingsLayout.YellowPagesTab, GenesisGuiNextSettingsLayout.BackupTab, layout.Legacy,
                 layout.CardTitle, layout.BackupNotice, layout.BackupSummary,
-                GenesisGuiNextSettingsLayout.BackupExport, GenesisGuiNextSettingsLayout.BackupRestore, layout.BackupStatus,
+                GenesisGuiNextSettingsLayout.BackupExport, GenesisGuiNextSettingsLayout.BackupRestore,
+                GenesisGuiNextSettingsLayout.BackupImportPeCaRecorder, layout.BackupStatus,
                 layout.Back,
             ];
             foreach (var b in boxes)

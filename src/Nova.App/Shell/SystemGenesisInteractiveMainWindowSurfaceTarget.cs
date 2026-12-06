@@ -78,6 +78,7 @@ internal sealed class SystemGenesisInteractiveMainWindowSurfaceTarget :
     private readonly GenesisRecordingOutputDirectorySettings? _recordingSettings;
     private readonly GenesisAppearanceSettings? _appearanceSettings;
     private readonly NovaBackupService? _backupService;
+    private readonly bool _startInitialRefresh;
 
     internal SystemGenesisInteractiveMainWindowSurfaceTarget(
         IGenesisMainWindowSurfaceTarget surfaceTarget,
@@ -215,7 +216,8 @@ internal sealed class SystemGenesisInteractiveMainWindowSurfaceTarget :
         IGenesisNetworkSettingsController networkSettingsController,
         GenesisRecordingOutputDirectorySettings? recordingSettings = null, bool ownsGuiNextState = true,
         GenesisAppearanceSettings? appearanceSettings = null,
-        NovaBackupService? backupService = null)
+        NovaBackupService? backupService = null,
+        bool startInitialRefresh = true)
     {
         ArgumentNullException.ThrowIfNull(surfaceTarget);
         ArgumentNullException.ThrowIfNull(bridgeFactory);
@@ -248,6 +250,7 @@ internal sealed class SystemGenesisInteractiveMainWindowSurfaceTarget :
         _appearanceSettings = appearanceSettings;
         _backupService = backupService;
         _ownsGuiNextState = ownsGuiNextState;
+        _startInitialRefresh = startInitialRefresh;
     }
 
     public async ValueTask<IAsyncDisposable?> OpenAsync(
@@ -440,7 +443,10 @@ internal sealed class SystemGenesisInteractiveMainWindowSurfaceTarget :
         if (guiNextState is not null && viewModel.NetworkSettingsAdapter is GuiNextNetworkSettingsAdapter)
             await guiNextState.PublicChannels.StartPublicAsync().ConfigureAwait(false);
 
-        catalogSession.StartInitialRefresh();
+        if (_startInitialRefresh)
+        {
+            catalogSession.StartInitialRefresh();
+        }
         catalogSession.StartAutoRefresh(_autoRefreshInterval);
 
         IAsyncDisposable? notificationSettingsLifetime = null;

@@ -123,7 +123,7 @@ internal readonly record struct GenesisChannelFilterEvaluationResult(
 internal static class GenesisChannelFilterValidator
 {
     internal const int MaximumNameCharacters = 120;
-    internal const int MaximumPatternCharacters = 1024;
+    internal const int MaximumPatternCharacters = 8192;
     private static readonly TimeSpan RegexTimeout = TimeSpan.FromMilliseconds(200);
 
     public static (GenesisChannelFilterRule? Normalized, string? ErrorMessage) Validate(

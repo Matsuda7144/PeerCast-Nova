@@ -13,13 +13,14 @@ internal sealed partial class GenesisIntegratedSettingsController
     private nint _backupSummary;
     private nint _backupExport;
     private nint _backupRestore;
+    private nint _backupImportPeCaRecorder;
     private bool _backupBusy;
     private bool _backupError;
     private string _backupMessage = string.Empty;
 
     private bool BackupCategory => _settingsCategory == GenesisIntegratedSettingsCategory.Backup;
 
-    private nint[] BackupSettingsButtons => [_backupCategory, _backupExport, _backupRestore];
+    private nint[] BackupSettingsButtons => [_backupCategory, _backupExport, _backupRestore, _backupImportPeCaRecorder];
 
     private nint[] BackupSettingsTexts => [_backupSummary];
 
@@ -42,6 +43,7 @@ internal sealed partial class GenesisIntegratedSettingsController
             0);
         _backupExport = Button("ZIP にバックアップ…", BackupExportId);
         _backupRestore = Button("ZIP から復元…", BackupRestoreId);
+        _backupImportPeCaRecorder = Button("PeCaRecorder からインポート…", BackupImportPeCaRecorderId);
     }
 
     private void ShowBackupSettingsCategory()
@@ -51,6 +53,7 @@ internal sealed partial class GenesisIntegratedSettingsController
         Show(_backupSummary, backup);
         Show(_backupExport, backup);
         Show(_backupRestore, backup);
+        Show(_backupImportPeCaRecorder, backup);
         _ = EnableWindow(_backupCategory, _host.ViewModel.BackupService is not null);
     }
 
@@ -68,6 +71,7 @@ internal sealed partial class GenesisIntegratedSettingsController
         MoveControl(_backupSummary, layout.BackupSummary);
         MoveControl(_backupExport, GenesisGuiNextSettingsLayout.BackupExport);
         MoveControl(_backupRestore, GenesisGuiNextSettingsLayout.BackupRestore);
+        MoveControl(_backupImportPeCaRecorder, GenesisGuiNextSettingsLayout.BackupImportPeCaRecorder);
         MoveControl(_generalStatus, layout.BackupStatus);
     }
 
@@ -93,6 +97,12 @@ internal sealed partial class GenesisIntegratedSettingsController
         if (id == BackupRestoreId && control == _backupRestore)
         {
             StartBackupRestore(backupService);
+            return true;
+        }
+
+        if (id == BackupImportPeCaRecorderId && control == _backupImportPeCaRecorder)
+        {
+            StartPeCaRecorderImport(backupService);
             return true;
         }
 
@@ -125,6 +135,7 @@ internal sealed partial class GenesisIntegratedSettingsController
         var available = !_backupBusy && _host.ViewModel.BackupService is not null;
         _ = EnableWindow(_backupExport, available);
         _ = EnableWindow(_backupRestore, available);
+        _ = EnableWindow(_backupImportPeCaRecorder, available);
         _ = SetWindowTextW(_generalStatus, _backupMessage);
     }
 
@@ -303,5 +314,40 @@ internal sealed partial class GenesisIntegratedSettingsController
                 }, "Settings.BackupRestore");
             });
         }, "Settings.BackupInspect");
+    }
+
+    private void StartPeCaRecorderImport(NovaBackupService backupService)
+    {
+        if (_backupBusy)
+        {
+            return;
+        }
+
+        if (PeCaRecorderImportDialog.ShowModal(_host.Owner, backupService, out var result))
+        {
+            _host.Tabs.RefreshAfterBackupRestore();
+            _generalSettings?.Refresh();
+            _pathSettings?.Refresh();
+            _connectionPage?.Reload();
+            _host.RequestCatalogRefresh();
+            _host.ResetFavoriteUpdates();
+            _host.SynchronizeNativeSelection();
+
+            if (result is not null)
+            {
+                _backupError = false;
+                _backupMessage = result.Message;
+            }
+        }
+        else if (result is { Succeeded: false })
+        {
+            _backupError = true;
+            _backupMessage = result.Message;
+        }
+
+        if (IsOpen && BackupCategory)
+        {
+            Refresh();
+        }
     }
 }

@@ -87,6 +87,7 @@ internal enum GenesisChannelNotificationSettingsCommand : uint
     Appearance = 10,
     BackupExport = 11,
     BackupRestore = 12,
+    ImportPeCaRecorder = 13,
 }
 
 internal static class GenesisChannelNotificationSettingsMenuInteraction
@@ -197,6 +198,33 @@ internal static class GenesisChannelNotificationSettingsMenuInteraction
         Func<CancellationToken, ValueTask>? showAppearanceAsync,
         Func<CancellationToken, ValueTask>? exportBackupAsync,
         Func<CancellationToken, ValueTask>? restoreBackupAsync,
+        CancellationToken cancellationToken = default) =>
+        ApplyAsync(
+            settings,
+            command,
+            showYellowPagesAsync,
+            showNetworkRelayAsync,
+            showPlaybackAsync,
+            showRecordingAsync,
+            showConnectionAsync,
+            showAppearanceAsync,
+            exportBackupAsync,
+            restoreBackupAsync,
+            importPeCaRecorderAsync: null,
+            cancellationToken);
+
+    internal static ValueTask ApplyAsync(
+        GenesisChannelNotificationSettings settings,
+        GenesisChannelNotificationSettingsCommand command,
+        Func<CancellationToken, ValueTask>? showYellowPagesAsync,
+        Func<CancellationToken, ValueTask>? showNetworkRelayAsync,
+        Func<CancellationToken, ValueTask>? showPlaybackAsync,
+        Func<CancellationToken, ValueTask>? showRecordingAsync,
+        Func<CancellationToken, ValueTask>? showConnectionAsync,
+        Func<CancellationToken, ValueTask>? showAppearanceAsync,
+        Func<CancellationToken, ValueTask>? exportBackupAsync,
+        Func<CancellationToken, ValueTask>? restoreBackupAsync,
+        Func<CancellationToken, ValueTask>? importPeCaRecorderAsync,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(settings);
@@ -205,6 +233,8 @@ internal static class GenesisChannelNotificationSettingsMenuInteraction
         var current = settings.Current;
         switch (command)
         {
+            case GenesisChannelNotificationSettingsCommand.ImportPeCaRecorder:
+                return importPeCaRecorderAsync is null ? ValueTask.CompletedTask : importPeCaRecorderAsync(cancellationToken);
             case GenesisChannelNotificationSettingsCommand.BackupExport:
                 return exportBackupAsync is null ? ValueTask.CompletedTask : exportBackupAsync(cancellationToken);
             case GenesisChannelNotificationSettingsCommand.BackupRestore:
@@ -440,6 +470,8 @@ internal sealed class GenesisChannelNotificationSettingsButtonPlacement
             _backupService is null ? null : ct => ExecuteBackupExportAsync(_owner, _backupService, ct);
         Func<CancellationToken, ValueTask>? restoreBackupAsync =
             _backupService is null ? null : ct => ExecuteBackupRestoreAsync(_owner, _backupService, _onBackupRestored, ct);
+        Func<CancellationToken, ValueTask>? importPeCaRecorderAsync =
+            _backupService is null ? null : ct => ExecutePeCaRecorderImportAsync(_owner, _backupService, _onBackupRestored, ct);
         var bridge = GenesisChannelNotificationSettingsButtonBridge.TryCreate(
             _owner,
             parent,
@@ -457,7 +489,8 @@ internal sealed class GenesisChannelNotificationSettingsButtonPlacement
             showPlaybackAsync,
             showButton, showRecordingAsync, showConnectionAsync, appearanceHost is null ? null : appearanceHost.ShowAsync,
             exportBackupAsync,
-            restoreBackupAsync);
+            restoreBackupAsync,
+            importPeCaRecorderAsync);
         if (bridge is null)
         {
             _ = RestoreSourceEdit(sourceRectangle);
@@ -565,6 +598,25 @@ internal sealed class GenesisChannelNotificationSettingsButtonPlacement
         }
 
         NovaBackupFileDialog.ShowResultDialog(owner, "バックアップから復元", result);
+    }
+
+    private static ValueTask ExecutePeCaRecorderImportAsync(
+        nint owner,
+        NovaBackupService backupService,
+        Action<NovaBackupOperationResult>? onBackupRestored,
+        CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (PeCaRecorderImportDialog.ShowModal(owner, backupService, out var applyResult) &&
+            applyResult is not null)
+        {
+            onBackupRestored?.Invoke(new NovaBackupOperationResult(
+                true,
+                applyResult.Message,
+                DetailPath: applyResult.BackupPath));
+        }
+
+        return ValueTask.CompletedTask;
     }
 
     private sealed class SettingsLifetime : IAsyncDisposable
@@ -702,7 +754,8 @@ internal sealed class GenesisChannelNotificationSettingsButtonBridge : IAsyncDis
         Func<CancellationToken, ValueTask>? showConnectionAsync = null,
         Func<CancellationToken, ValueTask>? showAppearanceAsync = null,
         Func<CancellationToken, ValueTask>? exportBackupAsync = null,
-        Func<CancellationToken, ValueTask>? restoreBackupAsync = null)
+        Func<CancellationToken, ValueTask>? restoreBackupAsync = null,
+        Func<CancellationToken, ValueTask>? importPeCaRecorderAsync = null)
     {
         ArgumentNullException.ThrowIfNull(settings);
         var instance = GetModuleHandleW(null);
@@ -775,7 +828,7 @@ internal sealed class GenesisChannelNotificationSettingsButtonBridge : IAsyncDis
                     showYellowPagesAsync,
                     showNetworkRelayAsync,
                     showPlaybackAsync, showRecordingAsync, showConnectionAsync, showAppearanceAsync,
-                    exportBackupAsync, restoreBackupAsync)))
+                    exportBackupAsync, restoreBackupAsync, importPeCaRecorderAsync)))
         {
             _ = DestroyWindow(container);
             _ = UnregisterClassW(className, instance);
@@ -854,6 +907,7 @@ internal sealed class GenesisChannelNotificationSettingsButtonBridge : IAsyncDis
         private readonly Func<CancellationToken, ValueTask>? _showAppearanceAsync;
         private readonly Func<CancellationToken, ValueTask>? _exportBackupAsync;
         private readonly Func<CancellationToken, ValueTask>? _restoreBackupAsync;
+        private readonly Func<CancellationToken, ValueTask>? _importPeCaRecorderAsync;
 
         public SettingsState(
             nint owner,
@@ -866,7 +920,8 @@ internal sealed class GenesisChannelNotificationSettingsButtonBridge : IAsyncDis
             Func<CancellationToken, ValueTask>? showConnectionAsync,
             Func<CancellationToken, ValueTask>? showAppearanceAsync,
             Func<CancellationToken, ValueTask>? exportBackupAsync,
-            Func<CancellationToken, ValueTask>? restoreBackupAsync)
+            Func<CancellationToken, ValueTask>? restoreBackupAsync,
+            Func<CancellationToken, ValueTask>? importPeCaRecorderAsync)
         {
             _owner = owner;
             _button = button;
@@ -879,6 +934,7 @@ internal sealed class GenesisChannelNotificationSettingsButtonBridge : IAsyncDis
             _showAppearanceAsync = showAppearanceAsync;
             _exportBackupAsync = exportBackupAsync;
             _restoreBackupAsync = restoreBackupAsync;
+            _importPeCaRecorderAsync = importPeCaRecorderAsync;
         }
 
         public nint Owner => _owner;
@@ -1009,7 +1065,7 @@ internal sealed class GenesisChannelNotificationSettingsButtonBridge : IAsyncDis
                 if (_showAppearanceAsync is not null &&
                     !AppendSetting(menu, GenesisChannelNotificationSettingsCommand.Appearance, "外観設定...", false)) return null;
 
-                if ((_exportBackupAsync is not null || _restoreBackupAsync is not null) &&
+                if ((_exportBackupAsync is not null || _restoreBackupAsync is not null || _importPeCaRecorderAsync is not null) &&
                     !AppendMenuW(menu, MenuFlagSeparator, 0, null))
                 {
                     return null;
@@ -1030,6 +1086,16 @@ internal sealed class GenesisChannelNotificationSettingsButtonBridge : IAsyncDis
                         menu,
                         GenesisChannelNotificationSettingsCommand.BackupRestore,
                         "バックアップから復元 (ZIP)...",
+                        isChecked: false))
+                {
+                    return null;
+                }
+
+                if (_importPeCaRecorderAsync is not null &&
+                    !AppendSetting(
+                        menu,
+                        GenesisChannelNotificationSettingsCommand.ImportPeCaRecorder,
+                        "PeCaRecorder からインポート...",
                         isChecked: false))
                 {
                     return null;
@@ -1076,7 +1142,8 @@ internal sealed class GenesisChannelNotificationSettingsButtonBridge : IAsyncDis
                         _showNetworkRelayAsync,
                         _showPlaybackAsync, showRecordingAsync: _showRecordingAsync,
                         showConnectionAsync: _showConnectionAsync, showAppearanceAsync: _showAppearanceAsync,
-                        exportBackupAsync: _exportBackupAsync, restoreBackupAsync: _restoreBackupAsync)
+                        exportBackupAsync: _exportBackupAsync, restoreBackupAsync: _restoreBackupAsync,
+                        importPeCaRecorderAsync: _importPeCaRecorderAsync)
                     .ConfigureAwait(false);
             }
             catch (OperationCanceledException)
