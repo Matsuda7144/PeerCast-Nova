@@ -122,9 +122,10 @@ public sealed class NovaWindowsStartupComposition
     public ValueTask<NovaWindowsStartupResult> RunGenesisAsync(
         CancellationToken cancellationToken = default)
     {
-        var appearance = new GenesisAppearanceSettings(_options.ValidationProfile?.Settings ?? NovaSettingsStore.CreateDefault());
+        var settingsStore = _options.ValidationProfile?.Settings ?? NovaSettingsStore.CreateDefault();
+        var appearance = new GenesisAppearanceSettings(settingsStore);
         return RunOwnedGenesisCoreAsync(
-            (playbackPathSource, recordingSettings, publishingStatus, publishingCommands, rootState) =>
+            (playbackPathSource, recordingSettings, publishingStatus, publishingCommands, rootState, backupService) =>
                 new SystemGenesisInteractiveMainWindowSurfaceTarget(
                     new SystemGenesisMainWindowSurfaceTarget(),
                     SystemGenesisMainWindowInteractionBridgeFactory.Instance,
@@ -138,9 +139,9 @@ public sealed class NovaWindowsStartupComposition
                         return state;
                     },
                     CreateSystemNotificationRuntime,
-                    token => CaptureSystemNotificationSettingsPlacement(token, appearance),
-                    _options.NetworkSettingsController, recordingSettings, ownsGuiNextState: false, appearanceSettings: appearance),
-            loadApplicationState: true, appearance: appearance, cancellationToken: cancellationToken);
+                    token => CaptureSystemNotificationSettingsPlacement(token, appearance, backupService, rootState),
+                    _options.NetworkSettingsController, recordingSettings, ownsGuiNextState: false, appearanceSettings: appearance, backupService: backupService),
+            loadApplicationState: true, appearance: appearance, settingsStore: settingsStore, cancellationToken: cancellationToken);
     }
 
     // The production root and managed composition tests use the same lifetime.
@@ -160,16 +161,17 @@ public sealed class NovaWindowsStartupComposition
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(createSurface);
-        return RunOwnedGenesisCoreAsync((paths, settings, _, _, _) => createSurface(paths, settings),
+        return RunOwnedGenesisCoreAsync((paths, settings, _, _, _, _) => createSurface(paths, settings),
             recordingSettings, loadApplicationState: false, appearance: appearance, cancellationToken: cancellationToken);
     }
 
     private async ValueTask<NovaWindowsStartupResult> RunOwnedGenesisCoreAsync(
         Func<GenesisGuiNextPlaybackPreferencesSource, GenesisRecordingOutputDirectorySettings,
-            INovaObsPublishingReadOnlyStatus, INovaGuiNextPublishingCommands, GenesisGuiNextApplicationState?, IGenesisMainWindowSurfaceTarget> createSurface,
+            INovaObsPublishingReadOnlyStatus, INovaGuiNextPublishingCommands, GenesisGuiNextApplicationState?, NovaBackupService?, IGenesisMainWindowSurfaceTarget> createSurface,
         GenesisRecordingOutputDirectorySettings? recordingSettings = null,
         bool loadApplicationState = false,
         GenesisAppearanceSettings? appearance = null,
+        NovaSettingsStore? settingsStore = null,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(createSurface);
@@ -209,12 +211,41 @@ public sealed class NovaWindowsStartupComposition
                     FileNovaLogger.Default.Log(LogLevel.Warning, "Failed to load GUI Next application state.", exception);
                 }
             }
+            var windowStateStore = _options.ValidationProfile is { } validationProfile
+                ? new LibMpvPlaybackWindowStateStore(validationProfile.Paths.EmbeddedPlayerWindow)
+                : LibMpvPlaybackWindowStateStore.CreateSystem();
+            NovaBackupService? backupService = null;
+            if (applicationState is not null && settingsStore is not null)
+            {
+                var autoBackupDirectory = _options.ValidationProfile is { } vp
+                    ? vp.Paths.Resolve("diagnostics", "backups")
+                    : null;
+                backupService = new NovaBackupService(
+                    settingsStore,
+                    applicationState,
+                    windowStateStore,
+                    publishingSettings,
+                    _publishingPreferencesStore,
+                    recordingSettings,
+                    appearance,
+                    autoBackupDirectory);
+            }
             var publishingFactory = ReferenceEquals(_publishingRuntimeFactory, SystemNovaObsPublishingRuntimeFactory.Instance) && applicationState is not null
                 ? new SystemNovaObsPublishingRuntimeFactory(applicationState, allowLan: _options.ValidationProfile is null,
                     portMappingProvider: () => (networkOwner as INovaPublishingPortMappingProvider)?.TryGetPortMappingManager())
                 : _publishingRuntimeFactory;
             publishing = NovaGuiNextPublishingComposition.Create(publishingFactory, settings: publishingSettings);
-            playbackController = _genesisPlaybackControllerFactory(paths, recordingSettings, applicationState?.PublicChannels);
+            playbackController = _genesisPlaybackControllerFactory is not null &&
+                _options.ValidationProfile is null &&
+                _genesisPlaybackControllerFactory.Method.DeclaringType == typeof(NovaWindowsStartupComposition)
+                ? CreateDefaultGenesisPlaybackController(
+                    paths,
+                    recordingSettings,
+                    explicitPlayerPath: _options.PlayerExecutablePath,
+                    libMpvLibraryPath: _options.LibMpvLibraryPath,
+                    publicChannels: applicationState?.PublicChannels,
+                    windowStateStore: windowStateStore)
+                : _genesisPlaybackControllerFactory!(paths, recordingSettings, applicationState?.PublicChannels);
             while (true)
             {
                 var switchRequested = 0;
@@ -239,7 +270,7 @@ public sealed class NovaWindowsStartupComposition
                 try
                 {
                     result = await RunGenesisAsync(
-                        createSurface(paths, recordingSettings, publishing.Status, publishing.Commands, applicationState),
+                        createSurface(paths, recordingSettings, publishing.Status, publishing.Commands, applicationState, backupService),
                         playbackWindowSurfaceTarget: null,
                         playbackController,
                         networkOwner,
@@ -352,10 +383,11 @@ public sealed class NovaWindowsStartupComposition
         GenesisRecordingHistoryStore? historyStore = null,
         string? explicitPlayerPath = null,
         string? libMpvLibraryPath = null,
-        GenesisGuiNextPublicChannelComposition? publicChannels = null)
+        GenesisGuiNextPublicChannelComposition? publicChannels = null,
+        LibMpvPlaybackWindowStateStore? windowStateStore = null)
     {
         ArgumentNullException.ThrowIfNull(pathSource);
-        var windowStateStore = LibMpvPlaybackWindowStateStore.CreateSystem();
+        windowStateStore ??= LibMpvPlaybackWindowStateStore.CreateSystem();
         var audioStore = new LibMpvPlaybackAudioSessionStore(windowStateStore.Current.AudioState);
         IDailyPlaybackPlayerLauncher CreateLauncher()
         {
@@ -673,14 +705,29 @@ public sealed class NovaWindowsStartupComposition
             : SystemGenesisGuiNextNotificationRuntime.Create(windowToken, guiNextState);
 
     private static StartupNotificationSettingsPlacement?
-        CaptureSystemNotificationSettingsPlacement(long windowToken, GenesisAppearanceSettings? appearance = null)
+        CaptureSystemNotificationSettingsPlacement(
+            long windowToken,
+            GenesisAppearanceSettings? appearance = null,
+            NovaBackupService? backupService = null,
+            GenesisGuiNextApplicationState? applicationState = null)
     {
         if (!OperatingSystem.IsWindows())
         {
             return null;
         }
 
-        var placement = GenesisChannelNotificationSettingsButtonPlacement.Capture(windowToken, appearance);
+        var placement = GenesisChannelNotificationSettingsButtonPlacement.Capture(
+            windowToken,
+            appearance,
+            backupService,
+            applicationState is null ? null : result =>
+            {
+                applicationState.Tabs.RefreshAfterBackupRestore();
+                if (result.RestoredRecordingRulesSnapshot is { } snapshot)
+                {
+                    applicationState.Tabs.PublishRestoredRecordingRulesSnapshot(snapshot);
+                }
+            });
         return placement is null
             ? null
             : new StartupNotificationSettingsPlacement(placement);

@@ -94,6 +94,61 @@ public sealed class GenesisChannelNotificationSettingsButtonBridgeTests
     }
 
     [Fact]
+    public async Task BackupExportAndRestoreSelectionsUseProvidedActions()
+    {
+        var settings = new GenesisChannelNotificationSettings(
+            GenesisChannelNotificationPreferences.Default,
+            new RecordingSoundPlayer());
+        var exportCount = 0;
+        var restoreCount = 0;
+
+        await GenesisChannelNotificationSettingsMenuInteraction.ApplyAsync(
+            settings,
+            GenesisChannelNotificationSettingsCommand.BackupExport,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            _ =>
+            {
+                exportCount++;
+                return ValueTask.CompletedTask;
+            },
+            _ =>
+            {
+                restoreCount++;
+                return ValueTask.CompletedTask;
+            },
+            CancellationToken.None);
+
+        await GenesisChannelNotificationSettingsMenuInteraction.ApplyAsync(
+            settings,
+            GenesisChannelNotificationSettingsCommand.BackupRestore,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            _ =>
+            {
+                exportCount++;
+                return ValueTask.CompletedTask;
+            },
+            _ =>
+            {
+                restoreCount++;
+                return ValueTask.CompletedTask;
+            },
+            CancellationToken.None);
+
+        Assert.Equal(1, exportCount);
+        Assert.Equal(1, restoreCount);
+    }
+
+    [Fact]
     public async Task UnknownSelectionLeavesApplicationSettingsUnchanged()
     {
         var soundPlayer = new RecordingSoundPlayer();

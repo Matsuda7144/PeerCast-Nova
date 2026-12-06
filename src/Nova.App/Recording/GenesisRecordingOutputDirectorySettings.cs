@@ -405,6 +405,97 @@ internal sealed class GenesisRecordingOutputDirectorySettings
         return GenesisRecordingOutputDirectorySaveResult.Saved;
     }
 
+    internal void ReloadFromStore()
+    {
+        string? changedDirectory = null;
+        RecordingTimeshiftPolicy? changedPolicy = null;
+        lock (_gate)
+        {
+            var previousEffective = _configuredDirectory ?? _defaultDirectory;
+            var previousPolicy = RecordingTimeshiftPolicy.FromConfiguredValues(
+                _configuredTimeshiftRetentionHours,
+                _configuredTimeshiftMaxTotalGigabytes);
+            try
+            {
+                var options = _store.Load();
+                string? nextDirectory = null;
+                string? nextError = null;
+                if (options.RecordingOutputDirectory is { } configured)
+                {
+                    if (TryNormalize(configured, out var normalized))
+                    {
+                        nextDirectory = normalized;
+                    }
+                    else
+                    {
+                        nextError = "保存済みの録画保存先が無効です。今回は既定の保存先を使用します。";
+                    }
+                }
+
+                int? nextRetentionHours = null;
+                if (options.TimeshiftRetentionHours is { } hours)
+                {
+                    if (hours is >= 0 and <= RecordingTimeshiftPolicy.MaxRetentionHours)
+                    {
+                        nextRetentionHours = hours;
+                    }
+                    else
+                    {
+                        nextError ??= "保存済みのタイムシフト保持期限が無効です。既定値を使用します。";
+                    }
+                }
+
+                int? nextMaxGb = null;
+                if (options.TimeshiftMaxTotalGigabytes is { } maxGb)
+                {
+                    if (maxGb is >= 0 and <= RecordingTimeshiftPolicy.MaxTotalGigabytes)
+                    {
+                        nextMaxGb = maxGb;
+                    }
+                    else
+                    {
+                        nextError ??= "保存済みのタイムシフト最大容量が無効です。既定値を使用します。";
+                    }
+                }
+
+                _configuredDirectory = nextDirectory;
+                _configuredTimeshiftRetentionHours = nextRetentionHours;
+                _configuredTimeshiftMaxTotalGigabytes = nextMaxGb;
+                _autoRemuxRecordingToMp4 = options.AutoRemuxRecordingToMp4;
+                _deleteFlvAfterAutoRemux = options.DeleteFlvAfterAutoRemux;
+                _error = nextError;
+
+                var nextEffective = _configuredDirectory ?? _defaultDirectory;
+                if (!string.Equals(previousEffective, nextEffective, StringComparison.Ordinal))
+                {
+                    changedDirectory = nextEffective;
+                }
+
+                var nextPolicy = RecordingTimeshiftPolicy.FromConfiguredValues(
+                    _configuredTimeshiftRetentionHours,
+                    _configuredTimeshiftMaxTotalGigabytes);
+                if (previousPolicy != nextPolicy)
+                {
+                    changedPolicy = nextPolicy;
+                }
+            }
+            catch (Exception exception) when (IsSettingsFailure(exception))
+            {
+                _error = "設定を読み込めませんでした。";
+            }
+        }
+
+        if (changedDirectory is not null)
+        {
+            EffectiveDirectoryChanged?.Invoke(changedDirectory);
+        }
+
+        if (changedPolicy is not null)
+        {
+            TimeshiftPolicyChanged?.Invoke(changedPolicy);
+        }
+    }
+
     private static bool TryValidateTimeshiftValues(
         int? retentionHours,
         int? maxTotalGigabytes,

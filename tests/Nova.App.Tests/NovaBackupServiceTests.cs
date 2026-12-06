@@ -1,0 +1,521 @@
+using System.IO.Compression;
+using System.Text;
+using System.Text.Json;
+using PeerCast.Nova.Core.Recording;
+using PeerCast.Nova.Foundation.Configuration;
+using PeerCast.Nova.Network.Publishing;
+using PeerCast.Nova.Windows;
+
+namespace PeerCast.Nova.App.Tests;
+
+public sealed class NovaBackupServiceTests
+{
+    private sealed class TestFixture : IAsyncDisposable
+    {
+        public string Root { get; }
+        public NovaSettingsStore SettingsStore { get; }
+        public GenesisGuiNextApplicationState ApplicationState { get; }
+        public LibMpvPlaybackWindowStateStore WindowStateStore { get; }
+        public JsonPublishingPreferencesStore PublishingStore { get; }
+        public PublishingSettingsController PublishingSettings { get; }
+        public GenesisRecordingOutputDirectorySettings RecordingOutputSettings { get; }
+        public GenesisAppearanceSettings AppearanceSettings { get; }
+        public string AutoBackupDirectory { get; }
+        public string BcidFilePath { get; }
+        public string HistoryFilePath { get; }
+        public NovaBackupService Service { get; }
+
+        private TestFixture(
+            string root,
+            NovaSettingsStore settingsStore,
+            GenesisGuiNextApplicationState applicationState,
+            LibMpvPlaybackWindowStateStore windowStateStore,
+            JsonPublishingPreferencesStore publishingStore,
+            PublishingSettingsController publishingSettings,
+            GenesisRecordingOutputDirectorySettings recordingOutputSettings,
+            GenesisAppearanceSettings appearanceSettings,
+            string autoBackupDirectory,
+            string bcidFilePath,
+            string historyFilePath)
+        {
+            Root = root;
+            SettingsStore = settingsStore;
+            ApplicationState = applicationState;
+            WindowStateStore = windowStateStore;
+            PublishingStore = publishingStore;
+            PublishingSettings = publishingSettings;
+            RecordingOutputSettings = recordingOutputSettings;
+            AppearanceSettings = appearanceSettings;
+            AutoBackupDirectory = autoBackupDirectory;
+            BcidFilePath = bcidFilePath;
+            HistoryFilePath = historyFilePath;
+            Service = new NovaBackupService(
+                settingsStore,
+                applicationState,
+                windowStateStore,
+                publishingSettings,
+                publishingStore,
+                recordingOutputSettings,
+                appearanceSettings,
+                autoBackupDirectory);
+        }
+
+        public static async Task<TestFixture> CreateAsync()
+        {
+            var root = Path.Combine(Path.GetTempPath(), $"nova-backup-test-{Guid.NewGuid():N}");
+            Directory.CreateDirectory(root);
+            var settingsPath = Path.Combine(root, "settings.json");
+            var defaultRecordingsDir = Path.Combine(root, "default-recordings");
+            Directory.CreateDirectory(defaultRecordingsDir);
+
+            var settingsStore = new NovaSettingsStore(settingsPath);
+            var recordingOutputSettings = new GenesisRecordingOutputDirectorySettings(settingsStore, defaultRecordingsDir);
+            var appearanceSettings = new GenesisAppearanceSettings(settingsStore);
+            var windowStateStore = new LibMpvPlaybackWindowStateStore(Path.Combine(root, "embedded-player-window.json"));
+            var publishingStore = new JsonPublishingPreferencesStore(Path.Combine(root, "publishing-preferences.json"));
+            var publishingSettings = new PublishingSettingsController(publishingStore);
+            await publishingSettings.LoadAsync();
+
+            var appState = await GenesisGuiNextApplicationState.LoadWithRecordingRuleRepositoryAndAnnounceOwnerAsync(
+                new JsonGenesisFavoriteChannelStore(Path.Combine(root, "favorites.json")),
+                new JsonGenesisChannelNotificationPreferenceStore(Path.Combine(root, "notification-preferences.json")),
+                new JsonGenesisYellowPageConfigurationStore(Path.Combine(root, "yellow-pages.json")),
+                new JsonGenesisGuiNextPlaybackPreferencesStore(Path.Combine(root, "playback-preferences.json")),
+                new NoopNotificationSoundPlayer(),
+                pathSource: null,
+                () => new GenesisRecordingRuleRepository(Path.Combine(root, "recording-rules.json")),
+                new JsonGenesisGuiNextConnectionPreferencesStore(Path.Combine(root, "connection-preferences.json")),
+                announceOwner: new PublishingAnnounceOwner(Guid.NewGuid()),
+                new JsonGenesisNgChannelStore(Path.Combine(root, "ng-channels.json")),
+                new JsonGenesisChannelFilterStore(Path.Combine(root, "channel-filters.json")));
+
+            var bcidPath = Path.Combine(root, "publishing-bcid.txt");
+            await File.WriteAllTextAsync(bcidPath, "SECRET-BCID-DO-NOT-EXPORT");
+            var historyPath = Path.Combine(root, "recording-history.json");
+            await File.WriteAllTextAsync(historyPath, "[]");
+
+            return new TestFixture(
+                root,
+                settingsStore,
+                appState,
+                windowStateStore,
+                publishingStore,
+                publishingSettings,
+                recordingOutputSettings,
+                appearanceSettings,
+                Path.Combine(root, "backups"),
+                bcidPath,
+                historyPath);
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            await PublishingSettings.DisposeAsync();
+            await ApplicationState.DisposeAsync();
+            try
+            {
+                if (Directory.Exists(Root))
+                {
+                    Directory.Delete(Root, recursive: true);
+                }
+            }
+            catch
+            {
+            }
+        }
+    }
+
+    private sealed class NoopNotificationSoundPlayer : IGenesisSystemNotificationSoundPlayer
+    {
+        public ValueTask PlayAsync(CancellationToken cancellationToken = default) =>
+            ValueTask.CompletedTask;
+
+        public ValueTask PlayAsync(string? customSoundFilePath, CancellationToken cancellationToken = default) =>
+            ValueTask.CompletedTask;
+    }
+
+    private static GenesisChannelItem CreateSampleChannel(string name, string id) =>
+        new(
+            Name: name,
+            Source: $"http://127.0.0.1:7144/stream/{id}.flv",
+            Description: "desc",
+            Listeners: 10,
+            Relays: 2,
+            BitrateKbps: 1000,
+            Type: "FLV",
+            ChannelId: id)
+        {
+            Genre = "Game",
+            Comment = "comment",
+            ContactUrl = "http://example.com",
+            YellowPage = "SP",
+        };
+
+    [Fact]
+    public async Task ExportAndRestoreRoundTripRestoresAllSupportedDomainsAndExcludesSensitiveFiles()
+    {
+        await using var fixture = await TestFixture.CreateAsync();
+
+        var existingRecordingsDir = Path.Combine(fixture.Root, "custom-recordings");
+        Directory.CreateDirectory(existingRecordingsDir);
+        var existingPlayer = Path.Combine(fixture.Root, "player.exe");
+        await File.WriteAllTextAsync(existingPlayer, "dummy");
+        var existingSound = Path.Combine(fixture.Root, "notify.wav");
+        await File.WriteAllTextAsync(existingSound, "dummy");
+
+        await fixture.SettingsStore.SaveAsync(new NovaOptions
+        {
+            NodeName = "BackupNode",
+            ListenPort = 7155,
+            AutoPortMapping = true,
+            RecordingOutputDirectory = existingRecordingsDir,
+            TimeshiftRetentionHours = 48,
+            TimeshiftMaxTotalGigabytes = 20,
+            AutoRemuxRecordingToMp4 = true,
+            DeleteFlvAfterAutoRemux = true,
+            GuiMode = NovaGuiMode.Classic,
+        });
+        fixture.RecordingOutputSettings.ReloadFromStore();
+        fixture.AppearanceSettings.ReloadConfiguredModeFromStore();
+
+        var yp = new GenesisYellowPageDefinition(
+            "yp-custom",
+            "Custom YP",
+            new Uri("http://yp.example.com/index.txt"),
+            isEnabled: true);
+        Assert.True(fixture.ApplicationState.YellowPages.ReplaceAll([GenesisYellowPageDefaults.Sp, yp]));
+        Assert.Equal(
+            GenesisFavoriteChannelMutationResult.Added,
+            fixture.ApplicationState.Favorites.AddOrUpdate(CreateSampleChannel("FavChannel", "11111111111111111111111111111111")));
+        Assert.Equal(
+            GenesisNgChannelMutationResult.Added,
+            fixture.ApplicationState.NgChannels.AddOrUpdate(CreateSampleChannel("NgChannel", "22222222222222222222222222222222")));
+
+        var filterRule = new GenesisChannelFilterRule(
+            Guid.NewGuid(),
+            "Favorite Filter",
+            IsEnabled: true,
+            AddToFavorites: true,
+            BasicSearch: new GenesisChannelFilterTextCondition("Fav", GenesisChannelFilterFields.ChannelName));
+        Assert.True(fixture.ApplicationState.ChannelFilters.Add(filterRule));
+
+        var recordingRule = new RecordingRule(
+            Guid.NewGuid(),
+            "Auto Rule",
+            RecordingRuleAction.Record,
+            RecordingRuleCriteria.MatchAll,
+            isEnabled: true,
+            retentionMode: RecordingRetentionMode.Timeshift);
+        var ruleWrite = await fixture.ApplicationState.RecordingRuleRepository.ForceReplaceAsync(
+            new RecordingRuleSet([recordingRule]));
+        Assert.True(ruleWrite.Succeeded);
+
+        _ = fixture.ApplicationState.Notifications.Replace(new GenesisChannelNotificationPreferences(
+            NotifyNewChannels: false,
+            NotifyFavoriteChannels: true,
+            PlaySound: true,
+            CustomSoundFilePath: existingSound));
+        _ = fixture.ApplicationState.Playback.Restore(new GenesisGuiNextPlaybackPreferences(
+            existingPlayer,
+            GenesisPlaybackPlayerMode.External,
+            ExternalPlayerArguments: "--fullscreen {url}"));
+        await fixture.ApplicationState.Connection.RestoreFromBackupAsync(new GenesisGuiNextConnectionPreferences
+        {
+            ListenPort = 7156,
+            MaxRelaysTotal = 12,
+        });
+        var pubSave = await fixture.PublishingSettings.SaveAsync(new PublishingSettingsInput(
+            "MyBroadcast",
+            "Talk",
+            "Broadcast desc",
+            "Hello",
+            "http://example.com/bbs",
+            "1500"));
+        Assert.True(pubSave.Saved);
+
+        fixture.WindowStateStore.Update(s => s with
+        {
+            PerChannelVolumeEnabled = true,
+            LoudnessNormalization = LibMpvLoudnessNormalizationMode.Standard,
+            ChannelVolumes = new Dictionary<string, int>(StringComparer.Ordinal)
+            {
+                ["favchannel"] = 42,
+                ["otherchannel"] = 77,
+            },
+        });
+
+        var backupZipPath = Path.Combine(fixture.Root, "export.zip");
+        var exportResult = await fixture.Service.ExportAsync(backupZipPath);
+        Assert.True(exportResult.Succeeded, exportResult.Message);
+        Assert.True(File.Exists(backupZipPath));
+
+        using (var zip = ZipFile.OpenRead(backupZipPath))
+        {
+            var entryNames = zip.Entries.Select(e => e.FullName).ToHashSet(StringComparer.Ordinal);
+            Assert.DoesNotContain("publishing-bcid.txt", entryNames);
+            Assert.DoesNotContain("recording-history.json", entryNames);
+            Assert.Contains(NovaBackupArchive.ManifestEntryName, entryNames);
+            foreach (var expectedEntry in NovaBackupArchive.SupportedDataEntries)
+            {
+                Assert.Contains(expectedEntry, entryNames);
+            }
+        }
+
+        // 別の状態へ変更する
+        await fixture.SettingsStore.SaveAsync(new NovaOptions { NodeName = "ChangedNode", ListenPort = 8144, GuiMode = NovaGuiMode.Modern });
+        fixture.RecordingOutputSettings.ReloadFromStore();
+        fixture.AppearanceSettings.ReloadConfiguredModeFromStore();
+        Assert.True(fixture.ApplicationState.YellowPages.ReplaceAll([GenesisYellowPageDefaults.Sp]));
+        Assert.True(fixture.ApplicationState.Favorites.ReplaceAll([]));
+        Assert.True(fixture.ApplicationState.NgChannels.ReplaceAll([]));
+        Assert.True(fixture.ApplicationState.ChannelFilters.ReplaceAll([]));
+        _ = await fixture.ApplicationState.RecordingRuleRepository.ForceReplaceAsync(new RecordingRuleSet([]));
+        _ = fixture.ApplicationState.Notifications.Replace(GenesisChannelNotificationPreferences.Default);
+        _ = fixture.ApplicationState.Playback.Restore(GenesisGuiNextPlaybackPreferences.Default);
+        await fixture.ApplicationState.Connection.RestoreFromBackupAsync(GenesisGuiNextConnectionPreferences.Default);
+        _ = await fixture.PublishingSettings.SaveAsync(PublishingSettingsInput.From(PublishingChannelPreferences.Default));
+        fixture.WindowStateStore.Update(_ => LibMpvPlaybackWindowState.Default);
+
+        // 復元を実行する
+        var restoreResult = await fixture.Service.RestoreAsync(backupZipPath);
+        Assert.True(restoreResult.Succeeded, restoreResult.Message);
+        Assert.NotNull(restoreResult.DetailPath);
+        Assert.True(File.Exists(restoreResult.DetailPath));
+        Assert.NotNull(restoreResult.RestartRequiredItems);
+        Assert.Contains("外観モード (Classic / Modern)", restoreResult.RestartRequiredItems);
+        Assert.Contains("ネットワーク基本設定", restoreResult.RestartRequiredItems);
+        Assert.Contains("接続 / 帯域 / リレー数", restoreResult.RestartRequiredItems);
+
+        // 全項目が復元・即時反映されていること
+        var restoredOptions = fixture.SettingsStore.Load();
+        Assert.Equal("BackupNode", restoredOptions.NodeName);
+        Assert.Equal(7155, restoredOptions.ListenPort);
+        Assert.True(restoredOptions.AutoRemuxRecordingToMp4);
+        Assert.Equal(existingRecordingsDir, fixture.RecordingOutputSettings.CurrentRuntimeDirectory);
+        Assert.Equal(NovaGuiMode.Classic, fixture.AppearanceSettings.ConfiguredMode);
+
+        Assert.Equal(2, fixture.ApplicationState.YellowPages.Definitions.Count);
+        Assert.Single(fixture.ApplicationState.Favorites.Snapshot);
+        Assert.Equal("FavChannel", fixture.ApplicationState.Favorites.Snapshot[0].Name);
+        Assert.Single(fixture.ApplicationState.NgChannels.Snapshot);
+        Assert.Equal("NgChannel", fixture.ApplicationState.NgChannels.Snapshot[0].Name);
+        Assert.Single(fixture.ApplicationState.ChannelFilters.Snapshot);
+        Assert.Equal("Favorite Filter", fixture.ApplicationState.ChannelFilters.Snapshot[0].Name);
+
+        Assert.NotNull(restoreResult.RestoredRecordingRulesSnapshot);
+        Assert.Single(restoreResult.RestoredRecordingRulesSnapshot.Rules!.Rules);
+        Assert.Equal("Auto Rule", restoreResult.RestoredRecordingRulesSnapshot.Rules!.Rules[0].Name);
+
+        Assert.Equal(existingSound, fixture.ApplicationState.Notifications.Current.CustomSoundFilePath);
+        Assert.Equal(existingPlayer, fixture.ApplicationState.Playback.Preferences.PcrPlayerExecutablePath);
+        Assert.Equal(7156, fixture.ApplicationState.Connection.Saved.ListenPort);
+        Assert.Equal("MyBroadcast", fixture.PublishingSettings.Saved.Values.ChannelName);
+        Assert.Equal(LibMpvLoudnessNormalizationMode.Standard, fixture.WindowStateStore.Current.LoudnessNormalization);
+        Assert.True(fixture.WindowStateStore.Current.TryGetChannelVolume("FavChannel", out var favVol));
+        Assert.Equal(42, favVol);
+
+        // 自動退避 ZIP 自体も有効なバックアップとして読み取れること
+        var autoInspect = await NovaBackupService.InspectAsync(restoreResult.DetailPath);
+        Assert.True(autoInspect.Succeeded);
+        Assert.Equal(0, autoInspect.Inspection!.Summary.FavoriteCount);
+    }
+
+    [Fact]
+    public async Task RestoreClearsDomainsOmittedFromPartialManifestAndWarnsOnMissingPaths()
+    {
+        await using var fixture = await TestFixture.CreateAsync();
+
+        _ = fixture.ApplicationState.Favorites.AddOrUpdate(
+            CreateSampleChannel("ExistingFav", "33333333333333333333333333333333"));
+
+        var partialZipPath = Path.Combine(fixture.Root, "partial.zip");
+        var manifest = new NovaBackupManifest(
+            NovaBackupArchive.CurrentFormatVersion,
+            "v0.3.3",
+            DateTimeOffset.UtcNow,
+            [NovaBackupArchive.SettingsEntryName]);
+        var options = new NovaOptions
+        {
+            RecordingOutputDirectory = Path.Combine(fixture.Root, "non-existent-dir"),
+        };
+
+        using (var archive = ZipFile.Open(partialZipPath, ZipArchiveMode.Create))
+        {
+            WriteZipJson(archive, NovaBackupArchive.ManifestEntryName, manifest);
+            WriteZipJson(archive, NovaBackupArchive.SettingsEntryName, options);
+        }
+
+        var result = await fixture.Service.RestoreAsync(partialZipPath);
+        Assert.True(result.Succeeded, result.Message);
+        Assert.Empty(fixture.ApplicationState.Favorites.Snapshot);
+        Assert.NotNull(result.Warnings);
+        Assert.Contains(result.Warnings, w => w.Contains("録画保存先フォルダーが見つかりません", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task RestoreRejectsCorruptedAndUnsafeArchivesWithoutMutatingState()
+    {
+        await using var fixture = await TestFixture.CreateAsync();
+        _ = fixture.ApplicationState.Favorites.AddOrUpdate(
+            CreateSampleChannel("KeepMe", "44444444444444444444444444444444"));
+
+        // 1. 非 ZIP ファイル
+        var invalidFile = Path.Combine(fixture.Root, "not-a-zip.zip");
+        await File.WriteAllTextAsync(invalidFile, "not a zip");
+        Assert.False((await fixture.Service.RestoreAsync(invalidFile)).Succeeded);
+
+        // 2. manifest.json 欠落
+        var noManifestZip = Path.Combine(fixture.Root, "no-manifest.zip");
+        using (var archive = ZipFile.Open(noManifestZip, ZipArchiveMode.Create))
+        {
+            WriteZipJson(archive, NovaBackupArchive.SettingsEntryName, new NovaOptions());
+        }
+        Assert.False((await fixture.Service.RestoreAsync(noManifestZip)).Succeeded);
+
+        // 3. FormatVersion 不正
+        var badVersionZip = Path.Combine(fixture.Root, "bad-version.zip");
+        using (var archive = ZipFile.Open(badVersionZip, ZipArchiveMode.Create))
+        {
+            WriteZipJson(archive, NovaBackupArchive.ManifestEntryName, new NovaBackupManifest(99, "v9.9", DateTimeOffset.UtcNow, []));
+        }
+        Assert.False((await fixture.Service.RestoreAsync(badVersionZip)).Succeeded);
+
+        // 4. Zip Slip
+        var zipSlipPath = Path.Combine(fixture.Root, "zip-slip.zip");
+        using (var archive = ZipFile.Open(zipSlipPath, ZipArchiveMode.Create))
+        {
+            WriteZipText(archive, "../evil.json", "{}");
+        }
+        Assert.False((await fixture.Service.RestoreAsync(zipSlipPath)).Succeeded);
+
+        // 5. ホワイトリスト外エントリ
+        var extraEntryZip = Path.Combine(fixture.Root, "extra.zip");
+        using (var archive = ZipFile.Open(extraEntryZip, ZipArchiveMode.Create))
+        {
+            WriteZipJson(archive, NovaBackupArchive.ManifestEntryName, new NovaBackupManifest(1, "v0.3.3", DateTimeOffset.UtcNow, []));
+            WriteZipText(archive, "publishing-bcid.txt", "evil");
+        }
+        Assert.False((await fixture.Service.RestoreAsync(extraEntryZip)).Succeeded);
+
+        // 6. 単一エントリサイズ上限超過 (> 4 MiB)
+        var bombZip = Path.Combine(fixture.Root, "bomb.zip");
+        using (var archive = ZipFile.Open(bombZip, ZipArchiveMode.Create))
+        {
+            WriteZipJson(archive, NovaBackupArchive.ManifestEntryName, new NovaBackupManifest(1, "v0.3.3", DateTimeOffset.UtcNow, [NovaBackupArchive.SettingsEntryName]));
+            var entry = archive.CreateEntry(NovaBackupArchive.SettingsEntryName);
+            await using var s = entry.Open();
+            var large = new byte[NovaBackupArchive.MaximumSingleEntryBytes + 1024];
+            Array.Fill(large, (byte)' ');
+            await s.WriteAsync(large);
+        }
+        Assert.False((await fixture.Service.RestoreAsync(bombZip)).Succeeded);
+
+        // 7. スキーマ不正 (ポート 0)
+        var invalidConnectionZip = Path.Combine(fixture.Root, "bad-connection.zip");
+        using (var archive = ZipFile.Open(invalidConnectionZip, ZipArchiveMode.Create))
+        {
+            WriteZipJson(archive, NovaBackupArchive.ManifestEntryName, new NovaBackupManifest(1, "v0.3.3", DateTimeOffset.UtcNow, [NovaBackupArchive.ConnectionEntryName]));
+            WriteZipText(archive, NovaBackupArchive.ConnectionEntryName, """{"SchemaVersion":1,"ListenPort":0}""");
+        }
+        Assert.False((await fixture.Service.RestoreAsync(invalidConnectionZip)).Succeeded);
+
+        // お気に入りが一切汚れていないこと
+        Assert.Single(fixture.ApplicationState.Favorites.Snapshot);
+        Assert.Equal("KeepMe", fixture.ApplicationState.Favorites.Snapshot[0].Name);
+    }
+
+    [Fact]
+    public async Task RestoreWithNoRestartRequiredChangesReturnsEmptyRestartItems()
+    {
+        await using var fixture = await TestFixture.CreateAsync();
+        _ = fixture.ApplicationState.Favorites.AddOrUpdate(
+            CreateSampleChannel("SameModeFav", "55555555555555555555555555555555"));
+
+        var zipPath = Path.Combine(fixture.Root, "no-restart.zip");
+        var export = await fixture.Service.ExportAsync(zipPath);
+        Assert.True(export.Succeeded, export.Message);
+
+        Assert.True(fixture.ApplicationState.Favorites.ReplaceAll([]));
+
+        var restore = await fixture.Service.RestoreAsync(zipPath);
+        Assert.True(restore.Succeeded, restore.Message);
+        Assert.NotNull(restore.RestartRequiredItems);
+        Assert.Empty(restore.RestartRequiredItems);
+        Assert.Single(fixture.ApplicationState.Favorites.Snapshot);
+    }
+
+    [Fact]
+    public async Task RestoreRollsBackPreviousStateWhenMidApplyFails()
+    {
+        await using var fixture = await TestFixture.CreateAsync();
+        await fixture.SettingsStore.SaveAsync(new NovaOptions { NodeName = "OriginalNode" });
+        _ = fixture.ApplicationState.Favorites.AddOrUpdate(
+            CreateSampleChannel("OriginalFav", "66666666666666666666666666666666"));
+
+        var zipPath = Path.Combine(fixture.Root, "rollback-source.zip");
+        await using (var otherFixture = await TestFixture.CreateAsync())
+        {
+            await otherFixture.SettingsStore.SaveAsync(new NovaOptions { NodeName = "ShouldRollback" });
+            _ = otherFixture.ApplicationState.Favorites.AddOrUpdate(
+                CreateSampleChannel("NewFav", "77777777777777777777777777777777"));
+            var exported = await otherFixture.Service.ExportAsync(zipPath);
+            Assert.True(exported.Succeeded, exported.Message);
+        }
+
+        var failingPublishingStore = new FailingOnFirstSavePublishingStore();
+        var failingService = new NovaBackupService(
+            fixture.SettingsStore,
+            fixture.ApplicationState,
+            fixture.WindowStateStore,
+            fixture.PublishingSettings,
+            failingPublishingStore,
+            fixture.RecordingOutputSettings,
+            fixture.AppearanceSettings,
+            fixture.AutoBackupDirectory);
+
+        var result = await failingService.RestoreAsync(zipPath);
+        Assert.False(result.Succeeded);
+        Assert.Contains("ロールバック", result.Message, StringComparison.Ordinal);
+        Assert.NotNull(result.DetailPath);
+        Assert.True(File.Exists(result.DetailPath));
+
+        // 直前の状態へロールバックされていること
+        Assert.Single(fixture.ApplicationState.Favorites.Snapshot);
+        Assert.Equal("OriginalFav", fixture.ApplicationState.Favorites.Snapshot[0].Name);
+        Assert.NotEqual("ShouldRollback", fixture.SettingsStore.Load().NodeName);
+    }
+
+    private sealed class FailingOnFirstSavePublishingStore : IPublishingPreferencesStore
+    {
+        private int _saveAttempts;
+
+        public ValueTask<PublishingSettingsSnapshot> LoadAsync(CancellationToken cancellationToken = default) =>
+            ValueTask.FromResult(PublishingSettingsSnapshot.Default);
+
+        public ValueTask SaveAsync(PublishingSettingsSnapshot snapshot, CancellationToken cancellationToken = default)
+        {
+            if (Interlocked.Increment(ref _saveAttempts) == 1)
+            {
+                throw new IOException("Simulated failure during restore.");
+            }
+
+            return ValueTask.CompletedTask;
+        }
+    }
+
+    private static void WriteZipJson<T>(ZipArchive archive, string entryName, T value)
+    {
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(value);
+        var entry = archive.CreateEntry(entryName);
+        using var stream = entry.Open();
+        stream.Write(bytes);
+    }
+
+    private static void WriteZipText(ZipArchive archive, string entryName, string content)
+    {
+        var bytes = Encoding.UTF8.GetBytes(content);
+        var entry = archive.CreateEntry(entryName);
+        using var stream = entry.Open();
+        stream.Write(bytes);
+    }
+}

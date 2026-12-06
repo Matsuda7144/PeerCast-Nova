@@ -270,6 +270,35 @@ internal sealed class GenesisNgChannelCollection
         return GenesisNgChannelProjection.Create(Snapshot, currentChannels);
     }
 
+    internal bool ReplaceAll(IReadOnlyList<GenesisNgChannel> ngChannels)
+    {
+        ArgumentNullException.ThrowIfNull(ngChannels);
+        var next = new List<GenesisNgChannel>(ngChannels.Count);
+        var seenKeys = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var ng in ngChannels)
+        {
+            ArgumentNullException.ThrowIfNull(ng);
+            if (!seenKeys.Add(ng.StableKey))
+            {
+                throw new ArgumentException("NG channel identities must be unique.", nameof(ngChannels));
+            }
+
+            next.Add(ng);
+        }
+
+        lock (_sync)
+        {
+            if (!TryPersistExplicitMutation(next))
+            {
+                return false;
+            }
+
+            _ngChannels.Clear();
+            _ngChannels.AddRange(next);
+            return true;
+        }
+    }
+
     private bool TryPersistExplicitMutation(IReadOnlyList<GenesisNgChannel> ngChannels)
     {
         if (_persistExplicitMutation is null)

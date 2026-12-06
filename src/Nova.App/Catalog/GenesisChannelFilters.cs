@@ -734,6 +734,41 @@ internal sealed class GenesisChannelFilterCollection
         }
     }
 
+    internal bool ReplaceAll(IReadOnlyList<GenesisChannelFilterRule> rules)
+    {
+        ArgumentNullException.ThrowIfNull(rules);
+        var next = new List<GenesisChannelFilterRule>(rules.Count);
+        var seenIds = new HashSet<Guid>();
+        foreach (var rule in rules)
+        {
+            ArgumentNullException.ThrowIfNull(rule);
+            var (normalized, errorMessage) = GenesisChannelFilterValidator.Validate(rule);
+            if (normalized is null)
+            {
+                throw new ArgumentException(errorMessage ?? "Invalid channel filter rule.", nameof(rules));
+            }
+
+            if (!seenIds.Add(normalized.Id))
+            {
+                throw new ArgumentException("Channel filter rule ids must be unique.", nameof(rules));
+            }
+
+            next.Add(normalized);
+        }
+
+        lock (_sync)
+        {
+            if (!TryPersistExplicitMutation(next))
+            {
+                return false;
+            }
+
+            _filters.Clear();
+            _filters.AddRange(next);
+            return true;
+        }
+    }
+
     private int FindIndex(Guid id)
     {
         for (var i = 0; i < _filters.Count; i++)

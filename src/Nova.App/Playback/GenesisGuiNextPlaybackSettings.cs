@@ -140,6 +140,24 @@ internal sealed class GenesisGuiNextPlaybackSettings
         }
     }
 
+    internal GenesisGuiNextPlaybackSettingsUpdateResult Restore(GenesisGuiNextPlaybackPreferences preferences)
+    {
+        ArgumentNullException.ThrowIfNull(preferences);
+        var normalized = preferences with
+        {
+            PcrPlayerExecutablePath = NormalizePath(preferences.PcrPlayerExecutablePath),
+            LibMpvLibraryPath = NormalizePath(preferences.LibMpvLibraryPath),
+            PlayerMode = preferences.PlayerMode == GenesisPlaybackPlayerMode.Internal
+                ? GenesisPlaybackPlayerMode.Internal
+                : GenesisPlaybackPlayerMode.External,
+            ExternalPlayerArguments = NormalizeArguments(preferences.ExternalPlayerArguments),
+        };
+        lock (_gate)
+        {
+            return Persist(normalized);
+        }
+    }
+
     private GenesisGuiNextPlaybackSettingsUpdateResult Persist(GenesisGuiNextPlaybackPreferences preferences)
     {
         if (preferences == _preferences)

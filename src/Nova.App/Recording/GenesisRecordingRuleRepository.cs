@@ -331,6 +331,143 @@ internal sealed class GenesisRecordingRuleRepository : IAsyncDisposable
         }
     }
 
+    internal async ValueTask<GenesisRecordingRuleRepositoryWriteResult> ForceReplaceAsync(
+        RecordingRuleSet proposedRules,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(proposedRules);
+
+        var operation = TryBeginOperation(cancellationToken);
+        if (operation is null)
+        {
+            return WriteResult(
+                GenesisRecordingRuleRepositoryWriteStatus.Cancelled,
+                null,
+                GenesisRecordingRuleRepositoryFailureKind.ShuttingDown);
+        }
+
+        using (operation)
+        {
+            byte[] proposedBytes;
+            try
+            {
+                proposedBytes = StrictUtf8.GetBytes(
+                    RecordingRuleJsonCodec.Serialize(proposedRules));
+            }
+            catch (EncoderFallbackException)
+            {
+                return WriteResult(
+                    GenesisRecordingRuleRepositoryWriteStatus.Invalid,
+                    null,
+                    GenesisRecordingRuleRepositoryFailureKind.Malformed);
+            }
+            catch (ArgumentException)
+            {
+                return WriteResult(
+                    GenesisRecordingRuleRepositoryWriteStatus.Invalid,
+                    null,
+                    GenesisRecordingRuleRepositoryFailureKind.Malformed);
+            }
+
+            if (proposedBytes.Length > RecordingRuleFileStore.MaximumFileByteCount)
+            {
+                return WriteResult(
+                    GenesisRecordingRuleRepositoryWriteStatus.Invalid,
+                    null,
+                    GenesisRecordingRuleRepositoryFailureKind.TooLarge);
+            }
+
+            try
+            {
+                await operationGate.WaitAsync(operation.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                return WriteResult(
+                    GenesisRecordingRuleRepositoryWriteStatus.Cancelled,
+                    null,
+                    GetCancellationFailureKind());
+            }
+
+            try
+            {
+                if (path is null)
+                {
+                    return WriteResult(
+                        GenesisRecordingRuleRepositoryWriteStatus.Unavailable,
+                        null,
+                        GenesisRecordingRuleRepositoryFailureKind.NoPath);
+                }
+
+                try
+                {
+                    checkAccess?.Invoke();
+                    await saveAsync(path, proposedRules, operation.Token)
+                        .ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    return WriteResult(
+                        GenesisRecordingRuleRepositoryWriteStatus.Cancelled,
+                        null,
+                        GetCancellationFailureKind());
+                }
+                catch (UnauthorizedAccessException)
+                {
+                    return WriteResult(
+                        GenesisRecordingRuleRepositoryWriteStatus.PersistenceFailed,
+                        null,
+                        GenesisRecordingRuleRepositoryFailureKind.Permission);
+                }
+                catch (SecurityException)
+                {
+                    return WriteResult(
+                        GenesisRecordingRuleRepositoryWriteStatus.PersistenceFailed,
+                        null,
+                        GenesisRecordingRuleRepositoryFailureKind.Permission);
+                }
+                catch (IOException)
+                {
+                    return WriteResult(
+                        GenesisRecordingRuleRepositoryWriteStatus.PersistenceFailed,
+                        null,
+                        GenesisRecordingRuleRepositoryFailureKind.Io);
+                }
+                catch (NotSupportedException)
+                {
+                    return WriteResult(
+                        GenesisRecordingRuleRepositoryWriteStatus.PersistenceFailed,
+                        null,
+                        GenesisRecordingRuleRepositoryFailureKind.Io);
+                }
+                catch (InvalidOperationException)
+                {
+                    return WriteResult(
+                        GenesisRecordingRuleRepositoryWriteStatus.Invalid,
+                        null,
+                        GenesisRecordingRuleRepositoryFailureKind.TooLarge);
+                }
+
+                var savedSnapshot = await LoadSnapshotCoreAsync(operation.Token).ConfigureAwait(false);
+                return WriteResult(
+                    GenesisRecordingRuleRepositoryWriteStatus.Applied,
+                    savedSnapshot,
+                    GenesisRecordingRuleRepositoryFailureKind.None);
+            }
+            catch (OperationCanceledException)
+            {
+                return WriteResult(
+                    GenesisRecordingRuleRepositoryWriteStatus.Cancelled,
+                    null,
+                    GetCancellationFailureKind());
+            }
+            finally
+            {
+                operationGate.Release();
+            }
+        }
+    }
+
     public ValueTask DisposeAsync()
     {
         var startDisposal = false;

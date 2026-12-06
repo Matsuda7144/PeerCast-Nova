@@ -55,6 +55,7 @@ internal sealed partial class GenesisIntegratedSettingsController
         _notifySoundBrowse,
         _notifySoundReset,
         _testSound,
+        .. BackupSettingsButtons,
         .. NetworkSettingsButtons,
     ];
 
@@ -79,7 +80,9 @@ internal sealed partial class GenesisIntegratedSettingsController
         ? _generalSettings?.IsError == true
         : PathCategory
             ? _pathSettings?.IsError == true
-            : NetworkCategory ? NetworkSettingsError : _notificationError;
+            : NetworkCategory
+                ? NetworkSettingsError
+                : BackupCategory ? _backupError : _notificationError;
 
     private void CreateSettingsCategories(nint instance)
     {
@@ -202,6 +205,7 @@ internal sealed partial class GenesisIntegratedSettingsController
         _notifySound = Check("通知音を有効にする", NotifySoundId);
         _pathSettings = new(_host.ViewModel.PlaybackSettings, _host.ViewModel.RecordingOutputSettings);
         CreateNetworkSettingsCategories(instance);
+        CreateBackupSettingsCategory(instance);
     }
 
     private void SelectSettingsCategory(GenesisIntegratedSettingsCategory category)
@@ -222,7 +226,8 @@ internal sealed partial class GenesisIntegratedSettingsController
         }
 
         if ((category == GenesisIntegratedSettingsCategory.Connection && _connectionPage is null) ||
-            (category == GenesisIntegratedSettingsCategory.YellowPages && _ypPage is null))
+            (category == GenesisIntegratedSettingsCategory.YellowPages && _ypPage is null) ||
+            (category == GenesisIntegratedSettingsCategory.Backup && _host.ViewModel.BackupService is null))
         {
             return;
         }
@@ -248,6 +253,11 @@ internal sealed partial class GenesisIntegratedSettingsController
         {
             _ypPage!.Open();
         }
+        else if (category == GenesisIntegratedSettingsCategory.Backup)
+        {
+            _backupError = false;
+            _backupMessage = "「ZIP にバックアップ…」または「ZIP から復元…」を選択してください。";
+        }
         else
         {
             _notificationError = false;
@@ -263,6 +273,7 @@ internal sealed partial class GenesisIntegratedSettingsController
             GenesisIntegratedSettingsCategory.Recording => _settingsPath,
             GenesisIntegratedSettingsCategory.Notifications => _notifyNew,
             GenesisIntegratedSettingsCategory.Connection or GenesisIntegratedSettingsCategory.YellowPages => NetworkInitialFocus,
+            GenesisIntegratedSettingsCategory.Backup => _backupExport,
             _ => _modernChoice,
         });
     }
@@ -271,6 +282,7 @@ internal sealed partial class GenesisIntegratedSettingsController
     {
         var general = _settingsCategory == GenesisIntegratedSettingsCategory.General;
         var notification = _settingsCategory == GenesisIntegratedSettingsCategory.Notifications;
+        var hidePersistenceFooter = notification || BackupCategory;
         void Show(nint control, bool visible) => _ = ShowWindow(control, visible ? ShowWindowShowNoActivate : ShowWindowHide);
         Show(_classicChoice, general);
         Show(_modernChoice, general);
@@ -280,10 +292,10 @@ internal sealed partial class GenesisIntegratedSettingsController
         Show(_openReleasePage, general);
         Show(_generalNotice, true); // YP タブで非表示にする共通テキストを他カテゴリでは復元する。
         Show(_generalStatus, true);
-        Show(_generalRuntime, !notification);
-        Show(_generalConfigured, !notification);
-        Show(_generalSave, !notification);
-        Show(_generalCancel, !notification);
+        Show(_generalRuntime, !hidePersistenceFooter);
+        Show(_generalConfigured, !hidePersistenceFooter);
+        Show(_generalSave, !hidePersistenceFooter);
+        Show(_generalCancel, !hidePersistenceFooter);
         var internalPlayback = PlaybackCategory && _pathSettings!.PlayerMode == GenesisPlaybackPlayerMode.Internal;
         var externalPlayback = PlaybackCategory && _pathSettings!.PlayerMode == GenesisPlaybackPlayerMode.External;
         var recordingCategory = _settingsCategory == GenesisIntegratedSettingsCategory.Recording;
@@ -314,6 +326,7 @@ internal sealed partial class GenesisIntegratedSettingsController
         }
 
         ShowNetworkSettingsCategory();
+        ShowBackupSettingsCategory();
         _ = EnableWindow(_playbackCategory, _pathSettings?.Available(GenesisIntegratedSettingsCategory.Playback) == true);
         _ = EnableWindow(_recordingCategory, _pathSettings?.Available(GenesisIntegratedSettingsCategory.Recording) == true);
         _ = EnableWindow(_notificationsCategory, _host.ViewModel.NotificationSettings is not null);
@@ -417,7 +430,7 @@ internal sealed partial class GenesisIntegratedSettingsController
 
     private bool ProcessSettingsCategoryCommand(int id, nint control)
     {
-        if (ProcessNetworkSettingsCommand(id, control))
+        if (ProcessNetworkSettingsCommand(id, control) || ProcessBackupSettingsCommand(id, control))
         {
             return true;
         }
@@ -596,6 +609,12 @@ internal sealed partial class GenesisIntegratedSettingsController
             return;
         }
 
+        if (BackupCategory)
+        {
+            RefreshBackupSettings();
+            return;
+        }
+
         if (PathCategory)
         {
             var page = _pathSettings!;
@@ -715,6 +734,7 @@ internal sealed partial class GenesisIntegratedSettingsController
         void MoveControl(nint control, GenesisGuiNextAppShellPlacement.WindowRectangle b) =>
             _ = MoveWindow(control, _host.Scale(b.Left), _host.Scale(b.Top), _host.Scale(b.Width), _host.Scale(b.Height), true);
         PlaceNetworkSettingsCategory(layout);
+        PlaceBackupSettingsCategory(layout);
         MoveControl(_playbackCategory, GenesisGuiNextSettingsLayout.PlaybackTab);
         MoveControl(_recordingCategory, GenesisGuiNextSettingsLayout.RecordingTab);
         MoveControl(_notificationsCategory, GenesisGuiNextSettingsLayout.NotificationsTab);

@@ -257,6 +257,10 @@ internal static partial class Win32NativeMethods
 
     [DllImport("comdlg32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool GetSaveFileNameW(ref GenesisGuiNextPlaybackSettingsWindow.OpenFileName openFileName);
+
+    [DllImport("comdlg32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
     internal static extern bool ChooseColorW(ref Win32ChooseColor chooseColor);
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
