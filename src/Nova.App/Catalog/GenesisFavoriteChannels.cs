@@ -299,6 +299,35 @@ internal sealed class GenesisFavoriteChannelCollection
         return GenesisFavoriteChannelProjection.Create(Snapshot, currentChannels);
     }
 
+    internal bool ReplaceAll(IReadOnlyList<GenesisFavoriteChannel> favorites)
+    {
+        ArgumentNullException.ThrowIfNull(favorites);
+        var next = new List<GenesisFavoriteChannel>(favorites.Count);
+        var seenKeys = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var favorite in favorites)
+        {
+            ArgumentNullException.ThrowIfNull(favorite);
+            if (!seenKeys.Add(favorite.StableKey))
+            {
+                throw new ArgumentException("Favorite channel identities must be unique.", nameof(favorites));
+            }
+
+            next.Add(favorite);
+        }
+
+        lock (_sync)
+        {
+            if (!TryPersistExplicitMutation(next))
+            {
+                return false;
+            }
+
+            _favorites.Clear();
+            _favorites.AddRange(next);
+            return true;
+        }
+    }
+
     private bool TryPersistExplicitMutation(
         IReadOnlyList<GenesisFavoriteChannel> favorites)
     {

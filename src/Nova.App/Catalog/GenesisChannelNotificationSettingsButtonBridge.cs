@@ -84,6 +84,8 @@ internal enum GenesisChannelNotificationSettingsCommand : uint
     Recording = 8,
     Connection = 9,
     Appearance = 10,
+    BackupExport = 11,
+    BackupRestore = 12,
 }
 
 internal static class GenesisChannelNotificationSettingsMenuInteraction
@@ -169,6 +171,31 @@ internal static class GenesisChannelNotificationSettingsMenuInteraction
         Func<CancellationToken, ValueTask>? showRecordingAsync,
         Func<CancellationToken, ValueTask>? showConnectionAsync,
         Func<CancellationToken, ValueTask>? showAppearanceAsync,
+        CancellationToken cancellationToken = default) =>
+        ApplyAsync(
+            settings,
+            command,
+            showYellowPagesAsync,
+            showNetworkRelayAsync,
+            showPlaybackAsync,
+            showRecordingAsync,
+            showConnectionAsync,
+            showAppearanceAsync,
+            exportBackupAsync: null,
+            restoreBackupAsync: null,
+            cancellationToken);
+
+    internal static ValueTask ApplyAsync(
+        GenesisChannelNotificationSettings settings,
+        GenesisChannelNotificationSettingsCommand command,
+        Func<CancellationToken, ValueTask>? showYellowPagesAsync,
+        Func<CancellationToken, ValueTask>? showNetworkRelayAsync,
+        Func<CancellationToken, ValueTask>? showPlaybackAsync,
+        Func<CancellationToken, ValueTask>? showRecordingAsync,
+        Func<CancellationToken, ValueTask>? showConnectionAsync,
+        Func<CancellationToken, ValueTask>? showAppearanceAsync,
+        Func<CancellationToken, ValueTask>? exportBackupAsync,
+        Func<CancellationToken, ValueTask>? restoreBackupAsync,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(settings);
@@ -177,6 +204,10 @@ internal static class GenesisChannelNotificationSettingsMenuInteraction
         var current = settings.Current;
         switch (command)
         {
+            case GenesisChannelNotificationSettingsCommand.BackupExport:
+                return exportBackupAsync is null ? ValueTask.CompletedTask : exportBackupAsync(cancellationToken);
+            case GenesisChannelNotificationSettingsCommand.BackupRestore:
+                return restoreBackupAsync is null ? ValueTask.CompletedTask : restoreBackupAsync(cancellationToken);
             case GenesisChannelNotificationSettingsCommand.Appearance:
                 return showAppearanceAsync is null ? ValueTask.CompletedTask : showAppearanceAsync(cancellationToken);
             case GenesisChannelNotificationSettingsCommand.Connection:
@@ -223,18 +254,28 @@ internal sealed class GenesisChannelNotificationSettingsButtonPlacement
     private readonly nint _owner;
     private readonly nint _sourceEdit;
     private readonly GenesisAppearanceSettings? _appearance;
+    private readonly NovaBackupService? _backupService;
+    private readonly Action<NovaBackupOperationResult>? _onBackupRestored;
 
     private GenesisChannelNotificationSettingsButtonPlacement(
         nint owner,
-        nint sourceEdit, GenesisAppearanceSettings? appearance)
+        nint sourceEdit,
+        GenesisAppearanceSettings? appearance,
+        NovaBackupService? backupService,
+        Action<NovaBackupOperationResult>? onBackupRestored)
     {
         _owner = owner;
         _sourceEdit = sourceEdit;
         _appearance = appearance;
+        _backupService = backupService;
+        _onBackupRestored = onBackupRestored;
     }
 
     public static GenesisChannelNotificationSettingsButtonPlacement? Capture(
-        long windowToken, GenesisAppearanceSettings? appearance = null)
+        long windowToken,
+        GenesisAppearanceSettings? appearance = null,
+        NovaBackupService? backupService = null,
+        Action<NovaBackupOperationResult>? onBackupRestored = null)
     {
         if (windowToken == 0)
         {
@@ -245,7 +286,12 @@ internal sealed class GenesisChannelNotificationSettingsButtonPlacement
         var sourceEdit = GenesisMainWindowControlRegistry.ResolveSourceEdit(owner);
         var placement = sourceEdit == 0
             ? null
-            : new GenesisChannelNotificationSettingsButtonPlacement(owner, sourceEdit, appearance);
+            : new GenesisChannelNotificationSettingsButtonPlacement(
+                owner,
+                sourceEdit,
+                appearance,
+                backupService,
+                onBackupRestored);
         SystemGenesisGuiNextSettingsSurfaceFeedback.ReportIfUnavailable(
             owner,
             placement is not null);
@@ -389,6 +435,10 @@ internal sealed class GenesisChannelNotificationSettingsButtonPlacement
             playbackHost is null ? null : playbackHost.ShowAsync;
         Func<CancellationToken, ValueTask>? showConnectionAsync =
             connectionHost is null ? null : connectionHost.ShowAsync;
+        Func<CancellationToken, ValueTask>? exportBackupAsync =
+            _backupService is null ? null : ct => ExecuteBackupExportAsync(_owner, _backupService, ct);
+        Func<CancellationToken, ValueTask>? restoreBackupAsync =
+            _backupService is null ? null : ct => ExecuteBackupRestoreAsync(_owner, _backupService, _onBackupRestored, ct);
         var bridge = GenesisChannelNotificationSettingsButtonBridge.TryCreate(
             _owner,
             parent,
@@ -404,7 +454,9 @@ internal sealed class GenesisChannelNotificationSettingsButtonPlacement
             showYellowPagesAsync,
             showNetworkRelayAsync,
             showPlaybackAsync,
-            showButton, showRecordingAsync, showConnectionAsync, appearanceHost is null ? null : appearanceHost.ShowAsync);
+            showButton, showRecordingAsync, showConnectionAsync, appearanceHost is null ? null : appearanceHost.ShowAsync,
+            exportBackupAsync,
+            restoreBackupAsync);
         if (bridge is null)
         {
             _ = RestoreSourceEdit(sourceRectangle);
@@ -440,6 +492,79 @@ internal sealed class GenesisChannelNotificationSettingsButtonPlacement
         int Top,
         int Right,
         int Bottom);
+
+    private static async ValueTask ExecuteBackupExportAsync(
+        nint owner,
+        NovaBackupService backupService,
+        CancellationToken cancellationToken)
+    {
+        var selected = NovaBackupFileDialog.BrowseForExportZip(owner);
+        if (selected.SelectedPath is null)
+        {
+            if (selected.Failed)
+            {
+                NovaBackupFileDialog.ShowResultDialog(
+                    owner,
+                    "設定のバックアップ",
+                    new(false, "保存先ファイルを選択できませんでした。"));
+            }
+
+            return;
+        }
+
+        var result = await Task.Run(
+            () => backupService.ExportAsync(selected.SelectedPath, cancellationToken).AsTask(),
+            cancellationToken).ConfigureAwait(false);
+        NovaBackupFileDialog.ShowResultDialog(owner, "設定のバックアップ", result);
+    }
+
+    private static async ValueTask ExecuteBackupRestoreAsync(
+        nint owner,
+        NovaBackupService backupService,
+        Action<NovaBackupOperationResult>? onBackupRestored,
+        CancellationToken cancellationToken)
+    {
+        var selected = NovaBackupFileDialog.BrowseForImportZip(owner);
+        if (selected.SelectedPath is null)
+        {
+            if (selected.Failed)
+            {
+                NovaBackupFileDialog.ShowResultDialog(
+                    owner,
+                    "バックアップから復元",
+                    new(false, "復元元ファイルを選択できませんでした。"));
+            }
+
+            return;
+        }
+
+        var inspected = await Task.Run(
+            () => NovaBackupService.InspectAsync(selected.SelectedPath, cancellationToken).AsTask(),
+            cancellationToken).ConfigureAwait(false);
+        if (!inspected.Succeeded || inspected.Inspection is null)
+        {
+            NovaBackupFileDialog.ShowResultDialog(
+                owner,
+                "バックアップから復元",
+                new(false, inspected.Message));
+            return;
+        }
+
+        if (!NovaBackupFileDialog.ConfirmRestore(owner, inspected.Inspection))
+        {
+            return;
+        }
+
+        var result = await Task.Run(
+            () => backupService.RestoreAsync(selected.SelectedPath, cancellationToken).AsTask(),
+            cancellationToken).ConfigureAwait(false);
+        if (result.Succeeded)
+        {
+            onBackupRestored?.Invoke(result);
+        }
+
+        NovaBackupFileDialog.ShowResultDialog(owner, "バックアップから復元", result);
+    }
 
     private sealed class SettingsLifetime : IAsyncDisposable
     {
@@ -574,7 +699,9 @@ internal sealed class GenesisChannelNotificationSettingsButtonBridge : IAsyncDis
         bool showButton = true,
         Func<CancellationToken, ValueTask>? showRecordingAsync = null,
         Func<CancellationToken, ValueTask>? showConnectionAsync = null,
-        Func<CancellationToken, ValueTask>? showAppearanceAsync = null)
+        Func<CancellationToken, ValueTask>? showAppearanceAsync = null,
+        Func<CancellationToken, ValueTask>? exportBackupAsync = null,
+        Func<CancellationToken, ValueTask>? restoreBackupAsync = null)
     {
         ArgumentNullException.ThrowIfNull(settings);
         var instance = GetModuleHandleW(null);
@@ -646,7 +773,8 @@ internal sealed class GenesisChannelNotificationSettingsButtonBridge : IAsyncDis
                     settings,
                     showYellowPagesAsync,
                     showNetworkRelayAsync,
-                    showPlaybackAsync, showRecordingAsync, showConnectionAsync, showAppearanceAsync)))
+                    showPlaybackAsync, showRecordingAsync, showConnectionAsync, showAppearanceAsync,
+                    exportBackupAsync, restoreBackupAsync)))
         {
             _ = DestroyWindow(container);
             _ = UnregisterClassW(className, instance);
@@ -723,6 +851,8 @@ internal sealed class GenesisChannelNotificationSettingsButtonBridge : IAsyncDis
         private readonly Func<CancellationToken, ValueTask>? _showRecordingAsync;
         private readonly Func<CancellationToken, ValueTask>? _showConnectionAsync;
         private readonly Func<CancellationToken, ValueTask>? _showAppearanceAsync;
+        private readonly Func<CancellationToken, ValueTask>? _exportBackupAsync;
+        private readonly Func<CancellationToken, ValueTask>? _restoreBackupAsync;
 
         public SettingsState(
             nint owner,
@@ -733,7 +863,9 @@ internal sealed class GenesisChannelNotificationSettingsButtonBridge : IAsyncDis
             Func<CancellationToken, ValueTask>? showPlaybackAsync,
             Func<CancellationToken, ValueTask>? showRecordingAsync,
             Func<CancellationToken, ValueTask>? showConnectionAsync,
-            Func<CancellationToken, ValueTask>? showAppearanceAsync)
+            Func<CancellationToken, ValueTask>? showAppearanceAsync,
+            Func<CancellationToken, ValueTask>? exportBackupAsync,
+            Func<CancellationToken, ValueTask>? restoreBackupAsync)
         {
             _owner = owner;
             _button = button;
@@ -744,6 +876,8 @@ internal sealed class GenesisChannelNotificationSettingsButtonBridge : IAsyncDis
             _showRecordingAsync = showRecordingAsync;
             _showConnectionAsync = showConnectionAsync;
             _showAppearanceAsync = showAppearanceAsync;
+            _exportBackupAsync = exportBackupAsync;
+            _restoreBackupAsync = restoreBackupAsync;
         }
 
         public nint Owner => _owner;
@@ -874,6 +1008,32 @@ internal sealed class GenesisChannelNotificationSettingsButtonBridge : IAsyncDis
                 if (_showAppearanceAsync is not null &&
                     !AppendSetting(menu, GenesisChannelNotificationSettingsCommand.Appearance, "外観設定...", false)) return null;
 
+                if ((_exportBackupAsync is not null || _restoreBackupAsync is not null) &&
+                    !AppendMenuW(menu, MenuFlagSeparator, 0, null))
+                {
+                    return null;
+                }
+
+                if (_exportBackupAsync is not null &&
+                    !AppendSetting(
+                        menu,
+                        GenesisChannelNotificationSettingsCommand.BackupExport,
+                        "設定をバックアップ (ZIP)...",
+                        isChecked: false))
+                {
+                    return null;
+                }
+
+                if (_restoreBackupAsync is not null &&
+                    !AppendSetting(
+                        menu,
+                        GenesisChannelNotificationSettingsCommand.BackupRestore,
+                        "バックアップから復元 (ZIP)...",
+                        isChecked: false))
+                {
+                    return null;
+                }
+
                 _ = SetForegroundWindow(_owner);
                 var selected = TrackPopupMenu(
                     menu,
@@ -914,7 +1074,8 @@ internal sealed class GenesisChannelNotificationSettingsButtonBridge : IAsyncDis
                         _showYellowPagesAsync,
                         _showNetworkRelayAsync,
                         _showPlaybackAsync, showRecordingAsync: _showRecordingAsync,
-                        showConnectionAsync: _showConnectionAsync, showAppearanceAsync: _showAppearanceAsync)
+                        showConnectionAsync: _showConnectionAsync, showAppearanceAsync: _showAppearanceAsync,
+                        exportBackupAsync: _exportBackupAsync, restoreBackupAsync: _restoreBackupAsync)
                     .ConfigureAwait(false);
             }
             catch

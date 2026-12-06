@@ -34,6 +34,19 @@ internal sealed class GenesisAppearanceSettings
 
     internal void ApplyPendingRuntimeMode() => _currentRuntimeMode = ConfiguredMode;
 
+    internal void ReloadConfiguredModeFromStore()
+    {
+        try
+        {
+            ConfiguredMode = Normalize(_store.Load().GuiMode);
+            Error = null;
+        }
+        catch (Exception exception) when (IsSettingsFailure(exception))
+        {
+            Error = "設定を読み込めませんでした。設定ファイルを確認してください。";
+        }
+    }
+
     internal bool Save(NovaGuiMode mode)
     {
         if (!Enum.IsDefined(mode)) return false;

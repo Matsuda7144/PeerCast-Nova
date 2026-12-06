@@ -4,9 +4,10 @@ internal readonly record struct GenesisGuiNextSettingsLayout(int Width, int Heig
 {
     private static GenesisGuiNextAppShellPlacement.WindowRectangle Box(int x, int y, int w, int h) => new(x, y, x + w, y + h);
     internal GenesisGuiNextAppShellPlacement.WindowRectangle Title => Box(16, 12, Width - 32, 28);
-    internal static GenesisGuiNextAppShellPlacement.WindowRectangle General => Box(16, 54, 108, 30);
-    internal static GenesisGuiNextAppShellPlacement.WindowRectangle ConnectionTab => Box(516, 54, 72, 30);
-    internal static GenesisGuiNextAppShellPlacement.WindowRectangle YellowPagesTab => Box(596, 54, 56, 30);
+    internal static GenesisGuiNextAppShellPlacement.WindowRectangle General => Box(16, 54, 72, 30);
+    internal static GenesisGuiNextAppShellPlacement.WindowRectangle ConnectionTab => Box(376, 54, 72, 30);
+    internal static GenesisGuiNextAppShellPlacement.WindowRectangle YellowPagesTab => Box(454, 54, 56, 30);
+    internal static GenesisGuiNextAppShellPlacement.WindowRectangle BackupTab => Box(516, 54, 116, 30);
     internal GenesisGuiNextAppShellPlacement.WindowRectangle Legacy => Box(Width - 224, 54, 208, 30);
     internal GenesisGuiNextAppShellPlacement.WindowRectangle Card => Box(16, 100, Width - 32, Height - 164);
     internal GenesisGuiNextAppShellPlacement.WindowRectangle CardTitle => Box(32, 116, Width - 64, 24);
@@ -23,9 +24,9 @@ internal readonly record struct GenesisGuiNextSettingsLayout(int Width, int Heig
     internal GenesisGuiNextAppShellPlacement.WindowRectangle Back => Box(16, Height - 44, 108, 30);
     internal GenesisGuiNextAppShellPlacement.WindowRectangle Cancel => Box(Width - 240, Height - 44, 108, 30);
     internal GenesisGuiNextAppShellPlacement.WindowRectangle Save => Box(Width - 124, Height - 44, 108, 30);
-    internal static GenesisGuiNextAppShellPlacement.WindowRectangle PlaybackTab => Box(132, 54, 108, 30);
-    internal static GenesisGuiNextAppShellPlacement.WindowRectangle RecordingTab => Box(248, 54, 144, 30);
-    internal static GenesisGuiNextAppShellPlacement.WindowRectangle NotificationsTab => Box(400, 54, 108, 30);
+    internal static GenesisGuiNextAppShellPlacement.WindowRectangle PlaybackTab => Box(94, 54, 72, 30);
+    internal static GenesisGuiNextAppShellPlacement.WindowRectangle RecordingTab => Box(172, 54, 120, 30);
+    internal static GenesisGuiNextAppShellPlacement.WindowRectangle NotificationsTab => Box(298, 54, 72, 30);
     internal static GenesisGuiNextAppShellPlacement.WindowRectangle InternalPlayerChoice => Box(32, 150, 192, 30);
     internal static GenesisGuiNextAppShellPlacement.WindowRectangle ExternalPlayerChoice => Box(232, 150, 192, 30);
     internal GenesisGuiNextAppShellPlacement.WindowRectangle LowLatencyPlayback => Box(448, 152, Width - 480, 26);
@@ -57,4 +58,9 @@ internal readonly record struct GenesisGuiNextSettingsLayout(int Width, int Heig
     internal GenesisGuiNextAppShellPlacement.WindowRectangle NotificationSoundPath => Box(140, 266, Width - 276, 26);
     internal GenesisGuiNextAppShellPlacement.WindowRectangle NotificationSoundBrowse => Box(Width - 128, 266, 96, 26);
     internal GenesisGuiNextAppShellPlacement.WindowRectangle NotificationStatus => Box(32, 296, Width - 64, 20);
+    internal GenesisGuiNextAppShellPlacement.WindowRectangle BackupNotice => Box(32, 146, Width - 64, 50);
+    internal GenesisGuiNextAppShellPlacement.WindowRectangle BackupSummary => Box(32, 200, Width - 64, 34);
+    internal static GenesisGuiNextAppShellPlacement.WindowRectangle BackupExport => Box(32, 240, 204, 30);
+    internal static GenesisGuiNextAppShellPlacement.WindowRectangle BackupRestore => Box(248, 240, 204, 30);
+    internal GenesisGuiNextAppShellPlacement.WindowRectangle BackupStatus => Box(32, 276, Width - 64, Math.Max(34, Card.Bottom - 284));
 }

@@ -242,6 +242,12 @@ internal sealed partial class GenesisGuiNextTabsViewModel : INotifyPropertyChang
         OnPropertyChanged(nameof(RecordingRulesStatusText));
     }
 
+    internal void PublishRestoredRecordingRulesSnapshot(GenesisRecordingRuleRepositorySnapshot snapshot)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        PublishRecordingRulesSnapshot(snapshot, selectedId: null);
+    }
+
     // Consumed once by the existing native RuleId selection restoration boundary.
     public Guid? RecordingRuleSelectionAfterSave { get; private set; }
     public void ClearRecordingRuleSelectionAfterSave() => RecordingRuleSelectionAfterSave = null;
@@ -967,6 +973,8 @@ internal sealed partial class GenesisGuiNextTabsViewModel : INotifyPropertyChang
         RebuildNgChannels();
         RebuildVisibleChannelViews();
     }
+
+    internal void RefreshAfterBackupRestore() => RefreshFilterStateAndViews();
 
     private void RebuildFilterEvaluations()
     {

@@ -15,6 +15,8 @@ internal sealed class LibMpvPlaybackWindowStateStore
     private readonly string? _filePath;
     private LibMpvPlaybackWindowState _current;
 
+    internal string? FilePath => _filePath;
+
     public LibMpvPlaybackWindowStateStore(string? filePath = null)
     {
         _filePath = filePath;

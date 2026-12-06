@@ -77,6 +77,7 @@ internal sealed partial class GenesisIntegratedSettingsController
     [
         .. SettingsButtons,
         .. SettingsTexts,
+        .. BackupSettingsTexts,
         _settingsPath,
         _externalPlayerArgs,
         _timeshiftRetentionInput,
@@ -509,7 +510,7 @@ internal sealed partial class GenesisIntegratedSettingsController
 
     internal bool PaintText(nint control, uint message)
     {
-        if (!_host.IsModern || !(SettingsTexts.Contains(control) || NetworkSettingsTexts.Contains(control)))
+        if (!_host.IsModern || !(SettingsTexts.Contains(control) || NetworkSettingsTexts.Contains(control) || BackupSettingsTexts.Contains(control)))
         {
             return false;
         }
@@ -557,7 +558,7 @@ internal sealed partial class GenesisIntegratedSettingsController
                 color,
                 title ? _host.CardTitleFontHandle : _host.VisualFontHandle,
                 control,
-                control == _generalNotice || control == _generalStatus || control == _updateStatus || control == _natSettingsStatus || control == _connectionPortCheckStatus || ConnectionCategory && ConnectionBodyTexts.Contains(control)
+                control == _generalNotice || control == _generalStatus || control == _backupSummary || control == _updateStatus || control == _natSettingsStatus || control == _connectionPortCheckStatus || ConnectionCategory && ConnectionBodyTexts.Contains(control)
                     ? 0x0010u | 0x8000
                     : DrawTextSingleLine | DrawTextVerticalCenter | 0x8000);
             return true;
@@ -581,6 +582,7 @@ internal sealed partial class GenesisIntegratedSettingsController
             draw.ControlId == ConnectionCategoryId && _settingsCategory == GenesisIntegratedSettingsCategory.Connection ||
             draw.ControlId == YellowPagesCategoryId && _settingsCategory == GenesisIntegratedSettingsCategory.YellowPages ||
             draw.ControlId == NotificationsCategoryId && _settingsCategory == GenesisIntegratedSettingsCategory.Notifications ||
+            draw.ControlId == BackupCategoryId && _settingsCategory == GenesisIntegratedSettingsCategory.Backup ||
             draw.ControlId == ClassicChoiceId && _generalSettings?.Draft == NovaGuiMode.Classic ||
             draw.ControlId == ModernChoiceId && _generalSettings?.Draft == NovaGuiMode.Modern ||
             draw.ControlId == InternalPlayerChoiceId && PlaybackCategory && _pathSettings?.PlayerMode == GenesisPlaybackPlayerMode.Internal ||

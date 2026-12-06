@@ -210,6 +210,24 @@ public sealed class GenesisYellowPageConfiguration
         }
     }
 
+    internal bool ReplaceAll(IReadOnlyList<GenesisYellowPageDefinition> definitions)
+    {
+        ArgumentNullException.ThrowIfNull(definitions);
+        var validated = new GenesisYellowPageConfiguration(definitions).Definitions;
+        lock (_sync)
+        {
+            if (_persistSnapshot is not null && !_persistSnapshot(validated))
+            {
+                return false;
+            }
+
+            _definitions.Clear();
+            _definitions.AddRange(validated);
+            MarkChanged();
+            return true;
+        }
+    }
+
     private void MarkChanged() =>
         _revision = unchecked(_revision + 1);
 

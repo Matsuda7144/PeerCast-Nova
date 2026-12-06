@@ -77,6 +77,7 @@ internal sealed class SystemGenesisInteractiveMainWindowSurfaceTarget :
     private readonly IGenesisNetworkSettingsController _networkSettingsController;
     private readonly GenesisRecordingOutputDirectorySettings? _recordingSettings;
     private readonly GenesisAppearanceSettings? _appearanceSettings;
+    private readonly NovaBackupService? _backupService;
 
     internal SystemGenesisInteractiveMainWindowSurfaceTarget(
         IGenesisMainWindowSurfaceTarget surfaceTarget,
@@ -213,7 +214,8 @@ internal sealed class SystemGenesisInteractiveMainWindowSurfaceTarget :
             notificationSettingsPlacementFactory,
         IGenesisNetworkSettingsController networkSettingsController,
         GenesisRecordingOutputDirectorySettings? recordingSettings = null, bool ownsGuiNextState = true,
-        GenesisAppearanceSettings? appearanceSettings = null)
+        GenesisAppearanceSettings? appearanceSettings = null,
+        NovaBackupService? backupService = null)
     {
         ArgumentNullException.ThrowIfNull(surfaceTarget);
         ArgumentNullException.ThrowIfNull(bridgeFactory);
@@ -244,6 +246,7 @@ internal sealed class SystemGenesisInteractiveMainWindowSurfaceTarget :
         _networkSettingsController = networkSettingsController;
         _recordingSettings = recordingSettings;
         _appearanceSettings = appearanceSettings;
+        _backupService = backupService;
         _ownsGuiNextState = ownsGuiNextState;
     }
 
@@ -254,6 +257,7 @@ internal sealed class SystemGenesisInteractiveMainWindowSurfaceTarget :
     {
         ArgumentNullException.ThrowIfNull(viewModel);
         viewModel.AppearanceSettings = _appearanceSettings;
+        viewModel.BackupService = _backupService;
         var surfaceLifetime = await _surfaceTarget.OpenAsync(
             windowToken,
             viewModel,

@@ -159,6 +159,17 @@ internal sealed class GenesisGuiNextConnectionSettings : IAsyncDisposable
         Volatile.Write(ref _active, preferences);
     }
 
+    internal async ValueTask RestoreFromBackupAsync(
+        GenesisGuiNextConnectionPreferences preferences,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(preferences);
+        preferences.Validate();
+        await _store.SaveAsync(preferences, cancellationToken).ConfigureAwait(false);
+        Volatile.Write(ref _saved, preferences);
+        Volatile.Write(ref _loadFailed, 0);
+    }
+
     internal ValueTask<GenesisGuiNextConnectionSaveResult> SaveAsync(
         GenesisGuiNextConnectionInput input, CancellationToken cancellationToken = default) =>
         SaveAsync(input, expectedSaved: null, cancellationToken);

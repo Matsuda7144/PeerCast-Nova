@@ -81,6 +81,13 @@ internal sealed class GenesisChannelNotificationSettings
         return Update(current => current with { CustomSoundFilePath = normalized });
     }
 
+    internal GenesisChannelNotificationSettingsMutationResult Replace(
+        GenesisChannelNotificationPreferences preferences)
+    {
+        ArgumentNullException.ThrowIfNull(preferences);
+        return Update(_ => preferences);
+    }
+
     public async ValueTask TestSoundAsync(CancellationToken cancellationToken = default) =>
         _ = await TestSoundWithResultAsync(cancellationToken).ConfigureAwait(false);
 
@@ -353,6 +360,8 @@ internal sealed class GenesisGuiNextApplicationState : IAsyncDisposable
     public GenesisGuiNextRelayActivation RelayActivation { get; }
 
     public GenesisGuiNextTabsViewModel Tabs { get; }
+
+    internal GenesisRecordingRuleRepository RecordingRuleRepository => _recordingRuleRepository;
 
     internal GenesisGuiNextApplicationStateLoadFailure LoadFailures { get; }
 
