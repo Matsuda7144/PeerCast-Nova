@@ -35,6 +35,7 @@ internal sealed class NovaBackupService
     private readonly GenesisRecordingOutputDirectorySettings? _recordingOutputSettings;
     private readonly GenesisAppearanceSettings? _appearanceSettings;
     private readonly string _autoBackupDirectory;
+    private readonly INovaLogger _logger;
 
     internal NovaBackupService(
         NovaSettingsStore settingsStore,
@@ -44,7 +45,8 @@ internal sealed class NovaBackupService
         IPublishingPreferencesStore? publishingStore = null,
         GenesisRecordingOutputDirectorySettings? recordingOutputSettings = null,
         GenesisAppearanceSettings? appearanceSettings = null,
-        string? autoBackupDirectory = null)
+        string? autoBackupDirectory = null,
+        INovaLogger? logger = null)
     {
         ArgumentNullException.ThrowIfNull(settingsStore);
         ArgumentNullException.ThrowIfNull(applicationState);
@@ -59,6 +61,7 @@ internal sealed class NovaBackupService
         _autoBackupDirectory = string.IsNullOrWhiteSpace(autoBackupDirectory)
             ? Path.Combine(NovaAppDataPaths.GetPrimaryDataDirectory(), "backups")
             : Path.GetFullPath(autoBackupDirectory);
+        _logger = logger ?? FileNovaLogger.Default;
     }
 
     internal NovaBackupSummary GetCurrentSummary()
@@ -104,7 +107,7 @@ internal sealed class NovaBackupService
         }
         catch (Exception exception)
         {
-            FileNovaLogger.Default.Log(LogLevel.Warning, "Failed to export backup ZIP.", exception);
+            _logger.Log(LogLevel.Warning, "Failed to export backup ZIP.", exception);
             return new(false, $"バックアップに失敗しました: {exception.Message}");
         }
         finally
@@ -113,8 +116,14 @@ internal sealed class NovaBackupService
         }
     }
 
+    internal static ValueTask<NovaBackupInspectResult> InspectAsync(
+        string sourceZipPath,
+        CancellationToken cancellationToken = default) =>
+        InspectAsync(sourceZipPath, logger: null, cancellationToken);
+
     internal static async ValueTask<NovaBackupInspectResult> InspectAsync(
         string sourceZipPath,
+        INovaLogger? logger,
         CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(sourceZipPath))
@@ -138,7 +147,7 @@ internal sealed class NovaBackupService
         }
         catch (Exception exception) when (exception is IOException or InvalidDataException or JsonException or FormatException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
-            FileNovaLogger.Default.Log(LogLevel.Debug, $"Failed to inspect backup ZIP '{sourceZipPath}'.", exception);
+            (logger ?? FileNovaLogger.Default).Log(LogLevel.Debug, $"Failed to inspect backup ZIP '{sourceZipPath}'.", exception);
             return new(false, $"バックアップファイルを読み込めません: {exception.Message}");
         }
     }
@@ -171,7 +180,7 @@ internal sealed class NovaBackupService
             }
             catch (Exception exception)
             {
-                FileNovaLogger.Default.Log(LogLevel.Debug, $"Failed to validate backup ZIP '{sourceZipPath}' before restore.", exception);
+                _logger.Log(LogLevel.Debug, $"Failed to validate backup ZIP '{sourceZipPath}' before restore.", exception);
                 return new(false, $"バックアップファイルの検証に失敗しました。現在の設定は変更されていません。\r\n詳細: {exception.Message}");
             }
 
@@ -190,7 +199,7 @@ internal sealed class NovaBackupService
             }
             catch (Exception exception)
             {
-                FileNovaLogger.Default.Log(LogLevel.Warning, "Failed to create pre-restore automatic backup.", exception);
+                _logger.Log(LogLevel.Warning, "Failed to create pre-restore automatic backup.", exception);
                 return new(false, $"復元前の自動退避に失敗したため、復元を中止しました。\r\n詳細: {exception.Message}");
             }
 
@@ -214,7 +223,7 @@ internal sealed class NovaBackupService
             }
             catch (Exception exception)
             {
-                FileNovaLogger.Default.Log(LogLevel.Warning, "Failed while applying backup bundle; rolling back.", exception);
+                _logger.Log(LogLevel.Warning, "Failed while applying backup bundle; rolling back.", exception);
                 var rollbackSucceeded = await TryRollbackAsync(previousBundle, autoBackupPath).ConfigureAwait(false);
                 var rollbackNote = rollbackSucceeded
                     ? "直前の状態へロールバックしました。"
@@ -364,7 +373,7 @@ internal sealed class NovaBackupService
         }
         catch (Exception exception)
         {
-            FileNovaLogger.Default.Log(LogLevel.Warning, "Backup restore rollback failed.", exception);
+            _logger.Log(LogLevel.Warning, "Backup restore rollback failed.", exception);
             return false;
         }
     }

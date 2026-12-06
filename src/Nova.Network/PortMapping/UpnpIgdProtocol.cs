@@ -6,6 +6,7 @@ using System.Text;
 using System.Xml;
 using System.Xml.Linq;
 using PeerCast.Nova.Foundation.Logging;
+using PeerCast.Nova.Foundation.Net;
 
 namespace PeerCast.Nova.Network.PortMapping;
 
@@ -189,28 +190,29 @@ internal static class UpnpIgdProtocol
         if (!IsGatewayUrl(uri, network)) throw new HttpRequestException("Invalid gateway URL.");
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         budget.CancelAfter(TimeSpan.FromSeconds(2));
-        using var handler = new SocketsHttpHandler
-        {
-            AllowAutoRedirect = false,
-            UseProxy = false,
-            UseCookies = false,
-            MaxResponseHeadersLength = 16,
-            ConnectTimeout = TimeSpan.FromSeconds(1),
-            ConnectCallback = async (context, token) =>
+        using var client = NovaHttpClientFactory.Create(
+            timeout: Timeout.InfiniteTimeSpan,
+            configureHandler: handler =>
             {
-                if (context.DnsEndPoint.Host != uri.Host || context.DnsEndPoint.Port != uri.Port)
-                    throw new HttpRequestException("Gateway endpoint changed.");
-                var socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
-                try
+                handler.AllowAutoRedirect = false;
+                handler.UseProxy = false;
+                handler.UseCookies = false;
+                handler.MaxResponseHeadersLength = 16;
+                handler.ConnectTimeout = TimeSpan.FromSeconds(1);
+                handler.ConnectCallback = async (context, token) =>
                 {
-                    socket.Bind(new IPEndPoint(IPAddress.Parse(network.InternalAddress), 0));
-                    await socket.ConnectAsync(new IPEndPoint(IPAddress.Parse(network.Device.GatewayAddress), uri.Port), token).ConfigureAwait(false);
-                    return new NetworkStream(socket, ownsSocket: true);
-                }
-                catch { socket.Dispose(); throw; }
-            },
-        };
-        using var client = new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan };
+                    if (context.DnsEndPoint.Host != uri.Host || context.DnsEndPoint.Port != uri.Port)
+                        throw new HttpRequestException("Gateway endpoint changed.");
+                    var socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+                    try
+                    {
+                        socket.Bind(new IPEndPoint(IPAddress.Parse(network.InternalAddress), 0));
+                        await socket.ConnectAsync(new IPEndPoint(IPAddress.Parse(network.Device.GatewayAddress), uri.Port), token).ConfigureAwait(false);
+                        return new NetworkStream(socket, ownsSocket: true);
+                    }
+                    catch { socket.Dispose(); throw; }
+                };
+            });
         using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, budget.Token).ConfigureAwait(false);
         if (!response.IsSuccessStatusCode && !(allowSoapFault && response.StatusCode == HttpStatusCode.InternalServerError))
             throw new HttpRequestException("UPnP HTTP response rejected.");

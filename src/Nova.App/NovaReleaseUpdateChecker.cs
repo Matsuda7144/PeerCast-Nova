@@ -4,6 +4,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Reflection;
 using System.Text.Json;
+using PeerCast.Nova.Foundation.Net;
 
 namespace PeerCast.Nova.App;
 
@@ -200,14 +201,9 @@ internal sealed class NovaReleaseUpdateChecker : IDisposable
         Uri? apiUri = null,
         NovaSemanticVersion? currentVersion = null)
     {
-        var handler = httpMessageHandler ?? new SocketsHttpHandler
-        {
-            PooledConnectionLifetime = TimeSpan.FromMinutes(2),
-        };
-        _httpClient = new HttpClient(handler, disposeHandler: httpMessageHandler is null)
-        {
-            Timeout = RequestTimeout,
-        };
+        _httpClient = NovaHttpClientFactory.Create(
+            timeout: RequestTimeout,
+            handler: httpMessageHandler);
         _apiUri = apiUri ?? DefaultLatestReleaseApiUri;
         _currentVersion = currentVersion ?? GetCurrentVersion();
     }

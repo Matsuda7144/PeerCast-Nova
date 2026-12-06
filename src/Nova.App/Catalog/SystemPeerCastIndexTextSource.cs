@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Security;
 using System.Net.Sockets;
+using PeerCast.Nova.Foundation.Net;
 
 namespace PeerCast.Nova.App;
 
@@ -19,23 +20,19 @@ internal sealed class SystemPeerCastIndexTextSource : IPeerCastIndexDiagnosticTe
     internal SystemPeerCastIndexTextSource(
         RemoteCertificateValidationCallback? serverCertificateCustomValidationCallback)
     {
-        var handler = new SocketsHttpHandler
-        {
-            AllowAutoRedirect = false,
-            AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate | DecompressionMethods.Brotli,
-            ConnectTimeout = RequestTimeout,
-            PooledConnectionLifetime = TimeSpan.FromMinutes(2),
-            ConnectCallback = ConnectWithStageTrackingAsync,
-        };
-        if (serverCertificateCustomValidationCallback is not null)
-        {
-            handler.SslOptions.RemoteCertificateValidationCallback = serverCertificateCustomValidationCallback;
-        }
-
-        _httpClient = new HttpClient(handler, disposeHandler: true)
-        {
-            Timeout = Timeout.InfiniteTimeSpan,
-        };
+        _httpClient = NovaHttpClientFactory.Create(
+            timeout: Timeout.InfiniteTimeSpan,
+            configureHandler: handler =>
+            {
+                handler.AllowAutoRedirect = false;
+                handler.AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate | DecompressionMethods.Brotli;
+                handler.ConnectTimeout = RequestTimeout;
+                handler.ConnectCallback = ConnectWithStageTrackingAsync;
+                if (serverCertificateCustomValidationCallback is not null)
+                {
+                    handler.SslOptions.RemoteCertificateValidationCallback = serverCertificateCustomValidationCallback;
+                }
+            });
     }
 
     public void Dispose() => _httpClient.Dispose();

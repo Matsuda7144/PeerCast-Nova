@@ -38,8 +38,19 @@ jobs:
         with:
           dotnet-version: '10.0.x'
 
+      - name: Cache NuGet packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: ${{ runner.os }}-nuget-${{ hashFiles('Directory.Packages.props', 'global.json', '**/*.csproj') }}
+          restore-keys: |
+            ${{ runner.os }}-nuget-
+
       - name: Restore
         run: dotnet restore PeerCast-Nova.sln
+
+      - name: Format
+        run: dotnet format PeerCast-Nova.sln --verify-no-changes --no-restore
 
       - name: Build
         shell: bash
@@ -67,5 +78,27 @@ jobs:
           if-no-files-found: warn
           retention-days: 1
 
-      - name: Format
-        run: dotnet format PeerCast-Nova.sln --verify-no-changes --no-restore
+      - name: Test summary
+        if: always()
+        shell: pwsh
+        run: |
+          $trxFiles = Get-ChildItem -Recurse -Filter '*.trx' -ErrorAction SilentlyContinue
+          if (-not $trxFiles) {
+            exit 0
+          }
+          $rows = foreach ($file in ($trxFiles | Sort-Object FullName)) {
+            [xml]$xml = Get-Content -LiteralPath $file.FullName -Encoding UTF8
+            $counters = $xml.TestRun.ResultSummary.Counters
+            if ($null -eq $counters) { continue }
+            $project = $file.Directory.Parent.Name
+            "| $project | $($counters.total) | $($counters.passed) | $($counters.failed) | $($counters.notExecuted) |"
+          }
+          if ($rows -and $env:GITHUB_STEP_SUMMARY) {
+            @(
+              "### Test Summary (${{ matrix.runner }})"
+              ""
+              "| Project | Total | Passed | Failed | Skipped |"
+              "| --- | ---: | ---: | ---: | ---: |"
+              $rows
+            ) | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding UTF8
+          }

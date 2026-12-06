@@ -26,6 +26,23 @@ public static class PcpExternalReachabilityProbe
         Guid? broadcastId = null,
         TimeSpan? timeout = null,
         CancellationToken cancellationToken = default) =>
+        ProbeAsync(
+            trackerEndpoint,
+            listenPort,
+            sessionId,
+            broadcastId,
+            timeout,
+            logger: null,
+            cancellationToken);
+
+    public static Task<PcpExternalReachabilityProbeResult> ProbeAsync(
+        string trackerEndpoint,
+        int listenPort,
+        Guid? sessionId,
+        Guid? broadcastId,
+        TimeSpan? timeout,
+        INovaLogger? logger,
+        CancellationToken cancellationToken = default) =>
         ProbeInternalAsync(
             trackerEndpoint,
             listenPort,
@@ -33,6 +50,7 @@ public static class PcpExternalReachabilityProbe
             broadcastId,
             new PcpAnnounceProductionConnector(),
             timeout,
+            logger,
             cancellationToken);
 
     private static async Task<PcpExternalReachabilityProbeResult> ProbeInternalAsync(
@@ -42,6 +60,7 @@ public static class PcpExternalReachabilityProbe
         Guid? broadcastId,
         IPcpAnnounceConnector connector,
         TimeSpan? timeout,
+        INovaLogger? logger,
         CancellationToken cancellationToken)
     {
         if (!TryParseEndpoint(trackerEndpoint, out var parsed) || parsed is null)
@@ -64,6 +83,7 @@ public static class PcpExternalReachabilityProbe
             connector,
             static (host, token) => Dns.GetHostAddressesAsync(host, token),
             timeout ?? TimeSpan.FromSeconds(5),
+            logger,
             cancellationToken).ConfigureAwait(false);
     }
 
@@ -77,22 +97,56 @@ public static class PcpExternalReachabilityProbe
         Guid? sessionId = null,
         TimeSpan? timeout = null,
         CancellationToken cancellationToken = default) =>
+        ProbePortWithFallbackListenerAsync(
+            trackerEndpoint,
+            listenPort,
+            sessionId,
+            timeout,
+            logger: null,
+            cancellationToken);
+
+    public static Task<PcpExternalReachabilityProbeResult> ProbePortWithFallbackListenerAsync(
+        string trackerEndpoint,
+        int listenPort,
+        Guid? sessionId,
+        TimeSpan? timeout,
+        INovaLogger? logger,
+        CancellationToken cancellationToken = default) =>
         ProbePortWithFallbackListenerCoreAsync(
             trackerEndpoint,
             listenPort,
             new PcpAnnounceProductionConnector(),
             sessionId,
             timeout,
+            logger,
+            cancellationToken);
+
+    internal static Task<PcpExternalReachabilityProbeResult> ProbePortWithFallbackListenerCoreAsync(
+        string trackerEndpoint,
+        int listenPort,
+        IPcpAnnounceConnector connector,
+        Guid? sessionId = null,
+        TimeSpan? timeout = null,
+        CancellationToken cancellationToken = default) =>
+        ProbePortWithFallbackListenerCoreAsync(
+            trackerEndpoint,
+            listenPort,
+            connector,
+            sessionId,
+            timeout,
+            logger: null,
             cancellationToken);
 
     internal static async Task<PcpExternalReachabilityProbeResult> ProbePortWithFallbackListenerCoreAsync(
         string trackerEndpoint,
         int listenPort,
         IPcpAnnounceConnector connector,
-        Guid? sessionId = null,
-        TimeSpan? timeout = null,
+        Guid? sessionId,
+        TimeSpan? timeout,
+        INovaLogger? logger,
         CancellationToken cancellationToken = default)
     {
+        var effectiveLogger = logger ?? FileNovaLogger.Default;
         if (listenPort is < 1 or > 65535)
         {
             return new(false, null, null, "ポート番号が無効です。");
@@ -111,16 +165,16 @@ public static class PcpExternalReachabilityProbe
                 temporaryListener = new TcpListener(IPAddress.Any, listenPort);
                 temporaryListener.Start();
                 listenerStop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-                acceptLoop = AcceptTemporaryPingLoopAsync(temporaryListener, probeSessionId, listenerStop.Token);
+                acceptLoop = AcceptTemporaryPingLoopAsync(temporaryListener, probeSessionId, effectiveLogger, listenerStop.Token);
             }
             catch (SocketException exception)
             {
                 // 既に共有リスナー等で同じポートを待受中の場合は、一時リスナーを使わずにそのまま確認する。
-                FileNovaLogger.Default.Log(LogLevel.Debug, $"Temporary reachability listener could not bind port {listenPort}; probing without temporary listener.", exception);
+                effectiveLogger.Log(LogLevel.Debug, $"Temporary reachability listener could not bind port {listenPort}; probing without temporary listener.", exception);
                 try { temporaryListener?.Stop(); }
                 catch (Exception stopException)
                 {
-                    FileNovaLogger.Default.Log(LogLevel.Debug, "Failed to stop temporary reachability listener after bind failure.", stopException);
+                    effectiveLogger.Log(LogLevel.Debug, "Failed to stop temporary reachability listener after bind failure.", stopException);
                 }
                 temporaryListener = null;
                 listenerStop?.Dispose();
@@ -134,6 +188,7 @@ public static class PcpExternalReachabilityProbe
                 broadcastId: null,
                 connector: connector,
                 timeout: timeout,
+                logger: effectiveLogger,
                 cancellationToken: cancellationToken).ConfigureAwait(false);
         }
         finally
@@ -143,7 +198,7 @@ public static class PcpExternalReachabilityProbe
                 try { listenerStop.Cancel(); }
                 catch (Exception exception)
                 {
-                    FileNovaLogger.Default.Log(LogLevel.Debug, "Failed to cancel temporary reachability listener token.", exception);
+                    effectiveLogger.Log(LogLevel.Debug, "Failed to cancel temporary reachability listener token.", exception);
                 }
             }
 
@@ -152,7 +207,7 @@ public static class PcpExternalReachabilityProbe
                 try { temporaryListener.Stop(); }
                 catch (Exception exception)
                 {
-                    FileNovaLogger.Default.Log(LogLevel.Debug, "Failed to stop temporary reachability listener.", exception);
+                    effectiveLogger.Log(LogLevel.Debug, "Failed to stop temporary reachability listener.", exception);
                 }
             }
 
@@ -161,7 +216,7 @@ public static class PcpExternalReachabilityProbe
                 try { _ = await Task.WhenAny(acceptLoop, Task.Delay(TimeSpan.FromMilliseconds(200), CancellationToken.None)).ConfigureAwait(false); }
                 catch (Exception exception)
                 {
-                    FileNovaLogger.Default.Log(LogLevel.Debug, "Temporary reachability accept loop did not drain cleanly.", exception);
+                    effectiveLogger.Log(LogLevel.Debug, "Temporary reachability accept loop did not drain cleanly.", exception);
                 }
             }
 
@@ -172,6 +227,7 @@ public static class PcpExternalReachabilityProbe
     private static async Task AcceptTemporaryPingLoopAsync(
         TcpListener listener,
         Guid sessionId,
+        INovaLogger logger,
         CancellationToken cancellationToken)
     {
         const int maxConnections = 8;
@@ -198,7 +254,7 @@ public static class PcpExternalReachabilityProbe
                     break;
                 }
 
-                handlers.Add(HandleTemporaryPingClientAsync(client, sessionId, cancellationToken));
+                handlers.Add(HandleTemporaryPingClientAsync(client, sessionId, logger, cancellationToken));
             }
 
             if (handlers.Count > 0)
@@ -209,13 +265,14 @@ public static class PcpExternalReachabilityProbe
         catch (Exception exception)
         {
             // 一時リスナー停止時の例外はデバッグ記録のみ行う。
-            FileNovaLogger.Default.Log(LogLevel.Debug, "Temporary reachability accept loop ended with an exception.", exception);
+            logger.Log(LogLevel.Debug, "Temporary reachability accept loop ended with an exception.", exception);
         }
     }
 
     private static async Task HandleTemporaryPingClientAsync(
         TcpClient client,
         Guid sessionId,
+        INovaLogger logger,
         CancellationToken cancellationToken)
     {
         using var owned = client;
@@ -224,18 +281,25 @@ public static class PcpExternalReachabilityProbe
         try
         {
             using var stream = owned.GetStream();
-            _ = await HandleTemporaryPingStreamAsync(stream, sessionId, clientTimeout.Token).ConfigureAwait(false);
+            _ = await HandleTemporaryPingStreamAsync(stream, sessionId, logger, clientTimeout.Token).ConfigureAwait(false);
         }
         catch (Exception exception)
         {
             // 外部スキャナや不正入力に対してはデバッグ記録して静かに閉じる。
-            FileNovaLogger.Default.Log(LogLevel.Debug, "Temporary reachability ping client handling failed.", exception);
+            logger.Log(LogLevel.Debug, "Temporary reachability ping client handling failed.", exception);
         }
     }
+
+    internal static Task<bool> HandleTemporaryPingStreamAsync(
+        Stream stream,
+        Guid sessionId,
+        CancellationToken cancellationToken) =>
+        HandleTemporaryPingStreamAsync(stream, sessionId, logger: null, cancellationToken);
 
     internal static async Task<bool> HandleTemporaryPingStreamAsync(
         Stream stream,
         Guid sessionId,
+        INovaLogger? logger,
         CancellationToken cancellationToken)
     {
         var pipeReader = PipeReader.Create(stream, new StreamPipeReaderOptions(leaveOpen: true));
@@ -273,10 +337,30 @@ public static class PcpExternalReachabilityProbe
             try { await pipeReader.CompleteAsync().ConfigureAwait(false); }
             catch (Exception exception)
             {
-                FileNovaLogger.Default.Log(LogLevel.Debug, "Failed to complete temporary reachability pipe reader.", exception);
+                (logger ?? FileNovaLogger.Default).Log(LogLevel.Debug, "Failed to complete temporary reachability pipe reader.", exception);
             }
         }
     }
+
+    internal static Task<PcpExternalReachabilityProbeResult> ProbeCoreAsync(
+        PcpAnnounceEndpoint trackerEndpoint,
+        int listenPort,
+        Guid sessionId,
+        Guid broadcastId,
+        IPcpAnnounceConnector connector,
+        Func<string, CancellationToken, Task<IPAddress[]>> resolve,
+        TimeSpan timeout,
+        CancellationToken cancellationToken) =>
+        ProbeCoreAsync(
+            trackerEndpoint,
+            listenPort,
+            sessionId,
+            broadcastId,
+            connector,
+            resolve,
+            timeout,
+            logger: null,
+            cancellationToken);
 
     internal static async Task<PcpExternalReachabilityProbeResult> ProbeCoreAsync(
         PcpAnnounceEndpoint trackerEndpoint,
@@ -286,6 +370,7 @@ public static class PcpExternalReachabilityProbe
         IPcpAnnounceConnector connector,
         Func<string, CancellationToken, Task<IPAddress[]>> resolve,
         TimeSpan timeout,
+        INovaLogger? logger,
         CancellationToken cancellationToken)
     {
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -324,7 +409,7 @@ public static class PcpExternalReachabilityProbe
             catch (Exception exception)
             {
                 // 正常結果を取得済みなら QUIT 送信失敗はデバッグ記録のみ行う。
-                FileNovaLogger.Default.Log(LogLevel.Debug, "Failed to send QUIT after reachability probe succeeded.", exception);
+                (logger ?? FileNovaLogger.Default).Log(LogLevel.Debug, "Failed to send QUIT after reachability probe succeeded.", exception);
             }
 
             return new(externalAddress is not null || portReachable is not null, externalAddress, portReachable, null);

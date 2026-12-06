@@ -237,4 +237,33 @@ public sealed class GenesisRecordingRemuxServiceTests : IDisposable
         BinaryPrimitives.WriteUInt32BigEndian(tag.AsSpan(11 + bodyLen, 4), (uint)(11 + bodyLen));
         stream.Write(tag);
     }
+
+    [Fact]
+    public async Task RemuxToMp4Async_LogsWarningToInjectedLoggerWhenRemuxThrowsIoException()
+    {
+        Directory.CreateDirectory(_directory);
+        var source = Path.Combine(_directory, "io-error.flv");
+        await File.WriteAllBytesAsync(source, BuildMinimalValidFlv());
+        var logger = new TestNovaLogger();
+        await using var service = new GenesisRecordingRemuxService(
+            static () => [],
+            static (_, _, _, _) => Task.FromException<FlvToMp4RemuxResult>(new IOException("disk full")),
+            logger: logger);
+
+        var result = await service.RemuxToMp4Async(source);
+        Assert.Equal(GenesisRecordingRemuxStatus.Failed, result.Status);
+        var entry = Assert.Single(logger.Entries, e => e.Level == PeerCast.Nova.Foundation.Logging.LogLevel.Warning);
+        Assert.IsType<IOException>(entry.Exception);
+    }
+
+    private sealed class TestNovaLogger : PeerCast.Nova.Foundation.Logging.INovaLogger
+    {
+        public List<(PeerCast.Nova.Foundation.Logging.LogLevel Level, string Message, Exception? Exception)> Entries { get; } = [];
+
+        public void Log(
+            PeerCast.Nova.Foundation.Logging.LogLevel level,
+            string message,
+            Exception? exception = null) =>
+            Entries.Add((level, message, exception));
+    }
 }
