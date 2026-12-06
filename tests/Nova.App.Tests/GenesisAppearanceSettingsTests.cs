@@ -134,6 +134,40 @@ public sealed class GenesisAppearanceSettingsTests : IDisposable
         Assert.Equal(mode == NovaGuiMode.Modern, viewModel.UsesModernAppearance);
     }
 
+    [Fact]
+    public async Task SaveAsyncPersistsPreservesOtherSettingsFiresSwitchAndSerializesConcurrentSaves()
+    {
+        await Store.SaveAsync(new() { GuiMode = NovaGuiMode.Modern, ListenPort = 17144, NodeName = "keep" });
+        var settings = new GenesisAppearanceSettings(Store);
+        var switchedModes = new List<NovaGuiMode>();
+        settings.ModeSwitchRequested += mode => { lock (switchedModes) switchedModes.Add(mode); };
+
+        var first = settings.SaveAsync(NovaGuiMode.Classic);
+        var second = settings.SaveAsync(NovaGuiMode.Modern);
+        var results = await Task.WhenAll(first, second);
+
+        Assert.All(results, Assert.True);
+        Assert.Equal(NovaGuiMode.Modern, settings.ConfiguredMode);
+        Assert.Equal(NovaGuiMode.Modern, settings.CurrentRuntimeMode);
+        var loaded = Store.Load();
+        Assert.Equal(NovaGuiMode.Modern, loaded.GuiMode);
+        Assert.Equal(17144, loaded.ListenPort);
+        Assert.Equal("keep", loaded.NodeName);
+        Assert.Contains(NovaGuiMode.Classic, switchedModes);
+    }
+
+    [Fact]
+    public async Task SaveAsyncFailureLeavesConfiguredModeUnchanged()
+    {
+        var settings = new GenesisAppearanceSettings(Store);
+        Directory.CreateDirectory(SettingsPath);
+
+        Assert.False(await settings.SaveAsync(NovaGuiMode.Classic));
+        Assert.Equal(NovaGuiMode.Modern, settings.ConfiguredMode);
+        Assert.Equal(NovaGuiMode.Modern, settings.CurrentRuntimeMode);
+        Assert.NotNull(settings.Error);
+    }
+
     public void Dispose() => Directory.Delete(_root, recursive: true);
 
     private sealed class SilentSound : IGenesisSystemNotificationSoundPlayer

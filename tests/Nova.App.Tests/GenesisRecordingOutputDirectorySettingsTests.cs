@@ -284,6 +284,53 @@ public sealed class GenesisRecordingOutputDirectorySettingsTests
         Assert.NotNull(corrupted.Presentation.Error);
     }
 
+    [Fact]
+    public async Task AsyncApisPersistResetRaiseEventsAndSerializeConcurrentWrites()
+    {
+        using var fixture = new Fixture();
+        var settings = fixture.Load();
+        var directoryEvents = new List<string>();
+        var policyEvents = new List<RecordingTimeshiftPolicy>();
+        settings.EffectiveDirectoryChanged += dir => { lock (directoryEvents) directoryEvents.Add(dir); };
+        settings.TimeshiftPolicyChanged += policy => { lock (policyEvents) policyEvents.Add(policy); };
+
+        Assert.Equal(
+            GenesisRecordingOutputDirectorySaveResult.Invalid,
+            await settings.SaveAsync("relative-path"));
+        Assert.Equal(
+            GenesisRecordingOutputDirectorySaveResult.Invalid,
+            await settings.SaveTimeshiftPolicyAsync(-1, 10));
+
+        var first = settings.SaveRecordingSettingsAsync(
+            fixture.Custom,
+            updateDirectory: true,
+            retentionHours: 48,
+            maxTotalGigabytes: 15,
+            autoRemuxToMp4: true,
+            deleteFlvAfterAutoRemux: true);
+        var second = settings.SaveTimeshiftPolicyAsync(72, 30);
+        var results = await Task.WhenAll(first, second);
+
+        Assert.All(results, r => Assert.Equal(GenesisRecordingOutputDirectorySaveResult.Saved, r));
+        Assert.Equal(fixture.Custom, settings.CurrentRuntimeDirectory);
+        Assert.Equal(72, settings.CurrentTimeshiftRetentionHours);
+        Assert.Equal(30, settings.CurrentTimeshiftMaxTotalGigabytes);
+        Assert.True(settings.AutoRemuxRecordingToMp4);
+        Assert.True(settings.DeleteFlvAfterAutoRemux);
+        Assert.Contains(fixture.Custom, directoryEvents);
+        Assert.NotEmpty(policyEvents);
+
+        Assert.Equal(
+            GenesisRecordingOutputDirectorySaveResult.Saved,
+            await settings.ResetRecordingSettingsAsync());
+        Assert.Equal(fixture.Default, settings.CurrentRuntimeDirectory);
+        Assert.Equal(RecordingTimeshiftPolicy.DefaultRetentionHours, settings.CurrentTimeshiftRetentionHours);
+        Assert.Equal(RecordingTimeshiftPolicy.DefaultMaxTotalGigabytes, settings.CurrentTimeshiftMaxTotalGigabytes);
+        Assert.False(settings.AutoRemuxRecordingToMp4);
+        Assert.False(settings.DeleteFlvAfterAutoRemux);
+        Assert.Null(fixture.Store.Load().RecordingOutputDirectory);
+    }
+
     private static T Field<T>(object owner, string name) where T : class =>
         Assert.IsAssignableFrom<T>(owner.GetType().GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(owner));
 

@@ -3,6 +3,8 @@ using System.Globalization;
 using System.Runtime.InteropServices;
 using PeerCast.Nova.Core.Recording;
 using PeerCast.Nova.Foundation.Configuration;
+using PeerCast.Nova.Foundation.Logging;
+using PeerCast.Nova.Foundation.Threading;
 
 using static PeerCast.Nova.App.Win32NativeMethods;
 
@@ -24,6 +26,7 @@ internal sealed class GenesisGuiNextPlaybackSettingsWindow : IAsyncDisposable
     private const uint ExtendedStyleClientEdge = 0x00000200;
     private const uint WindowMessageCommand = 0x0111;
     private const uint WindowMessageNcDestroy = 0x0082;
+    private const uint WindowMessageSaveCompleted = 0x8001;
     private const int ButtonNotificationClicked = 0;
     private const int ArrowCursor = 32512;
     private const int ColorWindow = 5;
@@ -496,8 +499,17 @@ internal sealed class GenesisGuiNextPlaybackSettingsWindow : IAsyncDisposable
     {
         if (message == WindowMessageNcDestroy)
         {
-            _ = StatesByWindow.TryRemove(window, out _);
+            if (StatesByWindow.TryRemove(window, out var destroyed))
+            {
+                destroyed.MarkDestroyed();
+            }
             return DefWindowProcW(window, message, wParam, lParam);
+        }
+
+        if (message == WindowMessageSaveCompleted && StatesByWindow.TryGetValue(window, out var uiState))
+        {
+            uiState.DrainUiActions();
+            return 0;
         }
 
         if (message == WindowMessageCommand && StatesByWindow.TryGetValue(window, out var state))
@@ -511,6 +523,54 @@ internal sealed class GenesisGuiNextPlaybackSettingsWindow : IAsyncDisposable
     private sealed class WindowState(nint window, Controls controls, GenesisGuiNextPlaybackSettings? settings,
         GenesisRecordingOutputDirectorySettings? recordingSettings, GenesisAppearanceSettings? appearance)
     {
+        private readonly ConcurrentQueue<Action> _uiActions = new();
+        private bool _saving;
+        private int _destroyed;
+
+        public void MarkDestroyed() => Interlocked.Exchange(ref _destroyed, 1);
+
+        private void EnqueueUiAction(Action action)
+        {
+            if (Volatile.Read(ref _destroyed) != 0)
+            {
+                return;
+            }
+
+            _uiActions.Enqueue(action);
+            _ = PostMessageW(window, WindowMessageSaveCompleted, 0, 0);
+        }
+
+        public void DrainUiActions()
+        {
+            while (_uiActions.TryDequeue(out var action))
+            {
+                if (Volatile.Read(ref _destroyed) == 0)
+                {
+                    action();
+                }
+            }
+        }
+
+        private void SetSaving(bool saving)
+        {
+            _saving = saving;
+            var enabled = !saving;
+            _ = EnableWindow(controls.Save, enabled);
+            _ = EnableWindow(controls.Clear, enabled);
+            _ = EnableWindow(controls.Path, enabled);
+            if (appearance is not null)
+            {
+                _ = EnableWindow(controls.Browse, enabled);
+            }
+            else if (recordingSettings is not null)
+            {
+                _ = EnableWindow(controls.TimeshiftRetention, enabled);
+                _ = EnableWindow(controls.TimeshiftMaxGb, enabled);
+                _ = EnableWindow(controls.AutoRemuxToMp4, enabled);
+                var autoRemuxChecked = enabled && SendMessageW(controls.AutoRemuxToMp4, 0x00F0, 0, 0) == 1;
+                _ = EnableWindow(controls.DeleteFlvAfterAutoRemux, autoRemuxChecked);
+            }
+        }
         public void Initialize()
         {
             if (appearance is not null)
@@ -595,64 +655,97 @@ internal sealed class GenesisGuiNextPlaybackSettingsWindow : IAsyncDisposable
 
         private void Save(string? path)
         {
+            if (_saving)
+            {
+                return;
+            }
+
             if (appearance is not null)
             {
                 var mode = SendMessageW(controls.Browse, 0x00F0, 0, 0) == 1 ? NovaGuiMode.Modern : NovaGuiMode.Classic;
-                SetText(controls.Status, appearance.Save(mode)
-                    ? (appearance.HasLiveSwitchHandler ? "設定を保存しました。表示モードを切り替えます。" : "設定を保存しました。変更は次回起動時から適用されます。")
-                    : appearance.Error ?? "設定を保存できませんでした。");
+                SetSaving(true);
+                SetText(controls.Status, "設定を保存しています…");
+                BackgroundTaskRunner.Run(async () =>
+                {
+                    var saved = false;
+                    try
+                    {
+                        saved = await appearance.SaveAsync(mode).ConfigureAwait(false);
+                    }
+                    catch (Exception exception)
+                    {
+                        FileNovaLogger.Default.Log(LogLevel.Warning, "Appearance settings save failed.", exception);
+                    }
+
+                    EnqueueUiAction(() =>
+                    {
+                        SetSaving(false);
+                        SetText(controls.Status, saved
+                            ? (appearance.HasLiveSwitchHandler ? "設定を保存しました。表示モードを切り替えます。" : "設定を保存しました。変更は次回起動時から適用されます。")
+                            : appearance.Error ?? "設定を保存できませんでした。");
+                    });
+                }, "PlaybackSettingsWindow.SaveAppearance");
                 return;
             }
             if (recordingSettings is not null)
             {
-                GenesisRecordingOutputDirectorySaveResult saveResult;
-                if (path is null)
-                {
-                    saveResult = recordingSettings.ResetToDefault();
-                    if (saveResult == GenesisRecordingOutputDirectorySaveResult.Saved)
-                    {
-                        saveResult = recordingSettings.SaveRecordingSettings(
-                            directoryValue: null,
-                            updateDirectory: false,
-                            retentionHours: null,
-                            maxTotalGigabytes: null,
-                            autoRemuxToMp4: false,
-                            deleteFlvAfterAutoRemux: false);
-                    }
-                }
-                else
+                var hours = 0;
+                var maxGb = 0;
+                var autoRemuxEnabled = false;
+                var deleteFlvEnabled = false;
+                if (path is not null)
                 {
                     var hoursText = GetText(controls.TimeshiftRetention).Trim();
                     var gbText = GetText(controls.TimeshiftMaxGb).Trim();
-                    if (!int.TryParse(hoursText, NumberStyles.Integer, CultureInfo.InvariantCulture, out var hours) ||
+                    if (!int.TryParse(hoursText, NumberStyles.Integer, CultureInfo.InvariantCulture, out hours) ||
                         hours < 0 || hours > RecordingTimeshiftPolicy.MaxRetentionHours)
                     {
                         SetText(controls.Status, $"タイムシフト保持時間は 0〜{RecordingTimeshiftPolicy.MaxRetentionHours} の整数で入力してください。");
                         return;
                     }
 
-                    if (!int.TryParse(gbText, NumberStyles.Integer, CultureInfo.InvariantCulture, out var maxGb) ||
+                    if (!int.TryParse(gbText, NumberStyles.Integer, CultureInfo.InvariantCulture, out maxGb) ||
                         maxGb < 0 || maxGb > RecordingTimeshiftPolicy.MaxTotalGigabytes)
                     {
                         SetText(controls.Status, $"タイムシフト最大容量は 0〜{RecordingTimeshiftPolicy.MaxTotalGigabytes} GB の整数で入力してください。");
                         return;
                     }
 
-                    var autoRemuxEnabled = SendMessageW(controls.AutoRemuxToMp4, 0x00F0, 0, 0) == 1;
-                    var deleteFlvEnabled = SendMessageW(controls.DeleteFlvAfterAutoRemux, 0x00F0, 0, 0) == 1;
-                    saveResult = recordingSettings.SaveRecordingSettings(
-                        path,
-                        updateDirectory: true,
-                        hours,
-                        maxGb,
-                        autoRemuxEnabled,
-                        deleteFlvEnabled);
+                    autoRemuxEnabled = SendMessageW(controls.AutoRemuxToMp4, 0x00F0, 0, 0) == 1;
+                    deleteFlvEnabled = SendMessageW(controls.DeleteFlvAfterAutoRemux, 0x00F0, 0, 0) == 1;
                 }
 
-                SetText(controls.Status, saveResult == GenesisRecordingOutputDirectorySaveResult.Saved
-                    ? "設定を保存しました。" + GenesisRecordingOutputDirectorySettings.NextStartNotice
-                    : recordingSettings.Presentation.Error ?? "設定を保存できませんでした。");
-                if (saveResult == GenesisRecordingOutputDirectorySaveResult.Saved) RefreshRecording();
+                SetSaving(true);
+                SetText(controls.Status, "設定を保存しています…");
+                BackgroundTaskRunner.Run(async () =>
+                {
+                    var saveResult = GenesisRecordingOutputDirectorySaveResult.Unavailable;
+                    try
+                    {
+                        saveResult = path is null
+                            ? await recordingSettings.ResetRecordingSettingsAsync().ConfigureAwait(false)
+                            : await recordingSettings.SaveRecordingSettingsAsync(
+                                path,
+                                updateDirectory: true,
+                                hours,
+                                maxGb,
+                                autoRemuxEnabled,
+                                deleteFlvEnabled).ConfigureAwait(false);
+                    }
+                    catch (Exception exception)
+                    {
+                        FileNovaLogger.Default.Log(LogLevel.Warning, "Recording settings save failed.", exception);
+                    }
+
+                    EnqueueUiAction(() =>
+                    {
+                        SetSaving(false);
+                        SetText(controls.Status, saveResult == GenesisRecordingOutputDirectorySaveResult.Saved
+                            ? "設定を保存しました。" + GenesisRecordingOutputDirectorySettings.NextStartNotice
+                            : recordingSettings.Presentation.Error ?? "設定を保存できませんでした。");
+                        if (saveResult == GenesisRecordingOutputDirectorySaveResult.Saved) RefreshRecording();
+                    });
+                }, "PlaybackSettingsWindow.SaveRecording");
                 return;
             }
             var result = settings!.SetPcrPlayerExecutablePath(path);

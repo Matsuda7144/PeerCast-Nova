@@ -1,5 +1,6 @@
 using System.Globalization;
 using PeerCast.Nova.Core.Recording;
+using PeerCast.Nova.Foundation.Configuration;
 
 namespace PeerCast.Nova.App;
 
@@ -28,6 +29,7 @@ internal sealed class GenesisRecordingOutputDirectorySettings
     private readonly NovaSettingsStore _store;
     private readonly string _defaultDirectory;
     private readonly object _gate = new();
+    private Task _pendingSave = Task.CompletedTask;
     private string? _configuredDirectory;
     private int? _configuredTimeshiftRetentionHours;
     private int? _configuredTimeshiftMaxTotalGigabytes;
@@ -285,39 +287,88 @@ internal sealed class GenesisRecordingOutputDirectorySettings
         }
     }
 
-    public GenesisRecordingOutputDirectorySaveResult Save(string? value)
+    // 同期 API は既存呼び出し元（テスト・従来ウィンドウ）向けの互換ラッパー。
+    // ストア側は ConfigureAwait(false) で完結するためデッドロックはしないが、
+    // UI スレッドからは *Async を使い、完了処理を UI スレッドへ戻すこと。
+    public GenesisRecordingOutputDirectorySaveResult Save(string? value) =>
+        SaveAsync(value).GetAwaiter().GetResult();
+
+    public GenesisRecordingOutputDirectorySaveResult ResetToDefault() =>
+        ResetToDefaultAsync().GetAwaiter().GetResult();
+
+    public GenesisRecordingOutputDirectorySaveResult SaveTimeshiftPolicy(
+        int? retentionHours,
+        int? maxTotalGigabytes) =>
+        SaveTimeshiftPolicyAsync(retentionHours, maxTotalGigabytes).GetAwaiter().GetResult();
+
+    public GenesisRecordingOutputDirectorySaveResult SaveRecordingSettings(
+        string? directoryValue,
+        bool updateDirectory,
+        int? retentionHours,
+        int? maxTotalGigabytes,
+        bool? autoRemuxToMp4 = null,
+        bool? deleteFlvAfterAutoRemux = null) =>
+        SaveRecordingSettingsAsync(
+            directoryValue,
+            updateDirectory,
+            retentionHours,
+            maxTotalGigabytes,
+            autoRemuxToMp4,
+            deleteFlvAfterAutoRemux).GetAwaiter().GetResult();
+
+    public GenesisRecordingOutputDirectorySaveResult ResetRecordingSettings() =>
+        ResetRecordingSettingsAsync().GetAwaiter().GetResult();
+
+    public Task<GenesisRecordingOutputDirectorySaveResult> SaveAsync(string? value)
     {
         if (!TryNormalize(value, out var normalized))
         {
-            lock (_gate)
-            {
-                _error = "有効な絶対パスを入力してください。設定は変更されていません。";
-            }
-            return GenesisRecordingOutputDirectorySaveResult.Invalid;
+            return Task.FromResult(Reject("有効な絶対パスを入力してください。設定は変更されていません。"));
         }
 
-        return Persist(normalized);
+        return PersistDirectoryAsync(normalized);
     }
 
-    public GenesisRecordingOutputDirectorySaveResult ResetToDefault() => Persist(null);
+    public Task<GenesisRecordingOutputDirectorySaveResult> ResetToDefaultAsync() => PersistDirectoryAsync(null);
 
-    public GenesisRecordingOutputDirectorySaveResult SaveTimeshiftPolicy(
+    public Task<GenesisRecordingOutputDirectorySaveResult> ResetRecordingSettingsAsync() =>
+        PersistAsync(
+            static _ => new ConfiguredState(
+                Directory: null,
+                RetentionHours: null,
+                MaxTotalGigabytes: null,
+                AutoRemux: false,
+                DeleteFlv: false),
+            static (current, next) => current with
+            {
+                RecordingOutputDirectory = next.Directory,
+                TimeshiftRetentionHours = next.RetentionHours,
+                TimeshiftMaxTotalGigabytes = next.MaxTotalGigabytes,
+                AutoRemuxRecordingToMp4 = next.AutoRemux,
+                DeleteFlvAfterAutoRemux = next.DeleteFlv,
+            },
+            "設定を保存できませんでした。設定は変更されていません。");
+
+    public Task<GenesisRecordingOutputDirectorySaveResult> SaveTimeshiftPolicyAsync(
         int? retentionHours,
         int? maxTotalGigabytes)
     {
         if (!TryValidateTimeshiftValues(retentionHours, maxTotalGigabytes, out var validationError))
         {
-            lock (_gate)
-            {
-                _error = validationError;
-            }
-            return GenesisRecordingOutputDirectorySaveResult.Invalid;
+            return Task.FromResult(Reject(validationError!));
         }
 
-        return PersistTimeshift(retentionHours, maxTotalGigabytes);
+        return PersistAsync(
+            state => state with { RetentionHours = retentionHours, MaxTotalGigabytes = maxTotalGigabytes },
+            static (current, next) => current with
+            {
+                TimeshiftRetentionHours = next.RetentionHours,
+                TimeshiftMaxTotalGigabytes = next.MaxTotalGigabytes,
+            },
+            "設定を保存できませんでした。タイムシフト設定は変更されていません。");
     }
 
-    public GenesisRecordingOutputDirectorySaveResult SaveRecordingSettings(
+    public Task<GenesisRecordingOutputDirectorySaveResult> SaveRecordingSettingsAsync(
         string? directoryValue,
         bool updateDirectory,
         int? retentionHours,
@@ -328,172 +379,109 @@ internal sealed class GenesisRecordingOutputDirectorySettings
         string? normalizedDirectory = null;
         if (updateDirectory && !TryNormalize(directoryValue, out normalizedDirectory))
         {
-            lock (_gate)
-            {
-                _error = "有効な絶対パスを入力してください。設定は変更されていません。";
-            }
-            return GenesisRecordingOutputDirectorySaveResult.Invalid;
+            return Task.FromResult(Reject("有効な絶対パスを入力してください。設定は変更されていません。"));
         }
 
         if (!TryValidateTimeshiftValues(retentionHours, maxTotalGigabytes, out var validationError))
         {
-            lock (_gate)
-            {
-                _error = validationError;
-            }
-            return GenesisRecordingOutputDirectorySaveResult.Invalid;
+            return Task.FromResult(Reject(validationError!));
         }
 
-        string? changedDirectory = null;
-        RecordingTimeshiftPolicy? changedPolicy = null;
+        return PersistAsync(
+            state => new ConfiguredState(
+                updateDirectory ? normalizedDirectory : state.Directory,
+                retentionHours,
+                maxTotalGigabytes,
+                autoRemuxToMp4 ?? state.AutoRemux,
+                deleteFlvAfterAutoRemux ?? state.DeleteFlv),
+            static (current, next) => current with
+            {
+                RecordingOutputDirectory = next.Directory,
+                TimeshiftRetentionHours = next.RetentionHours,
+                TimeshiftMaxTotalGigabytes = next.MaxTotalGigabytes,
+                AutoRemuxRecordingToMp4 = next.AutoRemux,
+                DeleteFlvAfterAutoRemux = next.DeleteFlv,
+            },
+            "設定を保存できませんでした。設定は変更されていません。");
+    }
+
+    private GenesisRecordingOutputDirectorySaveResult Reject(string error)
+    {
         lock (_gate)
         {
-            try
-            {
-                var previousEffective = _configuredDirectory ?? _defaultDirectory;
-                var previousPolicy = RecordingTimeshiftPolicy.FromConfiguredValues(
-                    _configuredTimeshiftRetentionHours,
-                    _configuredTimeshiftMaxTotalGigabytes);
-                var targetDirectory = updateDirectory ? normalizedDirectory : _configuredDirectory;
-                var targetAutoRemux = autoRemuxToMp4 ?? _autoRemuxRecordingToMp4;
-                var targetDeleteFlv = deleteFlvAfterAutoRemux ?? _deleteFlvAfterAutoRemux;
-                _store.UpdateAsync(current => current with
-                {
-                    RecordingOutputDirectory = targetDirectory,
-                    TimeshiftRetentionHours = retentionHours,
-                    TimeshiftMaxTotalGigabytes = maxTotalGigabytes,
-                    AutoRemuxRecordingToMp4 = targetAutoRemux,
-                    DeleteFlvAfterAutoRemux = targetDeleteFlv,
-                }).GetAwaiter().GetResult();
-
-                _configuredDirectory = targetDirectory;
-                _configuredTimeshiftRetentionHours = retentionHours;
-                _configuredTimeshiftMaxTotalGigabytes = maxTotalGigabytes;
-                _autoRemuxRecordingToMp4 = targetAutoRemux;
-                _deleteFlvAfterAutoRemux = targetDeleteFlv;
-                _error = null;
-
-                var nextEffective = _configuredDirectory ?? _defaultDirectory;
-                if (!string.Equals(previousEffective, nextEffective, StringComparison.Ordinal))
-                {
-                    changedDirectory = nextEffective;
-                }
-
-                var nextPolicy = RecordingTimeshiftPolicy.FromConfiguredValues(retentionHours, maxTotalGigabytes);
-                if (previousPolicy != nextPolicy)
-                {
-                    changedPolicy = nextPolicy;
-                }
-            }
-            catch (Exception exception) when (IsSettingsFailure(exception))
-            {
-                _error = "設定を保存できませんでした。設定は変更されていません。";
-                return GenesisRecordingOutputDirectorySaveResult.Unavailable;
-            }
+            _error = error;
         }
 
-        if (changedDirectory is not null)
-        {
-            EffectiveDirectoryChanged?.Invoke(changedDirectory);
-        }
-
-        if (changedPolicy is not null)
-        {
-            TimeshiftPolicyChanged?.Invoke(changedPolicy);
-        }
-
-        return GenesisRecordingOutputDirectorySaveResult.Saved;
+        return GenesisRecordingOutputDirectorySaveResult.Invalid;
     }
 
     internal void ReloadFromStore()
     {
-        string? changedDirectory = null;
-        RecordingTimeshiftPolicy? changedPolicy = null;
-        lock (_gate)
+        NovaOptions options;
+        try
         {
-            var previousEffective = _configuredDirectory ?? _defaultDirectory;
-            var previousPolicy = RecordingTimeshiftPolicy.FromConfiguredValues(
-                _configuredTimeshiftRetentionHours,
-                _configuredTimeshiftMaxTotalGigabytes);
-            try
-            {
-                var options = _store.Load();
-                string? nextDirectory = null;
-                string? nextError = null;
-                if (options.RecordingOutputDirectory is { } configured)
-                {
-                    if (TryNormalize(configured, out var normalized))
-                    {
-                        nextDirectory = normalized;
-                    }
-                    else
-                    {
-                        nextError = "保存済みの録画保存先が無効です。今回は既定の保存先を使用します。";
-                    }
-                }
-
-                int? nextRetentionHours = null;
-                if (options.TimeshiftRetentionHours is { } hours)
-                {
-                    if (hours is >= 0 and <= RecordingTimeshiftPolicy.MaxRetentionHours)
-                    {
-                        nextRetentionHours = hours;
-                    }
-                    else
-                    {
-                        nextError ??= "保存済みのタイムシフト保持期限が無効です。既定値を使用します。";
-                    }
-                }
-
-                int? nextMaxGb = null;
-                if (options.TimeshiftMaxTotalGigabytes is { } maxGb)
-                {
-                    if (maxGb is >= 0 and <= RecordingTimeshiftPolicy.MaxTotalGigabytes)
-                    {
-                        nextMaxGb = maxGb;
-                    }
-                    else
-                    {
-                        nextError ??= "保存済みのタイムシフト最大容量が無効です。既定値を使用します。";
-                    }
-                }
-
-                _configuredDirectory = nextDirectory;
-                _configuredTimeshiftRetentionHours = nextRetentionHours;
-                _configuredTimeshiftMaxTotalGigabytes = nextMaxGb;
-                _autoRemuxRecordingToMp4 = options.AutoRemuxRecordingToMp4;
-                _deleteFlvAfterAutoRemux = options.DeleteFlvAfterAutoRemux;
-                _error = nextError;
-
-                var nextEffective = _configuredDirectory ?? _defaultDirectory;
-                if (!string.Equals(previousEffective, nextEffective, StringComparison.Ordinal))
-                {
-                    changedDirectory = nextEffective;
-                }
-
-                var nextPolicy = RecordingTimeshiftPolicy.FromConfiguredValues(
-                    _configuredTimeshiftRetentionHours,
-                    _configuredTimeshiftMaxTotalGigabytes);
-                if (previousPolicy != nextPolicy)
-                {
-                    changedPolicy = nextPolicy;
-                }
-            }
-            catch (Exception exception) when (IsSettingsFailure(exception))
+            // ファイル読み込みはロック外で行い、録画スレッドからの参照を待たせない。
+            options = _store.Load();
+        }
+        catch (Exception exception) when (IsSettingsFailure(exception))
+        {
+            lock (_gate)
             {
                 _error = "設定を読み込めませんでした。";
             }
+
+            return;
         }
 
-        if (changedDirectory is not null)
+        string? nextDirectory = null;
+        string? nextError = null;
+        if (options.RecordingOutputDirectory is { } configured)
         {
-            EffectiveDirectoryChanged?.Invoke(changedDirectory);
+            if (TryNormalize(configured, out var normalized))
+            {
+                nextDirectory = normalized;
+            }
+            else
+            {
+                nextError = "保存済みの録画保存先が無効です。今回は既定の保存先を使用します。";
+            }
         }
 
-        if (changedPolicy is not null)
+        int? nextRetentionHours = null;
+        if (options.TimeshiftRetentionHours is { } hours)
         {
-            TimeshiftPolicyChanged?.Invoke(changedPolicy);
+            if (hours is >= 0 and <= RecordingTimeshiftPolicy.MaxRetentionHours)
+            {
+                nextRetentionHours = hours;
+            }
+            else
+            {
+                nextError ??= "保存済みのタイムシフト保持期限が無効です。既定値を使用します。";
+            }
         }
+
+        int? nextMaxGb = null;
+        if (options.TimeshiftMaxTotalGigabytes is { } maxGb)
+        {
+            if (maxGb is >= 0 and <= RecordingTimeshiftPolicy.MaxTotalGigabytes)
+            {
+                nextMaxGb = maxGb;
+            }
+            else
+            {
+                nextError ??= "保存済みのタイムシフト最大容量が無効です。既定値を使用します。";
+            }
+        }
+
+        var (changedDirectory, changedPolicy) = Commit(
+            new ConfiguredState(
+                nextDirectory,
+                nextRetentionHours,
+                nextMaxGb,
+                options.AutoRemuxRecordingToMp4,
+                options.DeleteFlvAfterAutoRemux),
+            nextError);
+        RaiseChanged(changedDirectory, changedPolicy);
     }
 
     private static bool TryValidateTimeshiftValues(
@@ -517,79 +505,122 @@ internal sealed class GenesisRecordingOutputDirectorySettings
         return true;
     }
 
-    private GenesisRecordingOutputDirectorySaveResult PersistTimeshift(int? retentionHours, int? maxTotalGigabytes)
+    private Task<GenesisRecordingOutputDirectorySaveResult> PersistDirectoryAsync(string? configured) =>
+        // 起動時スナップショットで無関係な設定（NAT 等）を上書きしないよう、
+        // ストアの現行ドキュメントに対して保存先のみを更新する。
+        PersistAsync(
+            state => state with { Directory = configured },
+            static (current, next) => current with { RecordingOutputDirectory = next.Directory },
+            "設定を保存できませんでした。保存先の設定は変更されていません。");
+
+    /// <summary>
+    /// 書き込みを <see cref="_pendingSave"/> へ連結して直列化し、ファイル I/O 中は状態ロックを保持せずに永続化する。
+    /// 永続化に成功した場合のみメモリ上の状態を更新し、変更イベントはロック外で通知する。
+    /// </summary>
+    private Task<GenesisRecordingOutputDirectorySaveResult> PersistAsync(
+        Func<ConfiguredState, ConfiguredState> project,
+        Func<NovaOptions, ConfiguredState, NovaOptions> update,
+        string failureMessage)
     {
-        RecordingTimeshiftPolicy? changedPolicy = null;
         lock (_gate)
         {
-            try
+            var pending = PersistAfterAsync(_pendingSave, project, update, failureMessage);
+            _pendingSave = pending;
+            return pending;
+        }
+    }
+
+    private async Task<GenesisRecordingOutputDirectorySaveResult> PersistAfterAsync(
+        Task previous,
+        Func<ConfiguredState, ConfiguredState> project,
+        Func<NovaOptions, ConfiguredState, NovaOptions> update,
+        string failureMessage)
+    {
+        try
+        {
+            await previous.ConfigureAwait(false);
+        }
+        catch
+        {
+            // 先行保存の例外で後続の直列保存を止めない。
+        }
+
+        ConfiguredState next;
+        lock (_gate)
+        {
+            next = project(CaptureState());
+        }
+
+        try
+        {
+            await _store.UpdateAsync(current => update(current, next)).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (IsSettingsFailure(exception))
+        {
+            lock (_gate)
             {
-                var previousPolicy = RecordingTimeshiftPolicy.FromConfiguredValues(
-                    _configuredTimeshiftRetentionHours,
-                    _configuredTimeshiftMaxTotalGigabytes);
-                _store.UpdateAsync(current => current with
-                {
-                    TimeshiftRetentionHours = retentionHours,
-                    TimeshiftMaxTotalGigabytes = maxTotalGigabytes,
-                }).GetAwaiter().GetResult();
-                _configuredTimeshiftRetentionHours = retentionHours;
-                _configuredTimeshiftMaxTotalGigabytes = maxTotalGigabytes;
-                _error = null;
-                var nextPolicy = RecordingTimeshiftPolicy.FromConfiguredValues(retentionHours, maxTotalGigabytes);
-                if (previousPolicy != nextPolicy)
-                {
-                    changedPolicy = nextPolicy;
-                }
+                _error = failureMessage;
             }
-            catch (Exception exception) when (IsSettingsFailure(exception))
-            {
-                _error = "設定を保存できませんでした。タイムシフト設定は変更されていません。";
-                return GenesisRecordingOutputDirectorySaveResult.Unavailable;
-            }
+
+            return GenesisRecordingOutputDirectorySaveResult.Unavailable;
+        }
+
+        var (changedDirectory, changedPolicy) = Commit(next, error: null);
+        RaiseChanged(changedDirectory, changedPolicy);
+        return GenesisRecordingOutputDirectorySaveResult.Saved;
+    }
+
+    private ConfiguredState CaptureState() => new(
+        _configuredDirectory,
+        _configuredTimeshiftRetentionHours,
+        _configuredTimeshiftMaxTotalGigabytes,
+        _autoRemuxRecordingToMp4,
+        _deleteFlvAfterAutoRemux);
+
+    private (string? ChangedDirectory, RecordingTimeshiftPolicy? ChangedPolicy) Commit(ConfiguredState next, string? error)
+    {
+        lock (_gate)
+        {
+            var previousEffective = _configuredDirectory ?? _defaultDirectory;
+            var previousPolicy = RecordingTimeshiftPolicy.FromConfiguredValues(
+                _configuredTimeshiftRetentionHours,
+                _configuredTimeshiftMaxTotalGigabytes);
+            _configuredDirectory = next.Directory;
+            _configuredTimeshiftRetentionHours = next.RetentionHours;
+            _configuredTimeshiftMaxTotalGigabytes = next.MaxTotalGigabytes;
+            _autoRemuxRecordingToMp4 = next.AutoRemux;
+            _deleteFlvAfterAutoRemux = next.DeleteFlv;
+            _error = error;
+
+            var nextEffective = _configuredDirectory ?? _defaultDirectory;
+            var nextPolicy = RecordingTimeshiftPolicy.FromConfiguredValues(
+                _configuredTimeshiftRetentionHours,
+                _configuredTimeshiftMaxTotalGigabytes);
+            return (
+                string.Equals(previousEffective, nextEffective, StringComparison.Ordinal) ? null : nextEffective,
+                previousPolicy == nextPolicy ? null : nextPolicy);
+        }
+    }
+
+    private void RaiseChanged(string? changedDirectory, RecordingTimeshiftPolicy? changedPolicy)
+    {
+        if (changedDirectory is not null)
+        {
+            EffectiveDirectoryChanged?.Invoke(changedDirectory);
         }
 
         if (changedPolicy is not null)
         {
             TimeshiftPolicyChanged?.Invoke(changedPolicy);
         }
-
-        return GenesisRecordingOutputDirectorySaveResult.Saved;
     }
 
-    private GenesisRecordingOutputDirectorySaveResult Persist(string? configured)
-    {
-        string? changedDirectory = null;
-        lock (_gate)
-        {
-            try
-            {
-                var previousEffective = _configuredDirectory ?? _defaultDirectory;
-                // Read the current document rather than writing a startup
-                // snapshot over unrelated settings (including NAT options).
-                _store.UpdateAsync(current => current with { RecordingOutputDirectory = configured })
-                    .GetAwaiter().GetResult();
-                _configuredDirectory = configured;
-                _error = null;
-                var nextEffective = _configuredDirectory ?? _defaultDirectory;
-                if (!string.Equals(previousEffective, nextEffective, StringComparison.Ordinal))
-                {
-                    changedDirectory = nextEffective;
-                }
-            }
-            catch (Exception exception) when (IsSettingsFailure(exception))
-            {
-                _error = "設定を保存できませんでした。保存先の設定は変更されていません。";
-                return GenesisRecordingOutputDirectorySaveResult.Unavailable;
-            }
-        }
-
-        if (changedDirectory is not null)
-        {
-            EffectiveDirectoryChanged?.Invoke(changedDirectory);
-        }
-
-        return GenesisRecordingOutputDirectorySaveResult.Saved;
-    }
+    private readonly record struct ConfiguredState(
+        string? Directory,
+        int? RetentionHours,
+        int? MaxTotalGigabytes,
+        bool AutoRemux,
+        bool DeleteFlv);
 
     private static bool IsSettingsFailure(Exception exception) =>
         exception is IOException or InvalidDataException or UnauthorizedAccessException or System.Text.Json.JsonException or

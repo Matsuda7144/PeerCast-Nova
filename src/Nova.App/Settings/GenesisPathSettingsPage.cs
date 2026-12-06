@@ -21,8 +21,10 @@ internal sealed class GenesisPathSettingsPage(GenesisGuiNextPlaybackSettings? pl
     private bool _deleteFlvAfterAutoRemuxDraft;
     private GenesisGuiNextPlaybackPreferences _playbackBaseline = GenesisGuiNextPlaybackPreferences.Default;
     private GenesisGuiNextPlaybackPreferences _playbackDraft = GenesisGuiNextPlaybackPreferences.Default;
+    private Task<GenesisRecordingOutputDirectorySaveResult>? _recordingSave;
 
     internal GenesisIntegratedSettingsCategory? Category { get; private set; }
+    internal bool IsSaving => Category == GenesisIntegratedSettingsCategory.Recording && _recordingSave is not null;
     internal string Message { get; private set; } = string.Empty;
     internal bool IsError { get; private set; }
     internal bool Conflict { get; private set; }
@@ -75,6 +77,12 @@ internal sealed class GenesisPathSettingsPage(GenesisGuiNextPlaybackSettings? pl
         if (_released || !Available(category)) return false;
         Category = category;
         Reload();
+        if (IsSaving)
+        {
+            IsError = false;
+            Message = "保存中…";
+            return true;
+        }
         var error = category == GenesisIntegratedSettingsCategory.Recording ? recording?.Presentation.Error : null;
         IsError = error is not null;
         Message = error ?? "未保存の入力は、キャンセルやカテゴリ移動で破棄します。";
@@ -108,7 +116,7 @@ internal sealed class GenesisPathSettingsPage(GenesisGuiNextPlaybackSettings? pl
 
     internal void Refresh()
     {
-        if (_released || Category is null) return;
+        if (_released || Category is null || IsSaving) return;
         if (IsPlayback)
         {
             if (playback!.Preferences == _playbackBaseline) return;
@@ -168,7 +176,7 @@ internal sealed class GenesisPathSettingsPage(GenesisGuiNextPlaybackSettings? pl
 
     internal void Edit(string value)
     {
-        if (_released || Category is null) return;
+        if (_released || Category is null || IsSaving) return;
         Refresh();
         if (IsPlayback)
         {
@@ -183,7 +191,7 @@ internal sealed class GenesisPathSettingsPage(GenesisGuiNextPlaybackSettings? pl
 
     internal void EditTimeshiftRetentionHours(string value)
     {
-        if (_released || Category != GenesisIntegratedSettingsCategory.Recording) return;
+        if (_released || Category != GenesisIntegratedSettingsCategory.Recording || IsSaving) return;
         Refresh();
         if (Conflict) return;
         _timeshiftRetentionHoursDraft = value ?? string.Empty;
@@ -192,7 +200,7 @@ internal sealed class GenesisPathSettingsPage(GenesisGuiNextPlaybackSettings? pl
 
     internal void EditTimeshiftMaxGigabytes(string value)
     {
-        if (_released || Category != GenesisIntegratedSettingsCategory.Recording) return;
+        if (_released || Category != GenesisIntegratedSettingsCategory.Recording || IsSaving) return;
         Refresh();
         if (Conflict) return;
         _timeshiftMaxGigabytesDraft = value ?? string.Empty;
@@ -201,7 +209,7 @@ internal sealed class GenesisPathSettingsPage(GenesisGuiNextPlaybackSettings? pl
 
     internal void SetAutoRemuxToMp4(bool enabled)
     {
-        if (_released || Category != GenesisIntegratedSettingsCategory.Recording) return;
+        if (_released || Category != GenesisIntegratedSettingsCategory.Recording || IsSaving) return;
         Refresh();
         if (Conflict || _autoRemuxDraft == enabled) return;
         _autoRemuxDraft = enabled;
@@ -210,7 +218,7 @@ internal sealed class GenesisPathSettingsPage(GenesisGuiNextPlaybackSettings? pl
 
     internal void SetDeleteFlvAfterAutoRemux(bool enabled)
     {
-        if (_released || !CanEditDeleteFlvAfterAutoRemux) return;
+        if (_released || !CanEditDeleteFlvAfterAutoRemux || IsSaving) return;
         Refresh();
         if (Conflict || !CanEditDeleteFlvAfterAutoRemux || _deleteFlvAfterAutoRemuxDraft == enabled) return;
         _deleteFlvAfterAutoRemuxDraft = enabled;
@@ -228,29 +236,14 @@ internal sealed class GenesisPathSettingsPage(GenesisGuiNextPlaybackSettings? pl
 
     internal bool Save(bool reset = false)
     {
-        if (_released || Category is null) return false;
+        if (_released || Category is null || IsSaving) return false;
         Refresh();
         if (Conflict || reset && !CanReset) return false;
         if (IsPlayback) return SavePlayback(reset);
 
         if (reset)
         {
-            var resetResult = recording!.ResetToDefault();
-            if (resetResult == GenesisRecordingOutputDirectorySaveResult.Saved &&
-                (recording.ConfiguredTimeshiftRetentionHours is not null ||
-                 recording.ConfiguredTimeshiftMaxTotalGigabytes is not null ||
-                 recording.AutoRemuxRecordingToMp4 ||
-                 recording.DeleteFlvAfterAutoRemux))
-            {
-                resetResult = recording.SaveRecordingSettings(
-                    directoryValue: null,
-                    updateDirectory: false,
-                    retentionHours: null,
-                    maxTotalGigabytes: null,
-                    autoRemuxToMp4: false,
-                    deleteFlvAfterAutoRemux: false);
-            }
-
+            var resetResult = recording!.ResetRecordingSettings();
             var resetSaved = resetResult == GenesisRecordingOutputDirectorySaveResult.Saved;
             Message = resetSaved
                 ? "保存しました。" + GenesisRecordingOutputDirectorySettings.NextStartNotice
@@ -277,6 +270,79 @@ internal sealed class GenesisPathSettingsPage(GenesisGuiNextPlaybackSettings? pl
             _deleteFlvAfterAutoRemuxDraft);
         var saved = result == GenesisRecordingOutputDirectorySaveResult.Saved;
         Message = saved ? "保存しました。" + GenesisRecordingOutputDirectorySettings.NextStartNotice : recording.Presentation.Error!;
+        if (saved) Reload();
+        IsError = !saved;
+        return saved;
+    }
+
+    internal Task<GenesisRecordingOutputDirectorySaveResult>? BeginRecordingSave(bool reset = false)
+    {
+        if (_released || Category != GenesisIntegratedSettingsCategory.Recording || _recordingSave is not null)
+        {
+            return null;
+        }
+
+        Refresh();
+        if (Conflict || (reset && !CanReset))
+        {
+            return null;
+        }
+
+        if (reset)
+        {
+            IsError = false;
+            Message = "保存中…";
+            // NovaSettingsStore.UpdateAsync は最初の await 前に同期的なファイル読み込みを行うため ThreadPool で開始する。
+            return _recordingSave = Task.Run(() => recording!.ResetRecordingSettingsAsync());
+        }
+
+        if (!TryParseTimeshiftDraft(out var retentionHours, out var maxGigabytes, out var parseError))
+        {
+            Message = parseError!;
+            IsError = true;
+            return null;
+        }
+
+        var draftPath = Draft;
+        var directoryChanged = _recordingDraft != _recordingBaseline;
+        var autoRemux = _autoRemuxDraft;
+        var deleteFlv = _deleteFlvAfterAutoRemuxDraft;
+        IsError = false;
+        Message = "保存中…";
+        return _recordingSave = Task.Run(() => recording!.SaveRecordingSettingsAsync(
+            draftPath,
+            updateDirectory: directoryChanged,
+            retentionHours,
+            maxGigabytes,
+            autoRemux,
+            deleteFlv));
+    }
+
+    internal bool CompleteRecordingSave(Task<GenesisRecordingOutputDirectorySaveResult> operation)
+    {
+        if (!ReferenceEquals(_recordingSave, operation) || !operation.IsCompleted)
+        {
+            return false;
+        }
+
+        _recordingSave = null;
+        if (_released || Category != GenesisIntegratedSettingsCategory.Recording)
+        {
+            return false;
+        }
+
+        if (!operation.IsCompletedSuccessfully)
+        {
+            IsError = true;
+            Message = "設定を保存できませんでした。設定は変更されていません。";
+            return false;
+        }
+
+        var result = operation.Result;
+        var saved = result == GenesisRecordingOutputDirectorySaveResult.Saved;
+        Message = saved
+            ? "保存しました。" + GenesisRecordingOutputDirectorySettings.NextStartNotice
+            : recording!.Presentation.Error ?? "設定を保存できませんでした。設定は変更されていません。";
         if (saved) Reload();
         IsError = !saved;
         return saved;
@@ -362,7 +428,7 @@ internal sealed class GenesisPathSettingsPage(GenesisGuiNextPlaybackSettings? pl
 
     internal void ReportInputError(string message) { if (!_released && Category is not null) { Message = message; IsError = true; } }
     internal void ReportStatus(string message, bool isError) { if (!_released && Category is not null) { Message = message; IsError = isError; } }
-    internal void Cancel() { if (!_released && Category is not null) { Reload(); Message = "未保存の入力を破棄しました。"; } }
+    internal void Cancel() { if (!_released && Category is not null && !IsSaving) { Reload(); Message = "未保存の入力を破棄しました。"; } }
     internal void Close()
     {
         Category = null;
