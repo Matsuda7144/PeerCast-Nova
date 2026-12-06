@@ -2,6 +2,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Net;
 using System.Net.Sockets;
 using PeerCast.Nova.Core.Channels;
+using PeerCast.Nova.Foundation.Threading;
 using PeerCast.Nova.Network.Pcp;
 using PeerCast.Nova.Network.Policies;
 using PeerCast.Nova.Network.Transport;
@@ -431,7 +432,10 @@ internal sealed partial class GenesisGuiNextPublicChannelComposition : IAsyncDis
                 if (_retired) return;
                 _retired = true;
                 _publicCancellation = _publicStop.CancelAsync();
-                if (_publicRoute is { } route) _ = route.DisposeAsync().AsTask();
+                if (_publicRoute is { } route)
+                {
+                    BackgroundTaskRunner.Observe(route.DisposeAsync(), "PublicChannel.DisposeRoute");
+                }
                 _publicReady.TrySetCanceled(CancellationToken.None);
                 _registration?.Dispose();
                 _retirement.TrySetResult();

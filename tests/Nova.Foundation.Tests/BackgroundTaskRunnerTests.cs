@@ -125,6 +125,114 @@ public sealed class BackgroundTaskRunnerTests
         Assert.Contains(logger.Entries, e => e.Level == LogLevel.Warning && e.Exception is ArgumentException);
     }
 
+    [Fact]
+    public async Task ObserveTask_WhenCompletedSuccessfully_DoesNotLog()
+    {
+        var logger = new RecordingLogger();
+        BackgroundTaskRunner.Observe(Task.CompletedTask, "Test.ObserveCompleted", logger);
+
+        var tcs = new TaskCompletionSource();
+        BackgroundTaskRunner.Observe(tcs.Task, "Test.ObserveAsyncCompleted", logger);
+        tcs.SetResult();
+        await tcs.Task;
+        await Task.Delay(20);
+
+        Assert.Empty(logger.Entries);
+    }
+
+    [Fact]
+    public async Task ObserveTask_WhenFaulted_LogsWarningAndInvokesOnError()
+    {
+        var logger = new RecordingLogger();
+        var syncError = new TaskCompletionSource<Exception>(TaskCreationOptions.RunContinuationsAsynchronously);
+        BackgroundTaskRunner.Observe(
+            Task.FromException(new InvalidOperationException("sync-fault")),
+            "Test.ObserveSyncFault",
+            logger,
+            onError: ex => syncError.TrySetResult(ex));
+
+        var observedSync = await syncError.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.IsType<InvalidOperationException>(observedSync);
+
+        var asyncTcs = new TaskCompletionSource();
+        var asyncError = new TaskCompletionSource<Exception>(TaskCreationOptions.RunContinuationsAsynchronously);
+        BackgroundTaskRunner.Observe(
+            asyncTcs.Task,
+            "Test.ObserveAsyncFault",
+            logger,
+            onError: ex => asyncError.TrySetResult(ex));
+        asyncTcs.SetException(new ArgumentException("async-fault"));
+
+        var observedAsync = await asyncError.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.IsType<ArgumentException>(observedAsync);
+        Assert.Equal(2, logger.Entries.Count);
+        Assert.All(logger.Entries, e => Assert.Equal(LogLevel.Warning, e.Level));
+    }
+
+    [Fact]
+    public async Task ObserveTask_WhenCanceled_RespectsLogCancellationFlag()
+    {
+        var silentLogger = new RecordingLogger();
+        var silentObserved = new TaskCompletionSource<Exception>(TaskCreationOptions.RunContinuationsAsynchronously);
+        BackgroundTaskRunner.Observe(
+            Task.FromCanceled(new CancellationToken(canceled: true)),
+            "Test.ObserveCanceledSilent",
+            silentLogger,
+            onError: ex => silentObserved.TrySetResult(ex));
+
+        _ = await silentObserved.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Empty(silentLogger.Entries);
+
+        var debugLogger = new RecordingLogger();
+        var asyncTcs = new TaskCompletionSource();
+        var debugObserved = new TaskCompletionSource<Exception>(TaskCreationOptions.RunContinuationsAsynchronously);
+        BackgroundTaskRunner.Observe(
+            asyncTcs.Task,
+            "Test.ObserveCanceledLogged",
+            debugLogger,
+            onError: ex => debugObserved.TrySetResult(ex),
+            logCancellation: true);
+        asyncTcs.SetCanceled();
+
+        _ = await debugObserved.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        var entry = Assert.Single(debugLogger.Entries);
+        Assert.Equal(LogLevel.Debug, entry.Level);
+        Assert.Contains("Test.ObserveCanceledLogged", entry.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ObserveValueTask_WhenCompletedSuccessfully_DoesNotLog()
+    {
+        var logger = new RecordingLogger();
+        BackgroundTaskRunner.Observe(ValueTask.CompletedTask, "Test.ObserveValueCompleted", logger);
+
+        var tcs = new TaskCompletionSource();
+        BackgroundTaskRunner.Observe(new ValueTask(tcs.Task), "Test.ObserveValueAsyncCompleted", logger);
+        tcs.SetResult();
+        await tcs.Task;
+        await Task.Delay(20);
+
+        Assert.Empty(logger.Entries);
+    }
+
+    [Fact]
+    public async Task ObserveValueTask_WhenFaulted_LogsWarningAndInvokesOnError()
+    {
+        var logger = new RecordingLogger();
+        var errorObserved = new TaskCompletionSource<Exception>(TaskCreationOptions.RunContinuationsAsynchronously);
+        BackgroundTaskRunner.Observe(
+            ValueTask.FromException(new InvalidOperationException("value-fault")),
+            "Test.ObserveValueFault",
+            logger,
+            onError: ex => errorObserved.TrySetResult(ex));
+
+        var observed = await errorObserved.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.IsType<InvalidOperationException>(observed);
+        var entry = Assert.Single(logger.Entries);
+        Assert.Equal(LogLevel.Warning, entry.Level);
+        Assert.Contains("Test.ObserveValueFault", entry.Message, StringComparison.Ordinal);
+    }
+
     private sealed class RecordingLogger : INovaLogger
     {
         public ConcurrentQueue<(LogLevel Level, string Message, Exception? Exception)> Entries { get; } = new();

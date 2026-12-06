@@ -1,4 +1,5 @@
 using PeerCast.Nova.Core.Channels;
+using PeerCast.Nova.Foundation.Threading;
 using PeerCast.Nova.Network.Pcp;
 using PeerCast.Nova.Network.Publishing;
 using PeerCast.Nova.Network.Rtmp;
@@ -178,7 +179,7 @@ internal sealed partial class NovaObsPublishingLifecycleController : INovaObsPub
             _startFinished!.TrySetResult();
         }
         if (completion is not null) return NovaObsPublishingStartResult.Accepted;
-        _ = RequestStopAsync();
+        BackgroundTaskRunner.Observe(RequestStopAsync(), "ObsPublishing.StopAfterFailedStart");
         return NovaObsPublishingStartResult.Failed;
     }
 

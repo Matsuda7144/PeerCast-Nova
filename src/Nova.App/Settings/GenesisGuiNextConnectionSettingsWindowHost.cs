@@ -1,3 +1,5 @@
+using PeerCast.Nova.Foundation.Threading;
+
 namespace PeerCast.Nova.App;
 
 internal interface IGenesisGuiNextConnectionSettingsWindow : IAsyncDisposable
@@ -60,7 +62,10 @@ internal sealed class GenesisGuiNextConnectionSettingsWindowHost : IAsyncDisposa
         try
         {
             _window = _createWindow is not null ? _createWindow() :
-                GenesisGuiNextConnectionSettingsWindow.TryCreate(_owner, _settings, () => _ = ShowRuntimeStatusAsync());
+                GenesisGuiNextConnectionSettingsWindow.TryCreate(
+                    _owner,
+                    _settings,
+                    () => BackgroundTaskRunner.Observe(ShowRuntimeStatusAsync(), "ConnectionSettingsWindow.ShowRuntimeStatus"));
         }
         catch (GenesisNetworkSettingsWindowCleanupException exception)
         {

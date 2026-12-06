@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Runtime.InteropServices;
+using PeerCast.Nova.Foundation.Logging;
 
 using static PeerCast.Nova.App.Win32NativeMethods;
 
@@ -1078,9 +1079,13 @@ internal sealed class GenesisChannelNotificationSettingsButtonBridge : IAsyncDis
                         exportBackupAsync: _exportBackupAsync, restoreBackupAsync: _restoreBackupAsync)
                     .ConfigureAwait(false);
             }
-            catch
+            catch (OperationCanceledException)
+            {
+            }
+            catch (Exception exception)
             {
                 // Settings actions are auxiliary and must not fault the GUI lifetime.
+                FileNovaLogger.Default.Log(LogLevel.Warning, "Failed to apply settings menu selection.", exception);
             }
         }
     }

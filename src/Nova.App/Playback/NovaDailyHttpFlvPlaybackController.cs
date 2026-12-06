@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using PeerCast.Nova.Core.Channels;
 using PeerCast.Nova.Core.Recording;
+using PeerCast.Nova.Foundation.Threading;
 using PeerCast.Nova.Network.Pcp;
 using PeerCast.Nova.Playback;
 using PeerCast.Nova.Windows;
@@ -245,7 +246,7 @@ internal sealed class NovaDailyHttpFlvPlaybackController :
         catch
         {
             if (diagnostics is not null)
-                _ = diagnostics.DisposeAsync().AsTask();
+                BackgroundTaskRunner.Observe(diagnostics.DisposeAsync(), "Playback.DisposeDiagnostics");
             throw;
         }
     }

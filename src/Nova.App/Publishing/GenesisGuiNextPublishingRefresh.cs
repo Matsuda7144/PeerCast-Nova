@@ -1,3 +1,5 @@
+using PeerCast.Nova.Foundation.Threading;
+
 namespace PeerCast.Nova.App;
 
 internal sealed partial class GenesisGuiNextTabsViewModel
@@ -76,7 +78,8 @@ internal sealed partial class GenesisGuiNextTabsViewModel
         RefreshPublishingStatus();
     }
 
-    internal void RefreshPublishingStatus() => _ = RefreshPublishingStatusAsync();
+    internal void RefreshPublishingStatus() =>
+        BackgroundTaskRunner.Observe(RefreshPublishingStatusAsync(), "Publishing.RefreshStatus");
 
     private void PublishingSettingsChanged()
     {

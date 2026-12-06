@@ -61,7 +61,10 @@ internal sealed partial class GenesisGuiNextTabsViewModel
             _recordingHistoryCancellation.Dispose();
             _recordingHistoryCancellation = new();
         }
-        if (IsRecordingHistoryPage) _ = RefreshRecordingHistoryAsync();
+        if (IsRecordingHistoryPage)
+        {
+            BackgroundTaskRunner.Observe(RefreshRecordingHistoryAsync(), "Tabs.RefreshRecordingHistory");
+        }
     }
 
     public Task RefreshRecordingHistoryAsync(CancellationToken cancellationToken = default)

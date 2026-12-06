@@ -2,6 +2,7 @@ using System.Net;
 using System.Runtime.ExceptionServices;
 using PeerCast.Nova.Core.Channels;
 using PeerCast.Nova.Core.Recording;
+using PeerCast.Nova.Foundation.Threading;
 using PeerCast.Nova.Network.Pcp;
 using PeerCast.Nova.Network.Transport;
 
@@ -478,7 +479,9 @@ internal sealed class GenesisSharedPcpPlaybackRuntime :
 
         foreach (var owner in owners)
         {
-            _ = owner.ReleaseCoordinatorOnceAsync(_composition);
+            BackgroundTaskRunner.Observe(
+                owner.ReleaseCoordinatorOnceAsync(_composition),
+                "SharedPcpPlayback.ReleaseCoordinator");
         }
 
         var retirementTasks = owners

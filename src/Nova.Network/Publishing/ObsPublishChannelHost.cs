@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Sockets;
 using PeerCast.Nova.Core.Channels;
 using PeerCast.Nova.Core.Recording;
+using PeerCast.Nova.Foundation.Threading;
 using PeerCast.Nova.Network.Pcp;
 using PeerCast.Nova.Network.PortMapping;
 using PeerCast.Nova.Network.Rtmp;
@@ -695,10 +696,12 @@ public sealed partial class ObsPublishChannelHost : IAsyncDisposable
             return;
         }
 
-        _ = _relay.TryStartPushRelaySessionAsync(
-            new IPEndPoint(request.Address, request.Port),
-            _pushConnectForTests,
-            cancellationToken);
+        BackgroundTaskRunner.Observe(
+            _relay.TryStartPushRelaySessionAsync(
+                new IPEndPoint(request.Address, request.Port),
+                _pushConnectForTests,
+                cancellationToken),
+            "ObsPublish.StartPushRelay");
     }
 
     private Task<bool> StopWanNetworkAsync()
