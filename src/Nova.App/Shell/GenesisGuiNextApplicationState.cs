@@ -1,4 +1,5 @@
 using PeerCast.Nova.Foundation.Logging;
+using PeerCast.Nova.Foundation.Storage;
 
 namespace PeerCast.Nova.App;
 
@@ -1058,16 +1059,7 @@ internal static class SystemGenesisGuiNextApplicationState
         {
             try
             {
-                var fullPath = Path.GetFullPath(filePath);
-                var directory = Path.GetDirectoryName(fullPath);
-                if (!string.IsNullOrWhiteSpace(directory))
-                {
-                    Directory.CreateDirectory(directory);
-                }
-
-                var temporaryPath = fullPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
-                File.WriteAllText(temporaryPath, serializedBroadcastId);
-                File.Move(temporaryPath, fullPath, overwrite: true);
+                AtomicFileWriter.WriteText(filePath, serializedBroadcastId);
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or NotSupportedException)
             {

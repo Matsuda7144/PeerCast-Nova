@@ -1,4 +1,5 @@
 using System.Text.Json;
+using PeerCast.Nova.Foundation.Storage;
 
 namespace PeerCast.Nova.App;
 
@@ -89,55 +90,20 @@ internal sealed class JsonGenesisGuiNextConnectionPreferencesStore :
         preferences.Validate();
         cancellationToken.ThrowIfCancellationRequested();
         _checkAccess?.Invoke();
-        var directory = Path.GetDirectoryName(_path);
-        if (!string.IsNullOrEmpty(directory))
-        {
-            Directory.CreateDirectory(directory);
-        }
-
-        var temporaryPath = Path.Combine(
-            directory ?? string.Empty,
-            $".{Path.GetFileName(_path)}.{Guid.NewGuid():N}.tmp");
-        try
-        {
-            _checkAccess?.Invoke();
-            await using (var stream = new FileStream(
-                temporaryPath,
-                FileMode.CreateNew,
-                FileAccess.Write,
-                FileShare.None,
-                bufferSize: 4096,
-                FileOptions.Asynchronous | FileOptions.SequentialScan))
-            {
-                await JsonSerializer.SerializeAsync(
-                        stream,
-                        preferences,
-                        SerializerOptions,
-                        cancellationToken)
-                    .ConfigureAwait(false);
-                await stream.FlushAsync(cancellationToken).ConfigureAwait(false);
-            }
-
-            cancellationToken.ThrowIfCancellationRequested();
-            _checkAccess?.Invoke();
-            File.Move(temporaryPath, _path, overwrite: true);
-        }
-        finally
-        {
-            try
-            {
-                _checkAccess?.Invoke();
-                File.Delete(temporaryPath);
-            }
-            catch (IOException)
-            {
-                // Best-effort cleanup must not hide the original save result.
-            }
-            catch (UnauthorizedAccessException)
-            {
-                // Best-effort cleanup must not hide the original save result.
-            }
-        }
+        await AtomicFileWriter.WriteAsync(
+                _path,
+                async (stream, token) =>
+                    await JsonSerializer.SerializeAsync(
+                            stream,
+                            preferences,
+                            SerializerOptions,
+                            token)
+                        .ConfigureAwait(false),
+                beforeCreateTemporary: _checkAccess,
+                beforeReplace: _checkAccess,
+                beforeCleanup: _checkAccess,
+                cancellationToken: cancellationToken)
+            .ConfigureAwait(false);
     }
 }
 

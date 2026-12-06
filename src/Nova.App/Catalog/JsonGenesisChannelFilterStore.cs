@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using PeerCast.Nova.Foundation.Storage;
 
 namespace PeerCast.Nova.App;
 
@@ -63,7 +64,7 @@ internal sealed class JsonGenesisChannelFilterStore : IGenesisChannelFilterStore
             var document = await JsonSerializer.DeserializeAsync<FilterDocument>(
                     stream,
                     SerializerOptions,
-                    cancellationToken)
+                    cancellationToken: cancellationToken)
                 .ConfigureAwait(false);
             if (document is null || document.SchemaVersion != CurrentSchemaVersion || document.Filters is null)
             {
@@ -82,51 +83,18 @@ internal sealed class JsonGenesisChannelFilterStore : IGenesisChannelFilterStore
         ArgumentNullException.ThrowIfNull(filters);
         cancellationToken.ThrowIfCancellationRequested();
         var validated = Validate(filters);
-        var directory = Path.GetDirectoryName(_path);
-        if (!string.IsNullOrEmpty(directory))
-        {
-            Directory.CreateDirectory(directory);
-        }
-
-        var temporaryPath = Path.Combine(
-            directory ?? string.Empty,
-            $".{Path.GetFileName(_path)}.{Guid.NewGuid():N}.tmp");
-        try
-        {
-            await using (var stream = new FileStream(
-                temporaryPath,
-                FileMode.CreateNew,
-                FileAccess.Write,
-                FileShare.None,
-                bufferSize: 4096,
-                FileOptions.Asynchronous | FileOptions.SequentialScan))
-            {
-                var document = new FilterDocument(CurrentSchemaVersion, validated);
-                await JsonSerializer.SerializeAsync(
-                        stream,
-                        document,
-                        SerializerOptions,
-                        cancellationToken)
-                    .ConfigureAwait(false);
-                await stream.FlushAsync(cancellationToken).ConfigureAwait(false);
-            }
-
-            cancellationToken.ThrowIfCancellationRequested();
-            File.Move(temporaryPath, _path, overwrite: true);
-        }
-        finally
-        {
-            try
-            {
-                File.Delete(temporaryPath);
-            }
-            catch (IOException)
-            {
-            }
-            catch (UnauthorizedAccessException)
-            {
-            }
-        }
+        var document = new FilterDocument(CurrentSchemaVersion, validated);
+        await AtomicFileWriter.WriteAsync(
+                _path,
+                async (stream, token) =>
+                    await JsonSerializer.SerializeAsync(
+                            stream,
+                            document,
+                            SerializerOptions,
+                            token)
+                        .ConfigureAwait(false),
+                cancellationToken: cancellationToken)
+            .ConfigureAwait(false);
     }
 
     private static ReadOnlyCollection<GenesisChannelFilterRule> Validate(

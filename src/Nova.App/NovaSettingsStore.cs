@@ -1,5 +1,6 @@
 using System.Text.Json;
 using PeerCast.Nova.Foundation.Configuration;
+using PeerCast.Nova.Foundation.Storage;
 
 namespace PeerCast.Nova.App;
 
@@ -62,20 +63,9 @@ internal sealed class NovaSettingsStore(string path, Action? checkAccess = null,
     {
         checkAccess?.Invoke();
         validate?.Invoke(settings);
-        var directory = Path.GetDirectoryName(Path.GetFullPath(path))!;
-        Directory.CreateDirectory(directory);
-        var temporary = Path.Combine(directory, $".nova-settings-{Guid.NewGuid():N}.tmp");
-        try
-        {
-            await File.WriteAllTextAsync(temporary, JsonSerializer.Serialize(settings, JsonOptions)).ConfigureAwait(false);
-            File.Move(temporary, path, overwrite: true);
-        }
-        finally
-        {
-            if (File.Exists(temporary))
-            {
-                File.Delete(temporary);
-            }
-        }
+        await AtomicFileWriter.WriteTextAsync(
+                path,
+                JsonSerializer.Serialize(settings, JsonOptions))
+            .ConfigureAwait(false);
     }
 }

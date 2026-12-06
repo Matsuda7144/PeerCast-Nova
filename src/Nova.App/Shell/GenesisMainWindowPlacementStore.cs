@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using PeerCast.Nova.Foundation.Configuration;
 using PeerCast.Nova.Foundation.Logging;
+using PeerCast.Nova.Foundation.Storage;
 
 namespace PeerCast.Nova.App;
 
@@ -95,14 +96,8 @@ internal sealed class GenesisMainWindowPlacementStore
 
         try
         {
-            var directory = Path.GetDirectoryName(_path);
-            if (!string.IsNullOrEmpty(directory))
-            {
-                Directory.CreateDirectory(directory);
-            }
-
             var json = JsonSerializer.Serialize(placement, SerializerOptions);
-            File.WriteAllText(_path, json);
+            AtomicFileWriter.WriteText(_path, json);
         }
         catch (Exception exception)
         {

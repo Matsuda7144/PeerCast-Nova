@@ -1,4 +1,6 @@
 using System.Runtime.InteropServices;
+using PeerCast.Nova.Foundation.Logging;
+using PeerCast.Nova.Foundation.Threading;
 using PeerCast.Nova.Network.Publishing;
 
 using static PeerCast.Nova.App.GenesisGuiNextAppShellBridge;
@@ -355,16 +357,28 @@ internal sealed partial class GenesisPublishingTabController
         Volatile.Write(ref _pendingExternalProbeAddress, null);
         Volatile.Write(ref _pendingExternalProbeMessage, null);
         editor.SetStatus("NATから公開IPv4が未取得のため、登録YPへ問い合わせています…");
-        _ = Task.Run(async () =>
+        BackgroundTaskRunner.Run(async () =>
         {
-            var probe = await PcpExternalReachabilityProbe.ProbeAsync(trackerEndpoint, listenPort: 0).ConfigureAwait(false);
-            Volatile.Write(ref _pendingExternalProbeAddress, probe.Succeeded ? probe.ExternalAddress : null);
-            Volatile.Write(ref _pendingExternalProbeMessage, probe.FailureReason);
-            if (!_host.IsDetached && targetPane != 0)
+            try
             {
-                _ = PostMessageW(targetPane, PublishingExternalProbeCompleted, token, 0);
+                var probe = await PcpExternalReachabilityProbe.ProbeAsync(trackerEndpoint, listenPort: 0).ConfigureAwait(false);
+                Volatile.Write(ref _pendingExternalProbeAddress, probe.Succeeded ? probe.ExternalAddress : null);
+                Volatile.Write(ref _pendingExternalProbeMessage, probe.FailureReason);
             }
-        });
+            catch (Exception exception)
+            {
+                FileNovaLogger.Default.Log(LogLevel.Warning, "External IP probe background operation failed.", exception);
+                Volatile.Write(ref _pendingExternalProbeAddress, null);
+                Volatile.Write(ref _pendingExternalProbeMessage, "公開IPv4の取得中にエラーが発生しました。");
+            }
+            finally
+            {
+                if (!_host.IsDetached && targetPane != 0)
+                {
+                    _ = PostMessageW(targetPane, PublishingExternalProbeCompleted, token, 0);
+                }
+            }
+        }, "Publishing.ExternalIpProbe");
     }
 
     internal void CompleteExternalProbe(nuint token)

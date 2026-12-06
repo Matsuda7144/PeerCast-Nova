@@ -1,3 +1,5 @@
+using PeerCast.Nova.Foundation.Threading;
+
 namespace PeerCast.Nova.App;
 
 internal sealed partial class GenesisGuiNextTabsViewModel
@@ -77,7 +79,7 @@ internal sealed partial class GenesisGuiNextTabsViewModel
             _recordingHistoryDrained = new(TaskCreationOptions.RunContinuationsAsynchronously);
             // Capture the task before a synchronous worker can finish.
             var drained = _recordingHistoryDrained;
-            _ = Task.Run(() => QueryRecordingHistoryAsync(drained, cancellationToken), CancellationToken.None);
+            BackgroundTaskRunner.Run(() => QueryRecordingHistoryAsync(drained, cancellationToken), "RecordingHistory.Query");
             return drained.Task;
         }
     }

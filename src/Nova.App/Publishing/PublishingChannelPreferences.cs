@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using PeerCast.Nova.Foundation.Configuration;
+using PeerCast.Nova.Foundation.Storage;
 using PeerCast.Nova.Network.Publishing;
 
 namespace PeerCast.Nova.App;
@@ -259,28 +260,12 @@ internal sealed class JsonPublishingPreferencesStore(string path, Action? before
             Extra = snapshot.Extensions.ToDictionary(pair => pair.Key, pair => pair.Value.Clone()),
         }, JsonOptions);
         if (bytes.Length > MaximumBytes) throw new InvalidDataException("Publishing settings exceed the file limit.");
-        cancellationToken.ThrowIfCancellationRequested();
-        var directory = Path.GetDirectoryName(_path)!;
-        Directory.CreateDirectory(directory);
-        var temporary = Path.Combine(directory, $".{Path.GetFileName(_path)}.{Guid.NewGuid():N}.tmp");
-        try
-        {
-            await using (var file = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096, FileOptions.Asynchronous))
-            {
-                await file.WriteAsync(bytes, cancellationToken).ConfigureAwait(false);
-                await file.FlushAsync(cancellationToken).ConfigureAwait(false);
-                file.Flush(flushToDisk: true);
-            }
-            beforeReplace?.Invoke();
-            cancellationToken.ThrowIfCancellationRequested();
-            File.Move(temporary, _path, overwrite: true);
-        }
-        finally
-        {
-            try { File.Delete(temporary); }
-            catch (IOException) { }
-            catch (UnauthorizedAccessException) { }
-        }
+        await AtomicFileWriter.WriteBytesAsync(
+                _path,
+                bytes,
+                beforeReplace: beforeReplace,
+                cancellationToken: cancellationToken)
+            .ConfigureAwait(false);
     }
 }
 

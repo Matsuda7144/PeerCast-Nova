@@ -3,6 +3,7 @@ using System.IO.Compression;
 using System.Text.Json;
 using PeerCast.Nova.Core.Recording;
 using PeerCast.Nova.Foundation.Configuration;
+using PeerCast.Nova.Foundation.Logging;
 using PeerCast.Nova.Windows;
 
 namespace PeerCast.Nova.App;
@@ -577,8 +578,10 @@ internal static class NovaBackupArchive
                 File.Delete(path);
             }
         }
-        catch (IOException) { }
-        catch (UnauthorizedAccessException) { }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            FileNovaLogger.Default.Log(LogLevel.Debug, $"Failed to delete temporary backup file '{path}'.", exception);
+        }
     }
 
     private static void TryDeleteDirectory(string path)
@@ -590,7 +593,9 @@ internal static class NovaBackupArchive
                 Directory.Delete(path, recursive: true);
             }
         }
-        catch (IOException) { }
-        catch (UnauthorizedAccessException) { }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            FileNovaLogger.Default.Log(LogLevel.Debug, $"Failed to delete temporary backup directory '{path}'.", exception);
+        }
     }
 }

@@ -1,4 +1,5 @@
 using PeerCast.Nova.Core.Channels;
+using PeerCast.Nova.Foundation.Threading;
 
 namespace PeerCast.Nova.Network.Pcp;
 
@@ -96,7 +97,7 @@ public sealed partial class PcpDownstreamRelayServer : IPcpDownstreamRelayContro
         internal Task<PcpDownstreamDisconnectOutcome> Completion => _completion.Task;
         internal void Start()
         {
-            if (Interlocked.Exchange(ref _started, 1) == 0) _ = Task.Run(FinishAsync);
+            if (Interlocked.Exchange(ref _started, 1) == 0) BackgroundTaskRunner.Run(FinishAsync, "PcpDownstreamDisconnect.Finish");
         }
         private async Task FinishAsync()
         {

@@ -2,6 +2,7 @@ using System.Buffers;
 using System.IO.Pipelines;
 using System.Net;
 using System.Net.Sockets;
+using PeerCast.Nova.Foundation.Logging;
 using PeerCast.Nova.Network.Pcp;
 using PeerCast.Nova.Protocol.Pcp;
 
@@ -112,11 +113,15 @@ public static class PcpExternalReachabilityProbe
                 listenerStop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
                 acceptLoop = AcceptTemporaryPingLoopAsync(temporaryListener, probeSessionId, listenerStop.Token);
             }
-            catch (SocketException)
+            catch (SocketException exception)
             {
                 // 既に共有リスナー等で同じポートを待受中の場合は、一時リスナーを使わずにそのまま確認する。
+                FileNovaLogger.Default.Log(LogLevel.Debug, $"Temporary reachability listener could not bind port {listenPort}; probing without temporary listener.", exception);
                 try { temporaryListener?.Stop(); }
-                catch { }
+                catch (Exception stopException)
+                {
+                    FileNovaLogger.Default.Log(LogLevel.Debug, "Failed to stop temporary reachability listener after bind failure.", stopException);
+                }
                 temporaryListener = null;
                 listenerStop?.Dispose();
                 listenerStop = null;
@@ -136,19 +141,28 @@ public static class PcpExternalReachabilityProbe
             if (listenerStop is not null)
             {
                 try { listenerStop.Cancel(); }
-                catch { }
+                catch (Exception exception)
+                {
+                    FileNovaLogger.Default.Log(LogLevel.Debug, "Failed to cancel temporary reachability listener token.", exception);
+                }
             }
 
             if (temporaryListener is not null)
             {
                 try { temporaryListener.Stop(); }
-                catch { }
+                catch (Exception exception)
+                {
+                    FileNovaLogger.Default.Log(LogLevel.Debug, "Failed to stop temporary reachability listener.", exception);
+                }
             }
 
             if (acceptLoop is not null)
             {
                 try { _ = await Task.WhenAny(acceptLoop, Task.Delay(TimeSpan.FromMilliseconds(200), CancellationToken.None)).ConfigureAwait(false); }
-                catch { }
+                catch (Exception exception)
+                {
+                    FileNovaLogger.Default.Log(LogLevel.Debug, "Temporary reachability accept loop did not drain cleanly.", exception);
+                }
             }
 
             listenerStop?.Dispose();
@@ -192,9 +206,10 @@ public static class PcpExternalReachabilityProbe
                 await Task.WhenAll(handlers).ConfigureAwait(false);
             }
         }
-        catch
+        catch (Exception exception)
         {
-            // 一時リスナー停止時の例外は無視する。
+            // 一時リスナー停止時の例外はデバッグ記録のみ行う。
+            FileNovaLogger.Default.Log(LogLevel.Debug, "Temporary reachability accept loop ended with an exception.", exception);
         }
     }
 
@@ -211,9 +226,10 @@ public static class PcpExternalReachabilityProbe
             using var stream = owned.GetStream();
             _ = await HandleTemporaryPingStreamAsync(stream, sessionId, clientTimeout.Token).ConfigureAwait(false);
         }
-        catch
+        catch (Exception exception)
         {
-            // 外部スキャナや不正入力に対しては静かに閉じる。
+            // 外部スキャナや不正入力に対してはデバッグ記録して静かに閉じる。
+            FileNovaLogger.Default.Log(LogLevel.Debug, "Temporary reachability ping client handling failed.", exception);
         }
     }
 
@@ -255,7 +271,10 @@ public static class PcpExternalReachabilityProbe
         finally
         {
             try { await pipeReader.CompleteAsync().ConfigureAwait(false); }
-            catch { }
+            catch (Exception exception)
+            {
+                FileNovaLogger.Default.Log(LogLevel.Debug, "Failed to complete temporary reachability pipe reader.", exception);
+            }
         }
     }
 
@@ -302,9 +321,10 @@ public static class PcpExternalReachabilityProbe
                 await connection.WriteAsync(PcpAnnounceDocument.EncodeAtom(PcpAnnounceCodec.CreateQuit()), budget.Token)
                     .ConfigureAwait(false);
             }
-            catch
+            catch (Exception exception)
             {
-                // 正常結果を取得済みなら QUIT 送信失敗は無視する。
+                // 正常結果を取得済みなら QUIT 送信失敗はデバッグ記録のみ行う。
+                FileNovaLogger.Default.Log(LogLevel.Debug, "Failed to send QUIT after reachability probe succeeded.", exception);
             }
 
             return new(externalAddress is not null || portReachable is not null, externalAddress, portReachable, null);
