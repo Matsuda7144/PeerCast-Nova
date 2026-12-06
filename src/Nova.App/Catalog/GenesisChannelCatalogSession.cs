@@ -26,6 +26,7 @@ internal sealed class GenesisChannelCatalogSession : IAsyncDisposable
     private readonly GenesisYellowPageRefreshDiagnosticTrace? _diagnosticTrace;
     private readonly IGenesisAutomaticRecordingCatalogObserver?
         _automaticRecordingCatalogObserver;
+    private readonly INovaLogger _logger;
     private readonly CancellationTokenSource _lifetimeCancellation;
     private Task _tail = Task.CompletedTask;
     private Task _autoRefreshTask = Task.CompletedTask;
@@ -40,6 +41,7 @@ internal sealed class GenesisChannelCatalogSession : IAsyncDisposable
         GenesisMainViewModel viewModel,
         GenesisGuiNextTabsViewModel? guiNextTabs,
         GenesisYellowPageRefreshDiagnosticTrace? diagnosticTrace,
+        INovaLogger? logger,
         CancellationToken cancellationToken)
     {
         _coordinator = coordinator;
@@ -47,6 +49,7 @@ internal sealed class GenesisChannelCatalogSession : IAsyncDisposable
         _diagnosticTrace = diagnosticTrace;
         _automaticRecordingCatalogObserver =
             viewModel.AutomaticRecordingCatalogObserver;
+        _logger = logger ?? FileNovaLogger.Default;
         GuiNextTabs = guiNextTabs;
         _lifetimeCancellation = CancellationTokenSource.CreateLinkedTokenSource(
             cancellationToken);
@@ -116,6 +119,21 @@ internal sealed class GenesisChannelCatalogSession : IAsyncDisposable
         GenesisMainViewModel viewModel,
         IGenesisChannelPresenceNotificationPublisher notificationPublisher,
         GenesisYellowPageRefreshDiagnosticTrace? diagnosticTrace,
+        CancellationToken cancellationToken = default) =>
+        Create(
+            catalog,
+            viewModel,
+            notificationPublisher,
+            diagnosticTrace,
+            logger: null,
+            cancellationToken);
+
+    internal static GenesisChannelCatalogSession Create(
+        IGenesisChannelCatalog catalog,
+        GenesisMainViewModel viewModel,
+        IGenesisChannelPresenceNotificationPublisher notificationPublisher,
+        GenesisYellowPageRefreshDiagnosticTrace? diagnosticTrace,
+        INovaLogger? logger,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(catalog);
@@ -133,6 +151,7 @@ internal sealed class GenesisChannelCatalogSession : IAsyncDisposable
                 ? guiNextPublisher.Tabs
                 : null,
             diagnosticTrace,
+            logger,
             cancellationToken);
     }
 
@@ -202,7 +221,7 @@ internal sealed class GenesisChannelCatalogSession : IAsyncDisposable
         catch (Exception exception)
         {
             // カタログ実装側のキャンセルコールバック失敗でもドレインを続行する。
-            FileNovaLogger.Default.Log(LogLevel.Warning, "Catalog lifetime cancellation callback failed.", exception);
+            _logger.Log(LogLevel.Warning, "Catalog lifetime cancellation callback failed.", exception);
         }
 
         Task tail;
@@ -224,7 +243,7 @@ internal sealed class GenesisChannelCatalogSession : IAsyncDisposable
         {
             // Coordinator converts expected catalog failures to bounded results and
             // the automatic loop treats lifetime cancellation as normal shutdown.
-            FileNovaLogger.Default.Log(LogLevel.Warning, "Catalog refresh drain ended with an unexpected exception.", exception);
+            _logger.Log(LogLevel.Warning, "Catalog refresh drain ended with an unexpected exception.", exception);
         }
         finally
         {
@@ -334,7 +353,7 @@ internal sealed class GenesisChannelCatalogSession : IAsyncDisposable
             catch (Exception exception)
             {
                 // 前回の更新失敗が後続の更新を妨げないようにする。
-                FileNovaLogger.Default.Log(LogLevel.Warning, "Previous catalog refresh task faulted.", exception);
+                _logger.Log(LogLevel.Warning, "Previous catalog refresh task faulted.", exception);
             }
 
             if (Volatile.Read(ref _disposed) != 0 ||
@@ -382,7 +401,7 @@ internal sealed class GenesisChannelCatalogSession : IAsyncDisposable
                         catch (Exception exception)
                         {
                             // 自動録画観測の失敗でチャンネル一覧更新全体を失敗扱いにしない。
-                            FileNovaLogger.Default.Log(LogLevel.Warning, "Automatic recording catalog observation failed.", exception);
+                            _logger.Log(LogLevel.Warning, "Automatic recording catalog observation failed.", exception);
                         }
                     }
 
@@ -398,7 +417,7 @@ internal sealed class GenesisChannelCatalogSession : IAsyncDisposable
                     catch (Exception exception)
                     {
                         // 録画一覧投影の失敗でカタログ表示を失敗扱いにしない。
-                        FileNovaLogger.Default.Log(LogLevel.Warning, "Failed to refresh active recordings during catalog refresh.", exception);
+                        _logger.Log(LogLevel.Warning, "Failed to refresh active recordings during catalog refresh.", exception);
                     }
                 }
             }
@@ -408,7 +427,7 @@ internal sealed class GenesisChannelCatalogSession : IAsyncDisposable
             }
             catch (Exception exception)
             {
-                FileNovaLogger.Default.Log(LogLevel.Warning, "Channel catalog refresh faulted.", exception);
+                _logger.Log(LogLevel.Warning, "Channel catalog refresh faulted.", exception);
                 result = GenesisChannelCatalogRefreshResult.Faulted;
             }
 
@@ -417,7 +436,7 @@ internal sealed class GenesisChannelCatalogSession : IAsyncDisposable
         }
         catch (Exception exception)
         {
-            FileNovaLogger.Default.Log(LogLevel.Warning, "Channel catalog refresh outer task faulted.", exception);
+            _logger.Log(LogLevel.Warning, "Channel catalog refresh outer task faulted.", exception);
             completion.TrySetResult(GenesisChannelCatalogRefreshResult.Faulted);
         }
     }
@@ -462,7 +481,7 @@ internal sealed class GenesisChannelCatalogSession : IAsyncDisposable
         {
             // Playing-tab observers are auxiliary GUI surfaces and must not turn
             // a playback state transition into a playback command failure.
-            FileNovaLogger.Default.Log(LogLevel.Warning, "Failed to update GuiNext playback tab projection.", exception);
+            _logger.Log(LogLevel.Warning, "Failed to update GuiNext playback tab projection.", exception);
         }
     }
 
@@ -478,7 +497,7 @@ internal sealed class GenesisChannelCatalogSession : IAsyncDisposable
         catch (Exception exception)
         {
             // Recording-page projection is auxiliary and cannot affect Core state.
-            FileNovaLogger.Default.Log(LogLevel.Warning, "Failed to update GuiNext active recordings projection.", exception);
+            _logger.Log(LogLevel.Warning, "Failed to update GuiNext active recordings projection.", exception);
         }
     }
 
@@ -531,7 +550,7 @@ internal sealed class GenesisChannelCatalogSession : IAsyncDisposable
             {
                 // Diagnostics observers are auxiliary GUI surfaces and must not
                 // turn a bounded catalog refresh into a refresh failure.
-                FileNovaLogger.Default.Log(LogLevel.Warning, "Catalog diagnostics observer failed.", exception);
+                _logger.Log(LogLevel.Warning, "Catalog diagnostics observer failed.", exception);
             }
         }
     }

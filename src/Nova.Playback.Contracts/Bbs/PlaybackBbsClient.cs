@@ -54,6 +54,7 @@ public sealed partial class PlaybackBbsClient : IPlaybackBbsClient
             {
                 AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate,
                 CookieContainer = new CookieContainer(),
+                PooledConnectionLifetime = TimeSpan.FromMinutes(2),
                 UseCookies = true,
             };
             _httpClient = new HttpClient(socketsHandler, disposeHandler: true);

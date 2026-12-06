@@ -41,6 +41,7 @@ internal sealed class GenesisRecordingRemuxService : IAsyncDisposable
     private readonly Func<IReadOnlyList<RecordingLiveFileHandle>> _getActiveLiveHandles;
     private readonly Func<string, string, IProgress<FlvToMp4RemuxProgress>?, CancellationToken, Task<FlvToMp4RemuxResult>> _remuxFileAsync;
     private readonly Func<IReadOnlyCollection<string>>? _getProtectedPlaybackPaths;
+    private readonly INovaLogger _logger;
     private readonly CancellationTokenSource _shutdown = new();
     private readonly object _gate = new();
     private readonly HashSet<string> _inProgressPaths = new(PathComparer);
@@ -52,12 +53,14 @@ internal sealed class GenesisRecordingRemuxService : IAsyncDisposable
     internal GenesisRecordingRemuxService(
         Func<IReadOnlyList<RecordingLiveFileHandle>> getActiveLiveHandles,
         Func<string, string, IProgress<FlvToMp4RemuxProgress>?, CancellationToken, Task<FlvToMp4RemuxResult>>? remuxFileAsync = null,
-        Func<IReadOnlyCollection<string>>? getProtectedPlaybackPaths = null)
+        Func<IReadOnlyCollection<string>>? getProtectedPlaybackPaths = null,
+        INovaLogger? logger = null)
     {
         ArgumentNullException.ThrowIfNull(getActiveLiveHandles);
         _getActiveLiveHandles = getActiveLiveHandles;
         _remuxFileAsync = remuxFileAsync ?? FlvToMp4Remuxer.RemuxFileAsync;
         _getProtectedPlaybackPaths = getProtectedPlaybackPaths;
+        _logger = logger ?? FileNovaLogger.Default;
     }
 
     internal ValueTask<GenesisRecordingRemuxResult> RemuxToMp4Async(
@@ -171,7 +174,7 @@ internal sealed class GenesisRecordingRemuxService : IAsyncDisposable
             {
                 var finalOutput = remuxResult.OutputPath ?? destinationPath;
                 var sourceDeleted = deleteSourceOnSuccess && TryDeleteSourceFlvSafely(normalizedPath, finalOutput);
-                FileNovaLogger.Default.Log(
+                _logger.Log(
                     LogLevel.Information,
                     string.Create(
                         CultureInfo.InvariantCulture,
@@ -196,7 +199,7 @@ internal sealed class GenesisRecordingRemuxService : IAsyncDisposable
                 _ => GenesisRecordingRemuxStatus.Failed,
             };
 
-            FileNovaLogger.Default.Log(
+            _logger.Log(
                 LogLevel.Warning,
                 $"録画ファイルの無劣化 MP4 変換に失敗しました ({mappedStatus}): {normalizedPath} - {remuxResult.ErrorMessage}");
             return new(
@@ -211,7 +214,7 @@ internal sealed class GenesisRecordingRemuxService : IAsyncDisposable
         }
         catch (Exception exception) when (IsSafeIoFailure(exception))
         {
-            FileNovaLogger.Default.Log(LogLevel.Warning, $"MP4 変換で入出力エラーが発生しました: {normalizedPath}", exception);
+            _logger.Log(LogLevel.Warning, $"MP4 変換で入出力エラーが発生しました: {normalizedPath}", exception);
             return new(
                 GenesisRecordingRemuxStatus.Failed,
                 Message: $"MP4 への変換に失敗しました:\n{exception.Message}");
@@ -261,7 +264,7 @@ internal sealed class GenesisRecordingRemuxService : IAsyncDisposable
                     }
                     catch (Exception callbackException)
                     {
-                        FileNovaLogger.Default.Log(
+                        _logger.Log(
                             LogLevel.Warning,
                             "自動 MP4 変換完了後の後処理でエラーが発生しました。",
                             callbackException);
@@ -273,7 +276,7 @@ internal sealed class GenesisRecordingRemuxService : IAsyncDisposable
                 }
                 catch (Exception exception)
                 {
-                    FileNovaLogger.Default.Log(
+                    _logger.Log(
                         LogLevel.Warning,
                         $"録画完了後の自動 MP4 変換で予期しないエラーが発生しました: {filePath}",
                         exception);
@@ -374,7 +377,7 @@ internal sealed class GenesisRecordingRemuxService : IAsyncDisposable
         }
         catch (Exception exception)
         {
-            FileNovaLogger.Default.Log(
+            _logger.Log(
                 LogLevel.Warning,
                 "再生中ファイル一覧の取得に失敗したため、元 FLV ファイルの削除を安全のためスキップします。",
                 exception);
@@ -400,7 +403,7 @@ internal sealed class GenesisRecordingRemuxService : IAsyncDisposable
         {
             if (!File.Exists(destinationMp4Path))
             {
-                FileNovaLogger.Default.Log(
+                _logger.Log(
                     LogLevel.Warning,
                     $"変換先 MP4 が確認できないため、元 FLV の削除をスキップしました: {normalizedSourcePath}");
                 return false;
@@ -409,7 +412,7 @@ internal sealed class GenesisRecordingRemuxService : IAsyncDisposable
             var outputInfo = new FileInfo(destinationMp4Path);
             if (outputInfo.Length <= 0)
             {
-                FileNovaLogger.Default.Log(
+                _logger.Log(
                     LogLevel.Warning,
                     $"変換先 MP4 のサイズが 0 のため、元 FLV の削除をスキップしました: {normalizedSourcePath}");
                 return false;
@@ -423,7 +426,7 @@ internal sealed class GenesisRecordingRemuxService : IAsyncDisposable
             var sourceAttrs = File.GetAttributes(normalizedSourcePath);
             if ((sourceAttrs & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0)
             {
-                FileNovaLogger.Default.Log(
+                _logger.Log(
                     LogLevel.Warning,
                     $"シンボリックリンク等のため、元 FLV の削除をスキップしました: {normalizedSourcePath}");
                 return false;
@@ -431,7 +434,7 @@ internal sealed class GenesisRecordingRemuxService : IAsyncDisposable
 
             if (IsActiveRecordingPath(normalizedSourcePath))
             {
-                FileNovaLogger.Default.Log(
+                _logger.Log(
                     LogLevel.Information,
                     $"録画中のため元 FLV の削除をスキップしました: {normalizedSourcePath}");
                 return false;
@@ -439,7 +442,7 @@ internal sealed class GenesisRecordingRemuxService : IAsyncDisposable
 
             if (IsProtectedPlaybackPath(normalizedSourcePath))
             {
-                FileNovaLogger.Default.Log(
+                _logger.Log(
                     LogLevel.Information,
                     $"再生中のため元 FLV の削除をスキップしました: {normalizedSourcePath}");
                 return false;
@@ -450,7 +453,7 @@ internal sealed class GenesisRecordingRemuxService : IAsyncDisposable
         }
         catch (Exception exception) when (IsSafeIoFailure(exception))
         {
-            FileNovaLogger.Default.Log(
+            _logger.Log(
                 LogLevel.Warning,
                 $"MP4 変換後の元 FLV 削除に失敗しました（MP4 は保持されています）: {normalizedSourcePath}",
                 exception);

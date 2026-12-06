@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.IO.Compression;
 using System.Security.Cryptography;
+using PeerCast.Nova.Foundation.Net;
 
 namespace PeerCast.Nova.Windows;
 
@@ -221,10 +222,10 @@ internal sealed class LibMpvRuntimeProvisioner
         IProgress<LibMpvSetupProgress>? progress,
         CancellationToken cancellationToken)
     {
-        using var http = _handler is null
-            ? new HttpClient { Timeout = TimeSpan.FromMinutes(5) }
-            : new HttpClient(_handler, disposeHandler: false) { Timeout = TimeSpan.FromMinutes(5) };
-        http.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "PeerCastNova");
+        using var http = NovaHttpClientFactory.Create(
+            timeout: TimeSpan.FromMinutes(5),
+            userAgent: "PeerCastNova",
+            handler: _handler);
 
         using var response = await http.GetAsync(_archiveUrl, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
             .ConfigureAwait(false);
