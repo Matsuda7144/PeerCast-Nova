@@ -17,6 +17,8 @@ csharp_style_namespace_declarations = file_scoped:suggestion
 csharp_style_var_for_built_in_types = false:suggestion
 csharp_style_var_when_type_is_apparent = true:suggestion
 dotnet_diagnostic.IDE0005.severity = warning
+# 広範な catch (Exception) はエディタ・レビューで常に可視化する。
+dotnet_diagnostic.CA1031.severity = suggestion
 
 [src/Nova.Playback/PlaybackSourceBoundOneFrameDecodeBoundary.cs]
 # Ordinary one-frame calls accept cancellation without a budget. The optional reusable
@@ -61,4 +63,9 @@ dotnet_diagnostic.CA1859.severity = none
 [tests/Nova.Playback.Tests/PlaybackApprovedExternalRuntimeWindowsLifecycleBoundaryTests.cs]
 # Fixed inline order assertions keep each ADR-0134 lifecycle proof adjacent to the operation
 # under test; the arrays are short, immutable expectations rather than shared test state.
+# 契約テストの短いインライン配列が期待値として読みやすいため維持する。
 dotnet_diagnostic.CA1861.severity = none
+
+[src/Nova.Protocol.Pcp/*.cs]
+# 純粋なプロトコルパーサー層では無制限の一般例外捕捉を禁止し、エラーを型または契約例外として返す。
+dotnet_diagnostic.CA1031.severity = warning

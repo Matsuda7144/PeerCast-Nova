@@ -47,10 +47,36 @@ public sealed partial class RepositoryDocumentationSynchronizationTests
         ValidateMarkdownLinks(root, "CONTRIBUTING.md", issues);
         ValidateMarkdownLinks(root, "SECURITY.md", issues);
         ValidateMarkdownLinks(root, "NAVIGATION.md", issues);
+        ValidateMarkdownLinks(root, "ROADMAP.md", issues);
+        ValidateMarkdownLinks(root, "docs/history/ROADMAP-HISTORY.md", issues);
+        ValidateMarkdownLinks(root, "docs/adr/INDEX.md", issues);
         ValidateMarkdownLinks(root, "CHANGELOG.md", issues);
         ValidateRoadmapDocumentPaths(root, issues);
 
         Assert.True(issues.Count == 0, string.Join(Environment.NewLine, issues));
+    }
+
+    [Fact]
+    public void AdrIndex_CoversAllAdrFiles()
+    {
+        var root = FindRepositoryRoot();
+        var indexPath = Path.Combine(root, "docs", "adr", "INDEX.md");
+        Assert.True(File.Exists(indexPath), "docs/adr/INDEX.md is missing.");
+
+        var indexContent = File.ReadAllText(indexPath);
+        var adrFiles = Directory.EnumerateFiles(
+                Path.Combine(root, "docs", "adr"),
+                "ADR-*.md",
+                SearchOption.TopDirectoryOnly)
+            .Select(Path.GetFileName)
+            .OrderBy(static name => name, StringComparer.Ordinal)
+            .ToArray();
+
+        Assert.NotEmpty(adrFiles);
+        var missing = adrFiles
+            .Where(name => !indexContent.Contains($"({name})", StringComparison.Ordinal))
+            .ToArray();
+        Assert.True(missing.Length == 0, $"docs/adr/INDEX.md is missing ADR entries: {string.Join(", ", missing)}");
     }
 
     [Fact]
@@ -145,16 +171,20 @@ public sealed partial class RepositoryDocumentationSynchronizationTests
         string root,
         List<string> issues)
     {
-        var content = File.ReadAllText(Path.Combine(root, "ROADMAP.md"));
-        foreach (Match match in RoadmapDocumentPath().Matches(content))
+        foreach (var relativePath in new[] { "ROADMAP.md", "docs/history/ROADMAP-HISTORY.md" })
         {
-            var target = match.Groups["target"].Value;
-            var resolved = Path.Combine(
-                root,
-                target.Replace('/', Path.DirectorySeparatorChar));
-            if (!File.Exists(resolved))
+            var resolvedSource = Path.Combine(root, relativePath.Replace('/', Path.DirectorySeparatorChar));
+            var content = File.ReadAllText(resolvedSource);
+            foreach (Match match in RoadmapDocumentPath().Matches(content))
             {
-                issues.Add($"Missing ROADMAP document path: {target}");
+                var target = match.Groups["target"].Value;
+                var resolved = Path.Combine(
+                    root,
+                    target.Replace('/', Path.DirectorySeparatorChar));
+                if (!File.Exists(resolved))
+                {
+                    issues.Add($"Missing {relativePath} document path: {target}");
+                }
             }
         }
     }

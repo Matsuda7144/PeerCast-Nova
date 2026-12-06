@@ -111,10 +111,12 @@ public sealed class PcpAtomPipeReader
                 {
                     await _reader.CompleteAsync(failure).ConfigureAwait(false);
                 }
+#pragma warning disable CA1031 // 一次例外（フレーミング／キャンセル例外）の送出を優先するため、既に例外発生中の CompleteAsync 失敗のみ抑制する。
                 catch when (failure is not null)
                 {
                     // Preserve the primary framing or cancellation exception.
                 }
+#pragma warning restore CA1031
             }
         }
     }
