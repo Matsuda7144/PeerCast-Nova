@@ -118,5 +118,66 @@ public sealed class GenesisGeneralSettingsPageTests : IDisposable
         Assert.Equal(NovaGuiMode.Modern, page.Draft);
     }
 
+    [Fact]
+    public async Task BeginSaveAndCompleteSaveUpdateDraftAndSuppressConcurrentEdits()
+    {
+        await Store.SaveAsync(new() { GuiMode = NovaGuiMode.Modern });
+        var appearance = new GenesisAppearanceSettings(Store);
+        var page = new GenesisGeneralSettingsPage(appearance);
+        Assert.True(page.Open());
+        Assert.Null(page.BeginSave());
+
+        page.Select(NovaGuiMode.Classic);
+        var save = page.BeginSave();
+        Assert.NotNull(save);
+        Assert.True(page.IsSaving);
+
+        // 保存中は変更・キャンセル・二重保存を受け付けない
+        page.Select(NovaGuiMode.Modern);
+        Assert.Equal(NovaGuiMode.Classic, page.Draft);
+        page.Cancel();
+        Assert.Equal(NovaGuiMode.Classic, page.Draft);
+        Assert.Null(page.BeginSave());
+
+        _ = await save!;
+        Assert.True(page.CompleteSave(save));
+        Assert.False(page.IsSaving);
+        Assert.False(page.IsDirty);
+        Assert.False(page.IsError);
+        Assert.Equal(NovaGuiMode.Classic, page.ConfiguredMode);
+        Assert.Equal(NovaGuiMode.Classic, Store.Load().GuiMode);
+    }
+
+    [Fact]
+    public async Task BeginSaveFailureAndCloseWhileSavingPreserveConsistency()
+    {
+        await Store.SaveAsync(new() { GuiMode = NovaGuiMode.Modern });
+        var fail = true;
+        var appearance = new GenesisAppearanceSettings(new(SettingsPath, () => { if (fail) throw new IOException("test"); }));
+        var page = new GenesisGeneralSettingsPage(appearance);
+        Assert.True(page.Open());
+        page.Select(NovaGuiMode.Classic);
+
+        var failedSave = page.BeginSave()!;
+        _ = await failedSave;
+        Assert.False(page.CompleteSave(failedSave));
+        Assert.False(page.IsSaving);
+        Assert.True(page.IsError);
+        Assert.True(page.IsDirty);
+        Assert.Equal(NovaGuiMode.Modern, page.ConfiguredMode);
+
+        // 失敗後はリトライでき、保存中に Close しても状態が破損しない
+        fail = false;
+        var retrySave = page.BeginSave()!;
+        page.Close();
+        Assert.False(page.IsOpen);
+        _ = await retrySave;
+        Assert.False(page.CompleteSave(retrySave));
+        Assert.False(page.IsSaving);
+        Assert.True(page.Open());
+        Assert.Equal(NovaGuiMode.Classic, page.Draft);
+        Assert.False(page.IsDirty);
+    }
+
     public void Dispose() { if (Directory.Exists(_root)) Directory.Delete(_root, recursive: true); }
 }

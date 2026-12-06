@@ -7,7 +7,9 @@ internal sealed class GenesisGeneralSettingsPage(GenesisAppearanceSettings setti
 {
     private bool _disposed;
     private NovaGuiMode _observedMode = settings.ConfiguredMode;
+    private Task<bool>? _save;
     internal bool IsOpen { get; private set; }
+    internal bool IsSaving => _save is not null;
     internal NovaGuiMode Draft { get; private set; } = settings.ConfiguredMode;
     internal NovaGuiMode RuntimeMode => settings.CurrentRuntimeMode;
     internal NovaGuiMode ConfiguredMode => settings.ConfiguredMode;
@@ -22,6 +24,7 @@ internal sealed class GenesisGeneralSettingsPage(GenesisAppearanceSettings setti
         if (_disposed) return false;
         if (IsOpen) return true;
         IsOpen = true;
+        if (IsSaving) return true;
         Draft = _observedMode = ConfiguredMode;
         Message = settings.Error ?? (settings.HasLiveSwitchHandler
             ? "保存すると再起動なしで表示モードを切り替えます。"
@@ -32,7 +35,7 @@ internal sealed class GenesisGeneralSettingsPage(GenesisAppearanceSettings setti
 
     internal void Refresh()
     {
-        if (!IsOpen || _disposed || _observedMode == ConfiguredMode) return;
+        if (!IsOpen || _disposed || IsSaving || _observedMode == ConfiguredMode) return;
         if (Draft == _observedMode) Draft = ConfiguredMode;
         _observedMode = ConfiguredMode;
         Message = IsDirty ? "保存済みの表示モードが更新されました。未保存の変更があります。" : "保存済みの表示モードが更新されました。";
@@ -41,7 +44,7 @@ internal sealed class GenesisGeneralSettingsPage(GenesisAppearanceSettings setti
 
     internal void Select(NovaGuiMode mode)
     {
-        if (!IsOpen || _disposed || !Enum.IsDefined(mode)) return;
+        if (!IsOpen || _disposed || IsSaving || !Enum.IsDefined(mode)) return;
         Refresh();
         Draft = mode;
         IsError = false;
@@ -54,7 +57,7 @@ internal sealed class GenesisGeneralSettingsPage(GenesisAppearanceSettings setti
 
     internal bool Save()
     {
-        if (!IsOpen || _disposed) return false;
+        if (!IsOpen || _disposed || IsSaving) return false;
         Refresh();
         if (!IsDirty) { Message = "保存する変更はありません。"; return !IsError; }
         var saved = settings.Save(Draft);
@@ -66,9 +69,52 @@ internal sealed class GenesisGeneralSettingsPage(GenesisAppearanceSettings setti
         return saved;
     }
 
+    internal Task<bool>? BeginSave()
+    {
+        if (!IsOpen || _disposed || IsSaving) return null;
+        Refresh();
+        if (!IsDirty)
+        {
+            Message = "保存する変更はありません。";
+            return null;
+        }
+
+        var draft = Draft;
+        IsError = false;
+        Message = "保存中…";
+        // NovaSettingsStore.UpdateAsync は最初の await 前に同期的なファイル読み込みを行うため ThreadPool で開始する。
+        return _save = Task.Run(() => settings.SaveAsync(draft));
+    }
+
+    internal bool CompleteSave(Task<bool> operation)
+    {
+        if (!ReferenceEquals(_save, operation) || !operation.IsCompleted) return false;
+        _save = null;
+        if (_disposed || !IsOpen) return false;
+        if (!operation.IsCompletedSuccessfully)
+        {
+            IsError = true;
+            Message = "設定を保存できませんでした。表示モードの設定は変更されていません。";
+            return false;
+        }
+
+        var saved = operation.Result;
+        if (saved)
+        {
+            _observedMode = ConfiguredMode;
+            Draft = ConfiguredMode;
+        }
+
+        IsError = !saved;
+        Message = saved
+            ? (settings.HasLiveSwitchHandler ? "保存しました。表示モードを切り替えます。" : "保存しました。次回起動時から適用されます。")
+            : settings.Error ?? "設定を保存できませんでした。表示モードの設定は変更されていません。";
+        return saved;
+    }
+
     internal void Cancel()
     {
-        if (!IsOpen || _disposed) return;
+        if (!IsOpen || _disposed || IsSaving) return;
         Draft = _observedMode = ConfiguredMode;
         IsError = false;
         Message = "未保存の変更を破棄しました。";
@@ -77,7 +123,10 @@ internal sealed class GenesisGeneralSettingsPage(GenesisAppearanceSettings setti
     internal void Close()
     {
         if (!IsOpen) return;
-        Cancel();
+        if (!IsSaving)
+        {
+            Cancel();
+        }
         IsOpen = false;
     }
 

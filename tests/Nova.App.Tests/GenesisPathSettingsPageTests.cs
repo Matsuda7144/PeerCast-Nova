@@ -362,6 +362,62 @@ public sealed class GenesisPathSettingsPageTests : IDisposable
         Assert.False(recording.DeleteFlvAfterAutoRemux);
     }
 
+    [Fact]
+    public async Task BeginRecordingSaveAndCompleteRecordingSaveHandleNormalValidationResetAndFailure()
+    {
+        var fail = false;
+        var store = new NovaSettingsStore(SettingsFile, () => { if (fail) throw new IOException("test"); });
+        var recording = new GenesisRecordingOutputDirectorySettings(store, _root);
+        var page = new GenesisPathSettingsPage(null, recording);
+        Assert.True(page.Open(GenesisIntegratedSettingsCategory.Recording));
+
+        // 検証エラー時は Task を開始せず即時エラー表示になる
+        page.EditTimeshiftRetentionHours("-1");
+        Assert.Null(page.BeginRecordingSave());
+        Assert.False(page.IsSaving);
+        Assert.True(page.IsError);
+
+        // 正常保存フローと保存中ガード
+        page.Cancel();
+        var nextDir = Path.Combine(_root, "async-rec");
+        page.Edit(nextDir);
+        page.EditTimeshiftRetentionHours("48");
+        page.SetAutoRemuxToMp4(true);
+        var save = page.BeginRecordingSave();
+        Assert.NotNull(save);
+        Assert.True(page.IsSaving);
+        page.Edit(Path.Combine(_root, "ignored-during-save"));
+        Assert.Equal(nextDir, page.Draft);
+        Assert.Null(page.BeginRecordingSave());
+
+        _ = await save!;
+        Assert.True(page.CompleteRecordingSave(save));
+        Assert.False(page.IsSaving);
+        Assert.False(page.IsDirty);
+        Assert.Equal(nextDir, recording.CurrentRuntimeDirectory);
+        Assert.Equal(48, recording.CurrentTimeshiftRetentionHours);
+        Assert.True(recording.AutoRemuxRecordingToMp4);
+
+        // 失敗時はエラー復帰し、下書きを保持してリトライ可能
+        fail = true;
+        page.Edit(Path.Combine(_root, "fail-rec"));
+        var failedSave = page.BeginRecordingSave()!;
+        _ = await failedSave;
+        Assert.False(page.CompleteRecordingSave(failedSave));
+        Assert.False(page.IsSaving);
+        Assert.True(page.IsError);
+        Assert.Equal(nextDir, recording.CurrentRuntimeDirectory);
+
+        // リセット保存で一括既定復帰
+        fail = false;
+        var resetSave = page.BeginRecordingSave(reset: true)!;
+        _ = await resetSave;
+        Assert.True(page.CompleteRecordingSave(resetSave));
+        Assert.Equal(_root, recording.CurrentRuntimeDirectory);
+        Assert.Equal(168, recording.CurrentTimeshiftRetentionHours);
+        Assert.False(recording.AutoRemuxRecordingToMp4);
+    }
+
     private sealed class TestSound : IGenesisSystemNotificationSoundPlayer
     {
         internal int Calls;

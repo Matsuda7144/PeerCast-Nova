@@ -508,7 +508,15 @@ internal sealed partial class GenesisIntegratedSettingsController
         }
         else if (id == SettingsResetId && control == _settingsReset && PathCategory)
         {
-            _ = _pathSettings!.Save(reset: true);
+            if (PlaybackCategory)
+            {
+                _ = _pathSettings!.Save(reset: true);
+            }
+            else if (_pathSettings!.BeginRecordingSave(reset: true) is { } save)
+            {
+                ObserveRecordingSave(save, focusBackOnSuccess: false);
+            }
+
             Refresh();
         }
         else if (id == SetupLibMpvId && control == _setupLibMpv && PlaybackCategory)
@@ -659,7 +667,10 @@ internal sealed partial class GenesisIntegratedSettingsController
                 _ = SetWindowTextW(_timeshiftSummaryLabel, "現在: " + page.TimeshiftSummaryText + "（0=無制限）");
                 _ = SendMessageW(_autoRemuxToMp4, 0x00F1, page.AutoRemuxToMp4Draft ? 1u : 0u, 0);
                 _ = SendMessageW(_deleteFlvAfterAutoRemux, 0x00F1, page.DeleteFlvAfterAutoRemuxDraft ? 1u : 0u, 0);
-                _ = EnableWindow(_deleteFlvAfterAutoRemux, page.CanEditDeleteFlvAfterAutoRemux);
+                _ = EnableWindow(_timeshiftRetentionInput, !page.IsSaving);
+                _ = EnableWindow(_timeshiftMaxGbInput, !page.IsSaving);
+                _ = EnableWindow(_autoRemuxToMp4, !page.IsSaving);
+                _ = EnableWindow(_deleteFlvAfterAutoRemux, page.CanEditDeleteFlvAfterAutoRemux && !page.IsSaving);
             }
 
             _updatingSettingsPath = true;
@@ -700,10 +711,12 @@ internal sealed partial class GenesisIntegratedSettingsController
 
             _ = SetWindowTextW(_settingsReset, PlaybackCategory ? "未設定に戻す" : "既定値に戻す");
             _ = SetWindowTextW(_generalStatus, page.Message);
-            _ = EnableWindow(_generalSave, page.IsDirty && !page.Conflict);
-            _ = EnableWindow(_generalCancel, page.IsDirty || page.Conflict || page.IsError);
+            _ = EnableWindow(_settingsPath, !page.IsSaving);
+            _ = EnableWindow(_settingsBrowse, !page.IsSaving);
+            _ = EnableWindow(_generalSave, page.IsDirty && !page.Conflict && !page.IsSaving);
+            _ = EnableWindow(_generalCancel, (page.IsDirty || page.Conflict || page.IsError) && !page.IsSaving);
             _ = ShowWindow(_settingsReset, page.CanReset ? ShowWindowShowNoActivate : ShowWindowHide);
-            _ = EnableWindow(_settingsReset, !page.Conflict);
+            _ = EnableWindow(_settingsReset, !page.Conflict && !page.IsSaving);
             var setupButtonText = _settingUpLibMpv
                 ? "導入中..."
                 : PlaybackCategory && page.CanSetupLibMpv
@@ -905,6 +918,72 @@ internal sealed partial class GenesisIntegratedSettingsController
                 }
             });
         }, "Settings.CheckUpdates");
+    }
+
+    private void ObserveGeneralSave(Task<bool> save)
+    {
+        BackgroundTaskRunner.Run(async () =>
+        {
+            try
+            {
+                _ = await save.ConfigureAwait(false);
+            }
+            catch (Exception exception)
+            {
+                FileNovaLogger.Default.Log(LogLevel.Warning, "General settings save background operation failed.", exception);
+            }
+
+            _host.EnqueueUiAction(() =>
+            {
+                if (_generalSettings is null)
+                {
+                    return;
+                }
+
+                var saved = _generalSettings.CompleteSave(save);
+                if (IsOpen && _settingsCategory == GenesisIntegratedSettingsCategory.General)
+                {
+                    Refresh();
+                    if (saved && !_generalSettings.IsDirty)
+                    {
+                        _ = SetFocus(_generalBack);
+                    }
+                }
+            });
+        }, "Settings.GeneralSave");
+    }
+
+    private void ObserveRecordingSave(Task<GenesisRecordingOutputDirectorySaveResult> save, bool focusBackOnSuccess)
+    {
+        BackgroundTaskRunner.Run(async () =>
+        {
+            try
+            {
+                _ = await save.ConfigureAwait(false);
+            }
+            catch (Exception exception)
+            {
+                FileNovaLogger.Default.Log(LogLevel.Warning, "Recording settings save background operation failed.", exception);
+            }
+
+            _host.EnqueueUiAction(() =>
+            {
+                if (_pathSettings is null)
+                {
+                    return;
+                }
+
+                var saved = _pathSettings.CompleteRecordingSave(save);
+                if (IsOpen && _settingsCategory == GenesisIntegratedSettingsCategory.Recording)
+                {
+                    Refresh();
+                    if (focusBackOnSuccess && saved && !_pathSettings.IsDirty)
+                    {
+                        _ = SetFocus(_generalBack);
+                    }
+                }
+            });
+        }, "Settings.RecordingSave");
     }
 
     internal static async Task RequestSettingsSoundAsync(GenesisChannelNotificationSettings settings)

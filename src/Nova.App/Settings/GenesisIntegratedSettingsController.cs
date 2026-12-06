@@ -301,7 +301,10 @@ internal sealed partial class GenesisIntegratedSettingsController
             }
             else if (id == GeneralSaveId && control == _generalSave)
             {
-                _ = _generalSettings!.Save();
+                if (_generalSettings!.BeginSave() is { } save)
+                {
+                    ObserveGeneralSave(save);
+                }
             }
             else if (id == GeneralCancelId && control == _generalCancel)
             {
@@ -343,7 +346,14 @@ internal sealed partial class GenesisIntegratedSettingsController
                         }
                     }
 
-                    _ = _pathSettings.Save();
+                    if (PlaybackCategory)
+                    {
+                        _ = _pathSettings.Save();
+                    }
+                    else if (_pathSettings.BeginRecordingSave() is { } save)
+                    {
+                        ObserveRecordingSave(save, focusBackOnSuccess: true);
+                    }
                 }
             }
             else if (id == GeneralCancelId && control == _generalCancel)
@@ -361,7 +371,8 @@ internal sealed partial class GenesisIntegratedSettingsController
         }
 
         Refresh();
-        if ((control == _generalSave || control == _generalCancel) && !(PathCategory ? _pathSettings!.IsDirty : _generalSettings!.IsDirty))
+        if ((control == _generalSave || control == _generalCancel) &&
+            !(PathCategory ? (_pathSettings!.IsDirty || _pathSettings.IsSaving) : (_generalSettings!.IsDirty || _generalSettings.IsSaving)))
         {
             _ = SetFocus(_generalBack);
         }
@@ -398,8 +409,10 @@ internal sealed partial class GenesisIntegratedSettingsController
             _ = SetWindowTextW(_classicChoice, page.Draft == NovaGuiMode.Classic ? "Classic（選択中）" : "Classic");
             _ = SetWindowTextW(_modernChoice, page.Draft == NovaGuiMode.Modern ? "Modern（選択中）" : "Modern");
             _ = SetWindowTextW(_generalStatus, page.Message);
-            _ = EnableWindow(_generalSave, page.IsDirty);
-            _ = EnableWindow(_generalCancel, page.IsDirty);
+            _ = EnableWindow(_classicChoice, !page.IsSaving);
+            _ = EnableWindow(_modernChoice, !page.IsSaving);
+            _ = EnableWindow(_generalSave, page.IsDirty && !page.IsSaving);
+            _ = EnableWindow(_generalCancel, page.IsDirty && !page.IsSaving);
             var currentVersion = NovaReleaseUpdateChecker.GetCurrentVersion().ToTagString();
             _ = SetWindowTextW(_updateTitle, $"アプリの更新（現在: {currentVersion}）");
             var updateStatusText = _checkingUpdates
