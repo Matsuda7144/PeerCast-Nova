@@ -72,7 +72,7 @@ internal sealed class GenesisGuiNextWindowChrome : IDisposable
         catch (DllNotFoundException) { return false; }
         catch (EntryPointNotFoundException) { return false; }
     }
-    private static bool? ReadHighContrast()
+    internal static bool? ReadHighContrast()
     {
         var state = new Win32HighContrast { Size = (uint)Marshal.SizeOf<Win32HighContrast>() };
         return SystemParametersInfoW(0x0042, state.Size, ref state, 0) ? (state.Flags & 1) != 0 : null;

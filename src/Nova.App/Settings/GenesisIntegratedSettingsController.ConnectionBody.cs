@@ -40,6 +40,7 @@ internal sealed partial class GenesisIntegratedSettingsController
             0,
             instance,
             0);
+        GenesisWin32ScrollBarTheme.ApplyDarkScrollBarTheme(window);
         _ = SetWindowSubclass(window, ConnectionBodyProcedure, ConnectionBodySubclassId, (nuint)owner);
         return window;
     }

@@ -709,6 +709,55 @@ public sealed class LibMpvPlaybackPlayerLauncherTests
     }
 
     [Fact]
+    public void BbsPopupScrollbarColorsGeometryAndBrushDisposalMatchSpecification()
+    {
+        // 低彩度スレートネイビーのつまみ色とダークトラック色
+        Assert.Equal(0x00664D2E, LibMpvPlaybackBbsPopup.ColorScrollbarThumb);
+        Assert.Equal(0x00382613, LibMpvPlaybackBbsPopup.ColorScrollbarTrack);
+        Assert.Equal(24, LibMpvPlaybackBbsPopup.MinimumScrollbarThumbHeight);
+
+        // 1 件以下およびトラック高さ 24px 未満（旧ガード境界の 23px を含む）は描画せず例外も投げない
+        Assert.False(LibMpvPlaybackBbsPopup.TryComputeScrollbarGeometry(420, 320, 1, 0, out _));
+        Assert.False(LibMpvPlaybackBbsPopup.TryComputeScrollbarGeometry(420, 35, 10, 0, out _));
+        Assert.False(LibMpvPlaybackBbsPopup.TryComputeScrollbarGeometry(5, 320, 10, 0, out _));
+
+        // ちょうど 24px の最小トラック高さで例外なく最小つまみ高さ 24px・幅 4px を算出
+        Assert.True(LibMpvPlaybackBbsPopup.TryComputeScrollbarGeometry(420, 36, 100, 0, out var minHeightGeometry));
+        Assert.Equal(414, minHeightGeometry.Left);
+        Assert.Equal(418, minHeightGeometry.Right);
+        Assert.Equal(4, minHeightGeometry.Right - minHeightGeometry.Left);
+        Assert.Equal(24, minHeightGeometry.ThumbBottom - minHeightGeometry.ThumbTop);
+
+        // 大量投稿でも最小つまみ高さ 24px にクランプされ、offset=0 で最下部・offset=max で最上部に配置される
+        Assert.True(LibMpvPlaybackBbsPopup.TryComputeScrollbarGeometry(420, 300, 500, 0, out var bottomGeometry));
+        Assert.Equal(414, bottomGeometry.Left);
+        Assert.Equal(418, bottomGeometry.Right);
+        Assert.Equal(24, bottomGeometry.ThumbBottom - bottomGeometry.ThumbTop);
+        Assert.Equal(bottomGeometry.TrackBottom, bottomGeometry.ThumbBottom);
+
+        Assert.True(LibMpvPlaybackBbsPopup.TryComputeScrollbarGeometry(420, 300, 500, 499, out var topGeometry));
+        Assert.Equal(topGeometry.TrackTop, topGeometry.ThumbTop);
+
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        using var popup = new LibMpvPlaybackBbsPopup(0, 0);
+        Assert.True(popup.HasScrollbarTrackBrush);
+        Assert.True(popup.HasScrollbarThumbBrush);
+        Assert.True(popup.HasLiveGdiBrushes);
+
+        popup.Dispose();
+        Assert.False(popup.HasScrollbarTrackBrush);
+        Assert.False(popup.HasScrollbarThumbBrush);
+        Assert.False(popup.HasLiveGdiBrushes);
+
+        // 二重 Dispose も安全に完了すること
+        popup.Dispose();
+    }
+
+    [Fact]
     public async Task WindowOsdMessageRequestedForwardsToClientShowOsdText()
     {
         using var dll = new TestLibrary();

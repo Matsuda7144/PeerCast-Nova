@@ -48,6 +48,7 @@ internal sealed partial class GenesisPublishingTabController
         ControllersByOwner[_host.Owner] = this;
         _publishingEditPane = CreateWindowExW(0x00010000, "STATIC", "", WindowStyleChild | 0x02000000 | 0x00200000,
             0, 0, 1, 1, _host.DetailsPane, 0, instance, 0);
+        GenesisWin32ScrollBarTheme.ApplyDarkScrollBarTheme(_publishingEditPane);
         _ = SetWindowSubclass(_publishingEditPane, PublishingEditorProcedure, PublishingEditorSubclassId, (nuint)_host.Owner);
         _publishingInputLabels = new nint[6]; _publishingInputs = new nint[6];
         for (var i = 0; i < 6; i++)

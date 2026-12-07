@@ -466,8 +466,8 @@ internal sealed partial class GenesisGuiNextAppShellBridge
                 Marshal.WriteInt32(notificationPointer,
                     Marshal.OffsetOf<Win32ListViewCustomDraw>(nameof(Win32ListViewCustomDraw.TextBackgroundColor)).ToInt32(),
                     GenesisGuiNextDesign.RowBackground(selected, draw.ItemSpec == (nuint)_hoverRow));
-                // Suppress only native selection painting, never the actual list selection.
-                draw.ItemState &= ~(CustomDrawStateSelected | 0x0010u);
+                // Suppress only native selection/hot painting, never the actual list selection.
+                draw.ItemState &= ~(CustomDrawStateSelected | 0x0010u | 0x0040u);
                 Marshal.StructureToPtr(draw, notificationPointer, false);
                 result = (nint)(0x00000002 | CustomDrawNotifyPostPaint | (UsesChannelListStyle ? 0x00000020u : 0u));
                 return true;

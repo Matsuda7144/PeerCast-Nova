@@ -26,6 +26,10 @@ internal sealed partial class GenesisPublishingTabController(IGenesisGuiNextShel
 
     internal nint ConnectionStateWindow => _publishingConnectionState;
 
+    internal nint[] DarkScrollBarControls => _host.IsModern
+        ? [_publishingInstructions, _publishingBasic, _publishingOptions, _publishingDiagnostic, _publishingEditPane, _publishingAdvancedPane]
+        : [];
+
     internal bool IsGuideAvailable => new[] { _publishingServerLabel, _publishingServerValue,
         _publishingKeyLabel, _publishingKeyValue, _publishingServerCopy, _publishingKeyReveal,
         _publishingKeyCopy, _publishingConnectionState, _publishingInstructions, _publishingSettingsButton }.Concat(PublishingPageControls).All(handle => handle != 0);
@@ -59,6 +63,7 @@ internal sealed partial class GenesisPublishingTabController(IGenesisGuiNextShel
         _publishingInstructions = CreateWindowExW(0, "EDIT", NovaObsPublishingConnectionPresentation.Instructions,
             WindowStyleChild | (_host.IsModern ? WindowStyleTabStop : 0) | 0x00200000 | 0x0800 | 0x0004 | 0x0040,
             0, 0, 1, 1, _host.DetailsPane, 0, instance, 0);
+        GenesisWin32ScrollBarTheme.ApplyDarkScrollBarTheme(_publishingInstructions, _host.IsModern);
         CreatePage(instance);
         foreach (var control in PublishingGuideControls())
         {
@@ -101,6 +106,9 @@ internal sealed partial class GenesisPublishingTabController(IGenesisGuiNextShel
         _publishingBasicTitle = Text("基本設定（保存済み）");
         _publishingOptionsTitle = Text("詳細設定・適用状況");
         _publishingBasic = Value(); _publishingOptions = Value(); _publishingDiagnostic = Value();
+        GenesisWin32ScrollBarTheme.ApplyDarkScrollBarTheme(_publishingBasic);
+        GenesisWin32ScrollBarTheme.ApplyDarkScrollBarTheme(_publishingOptions);
+        GenesisWin32ScrollBarTheme.ApplyDarkScrollBarTheme(_publishingDiagnostic);
         CreateInlineSettings(instance);
         foreach (var h in PublishingPageControls) _host.ApplyDefaultFont(h);
     }

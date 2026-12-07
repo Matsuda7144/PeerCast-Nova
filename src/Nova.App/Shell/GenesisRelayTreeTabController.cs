@@ -106,10 +106,21 @@ internal sealed class GenesisRelayTreeTabController
 
         _ = SendMessageW(_relayTreeChannels, 0x0153, nuint.MaxValue, _host.Scale(22));
         _ = SendMessageW(_relayTreeChannels, 0x0153, 0, _host.Scale(22));
-        _ = SetWindowTheme(_relayTreeBody, " ", " ");
+        RefreshScrollBarTheme();
+    }
+
+    internal void RefreshScrollBarTheme()
+    {
+        if (!_host.IsModern || _relayTreeBody == 0 || !IsWindow(_relayTreeBody))
+        {
+            return;
+        }
+
+        GenesisWin32ScrollBarTheme.ApplyDarkScrollBarTheme(_relayTreeBody);
         _ = SendMessageW(_relayTreeBody, 0x111D, 0, GenesisGuiNextDesign.Background);
         _ = SendMessageW(_relayTreeBody, 0x111E, 0, GenesisGuiNextDesign.Text);
         _ = SendMessageW(_relayTreeBody, 0x1128, 0, GenesisGuiNextDesign.Border);
+        _ = InvalidateRect(_relayTreeBody, 0, true);
     }
 
     internal void Detach()

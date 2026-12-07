@@ -12,7 +12,12 @@ internal sealed class LibMpvPlaybackBbsPopup : IDisposable
     private const int ColorHeaderName = 0x00FFBF00;
     private const int ColorHeaderMeta = 0x00CBB69A;
     private const int ColorBody = 0x00FFF7EC;
-    private const int ColorScrollbarThumb = 0x00C89848;
+    internal const int ColorScrollbarTrack = 0x00382613;
+    internal const int ColorScrollbarThumb = 0x00664D2E;
+
+    private const int ScrollbarWidth = 4;
+    private const int ScrollbarRightInset = 2;
+    internal const int MinimumScrollbarThumbHeight = 24;
 
     private const uint CopyRasterOp = 0x00CC0020; // SRCCOPY
     private const int DefaultPostsPerNotch = 2;
@@ -53,6 +58,7 @@ internal sealed class LibMpvPlaybackBbsPopup : IDisposable
     private nint _backgroundBrush;
     private nint _borderBrush;
     private nint _separatorBrush;
+    private nint _scrollbarTrackBrush;
     private nint _scrollbarThumbBrush;
     private IReadOnlyList<BbsPost> _posts = [];
     private string? _emptyMessage;
@@ -78,6 +84,7 @@ internal sealed class LibMpvPlaybackBbsPopup : IDisposable
         _backgroundBrush = CreateSolidBrush(ColorBackground);
         _borderBrush = CreateSolidBrush(ColorBorder);
         _separatorBrush = CreateSolidBrush(ColorSeparator);
+        _scrollbarTrackBrush = CreateSolidBrush(ColorScrollbarTrack);
         _scrollbarThumbBrush = CreateSolidBrush(ColorScrollbarThumb);
 
         var windowClass = new WindowClassEx
@@ -119,6 +126,17 @@ internal sealed class LibMpvPlaybackBbsPopup : IDisposable
     public bool IsVisible => _visible && _window != 0;
 
     public nint Handle => _window;
+
+    internal bool HasScrollbarTrackBrush => _scrollbarTrackBrush != 0;
+
+    internal bool HasScrollbarThumbBrush => _scrollbarThumbBrush != 0;
+
+    internal bool HasLiveGdiBrushes =>
+        _backgroundBrush != 0 ||
+        _borderBrush != 0 ||
+        _separatorBrush != 0 ||
+        _scrollbarTrackBrush != 0 ||
+        _scrollbarThumbBrush != 0;
 
     public void UpdatePosts(IReadOnlyList<BbsPost> posts, string? emptyMessage)
     {
@@ -334,6 +352,7 @@ internal sealed class LibMpvPlaybackBbsPopup : IDisposable
         DeleteBrush(ref _backgroundBrush);
         DeleteBrush(ref _borderBrush);
         DeleteBrush(ref _separatorBrush);
+        DeleteBrush(ref _scrollbarTrackBrush);
         DeleteBrush(ref _scrollbarThumbBrush);
     }
 
@@ -524,42 +543,77 @@ internal sealed class LibMpvPlaybackBbsPopup : IDisposable
 
     private void DrawScrollbar(nint hdc, WindowRectangle client)
     {
-        if (_posts.Count <= 1 || client.Bottom - PaddingY <= PaddingY + 18)
+        if (!TryComputeScrollbarGeometry(
+                client.Right,
+                client.Bottom,
+                _posts.Count,
+                _scrollOffsetFromBottom,
+                out var scrollbar))
         {
             return;
         }
 
-        var trackTop = PaddingY;
-        var trackBottom = client.Bottom - PaddingY;
-        var trackHeight = trackBottom - trackTop;
         var trackRect = new WindowRectangle
         {
-            Left = client.Right - 5,
-            Top = trackTop,
-            Right = client.Right - 2,
-            Bottom = trackBottom,
+            Left = scrollbar.Left,
+            Top = scrollbar.TrackTop,
+            Right = scrollbar.Right,
+            Bottom = scrollbar.TrackBottom,
         };
-        if (_separatorBrush != 0)
+        if (_scrollbarTrackBrush != 0)
         {
-            _ = FillRect(hdc, ref trackRect, _separatorBrush);
+            _ = FillRect(hdc, ref trackRect, _scrollbarTrackBrush);
         }
 
-        var thumbHeight = Math.Clamp(trackHeight / Math.Max(2, _posts.Count / 6), 18, trackHeight);
-        var maxOffset = Math.Max(1, _posts.Count - 1);
-        var ratio = (double)Math.Clamp(_scrollOffsetFromBottom, 0, maxOffset) / maxOffset;
-        var maxThumbTravel = Math.Max(0, trackHeight - thumbHeight);
-        var thumbTop = trackBottom - thumbHeight - (int)Math.Round(ratio * maxThumbTravel);
         var thumbRect = new WindowRectangle
         {
-            Left = client.Right - 5,
-            Top = thumbTop,
-            Right = client.Right - 2,
-            Bottom = thumbTop + thumbHeight,
+            Left = scrollbar.Left,
+            Top = scrollbar.ThumbTop,
+            Right = scrollbar.Right,
+            Bottom = scrollbar.ThumbBottom,
         };
         if (_scrollbarThumbBrush != 0)
         {
             _ = FillRect(hdc, ref thumbRect, _scrollbarThumbBrush);
         }
+    }
+
+    internal readonly record struct ScrollbarGeometry(
+        int Left,
+        int TrackTop,
+        int Right,
+        int TrackBottom,
+        int ThumbTop,
+        int ThumbBottom);
+
+    internal static bool TryComputeScrollbarGeometry(
+        int clientRight,
+        int clientBottom,
+        int postCount,
+        int scrollOffsetFromBottom,
+        out ScrollbarGeometry geometry)
+    {
+        var trackTop = PaddingY;
+        var trackBottom = clientBottom - PaddingY;
+        var trackHeight = trackBottom - trackTop;
+        if (postCount <= 1 ||
+            trackHeight < MinimumScrollbarThumbHeight ||
+            clientRight < ScrollbarRightInset + ScrollbarWidth)
+        {
+            geometry = default;
+            return false;
+        }
+
+        var thumbHeight = Math.Clamp(trackHeight / Math.Max(2, postCount / 6), MinimumScrollbarThumbHeight, trackHeight);
+        var maxOffset = Math.Max(1, postCount - 1);
+        var ratio = (double)Math.Clamp(scrollOffsetFromBottom, 0, maxOffset) / maxOffset;
+        var maxThumbTravel = Math.Max(0, trackHeight - thumbHeight);
+        var thumbTop = trackBottom - thumbHeight - (int)Math.Round(ratio * maxThumbTravel);
+        var right = clientRight - ScrollbarRightInset;
+        var left = right - ScrollbarWidth;
+
+        geometry = new(left, trackTop, right, trackBottom, thumbTop, thumbTop + thumbHeight);
+        return true;
     }
 
     internal static bool HasBoundsChanged(
