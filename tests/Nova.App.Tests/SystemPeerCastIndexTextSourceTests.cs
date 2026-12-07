@@ -312,6 +312,122 @@ public sealed class SystemPeerCastIndexTextSourceTests
         }
     }
 
+    [Theory]
+    [InlineData("http://127.0.0.1:7144/index.txt")]
+    [InlineData("https://127.0.0.1:7144/index.txt")]
+    [InlineData("https://localhost/index.txt")]
+    [InlineData("https://[::1]/index.txt")]
+    [InlineData("https://10.0.0.1/index.txt")]
+    [InlineData("https://172.16.0.1/index.txt")]
+    [InlineData("https://192.168.1.1/index.txt")]
+    [InlineData("https://169.254.169.254/latest/meta-data/")]
+    [InlineData("https://0.0.0.0/index.txt")]
+    [InlineData("https://[fc00::1]/index.txt")]
+    [InlineData("https://[fe80::1]/index.txt")]
+    [InlineData("https://[::ffff:127.0.0.1]/index.txt")]
+    [InlineData("http://yp.example.com/index.txt")]
+    public async Task PublicHostRedirectToRestrictedAddressOrDowngradeIsRejected(string location)
+    {
+        using var handler = new StubRedirectHandler(_ =>
+        {
+            var response = new HttpResponseMessage(HttpStatusCode.Found);
+            response.Headers.Location = new Uri(location, UriKind.Absolute);
+            return response;
+        });
+        using var source = new SystemPeerCastIndexTextSource(handler);
+
+        await Assert.ThrowsAsync<InvalidDataException>(async () =>
+            await source.ReadAsync(new Uri("https://yp.example.com/index.txt")));
+        Assert.Equal(1, handler.RequestCount);
+    }
+
+    [Fact]
+    public async Task PublicHostRedirectToPublicHttpsHostSucceeds()
+    {
+        var body = "公開YP<>0123456789ABCDEF0123456789ABCDEF<>127.0.0.1:7144\n";
+        var callCount = 0;
+        using var handler = new StubRedirectHandler(request =>
+        {
+            callCount++;
+            if (callCount == 1)
+            {
+                Assert.Equal("http://yp.example.com/index.txt", request.RequestUri?.AbsoluteUri);
+                var redirect = new HttpResponseMessage(HttpStatusCode.Found);
+                redirect.Headers.Location = new Uri("https://cdn.yp.example.com/index.txt");
+                return redirect;
+            }
+
+            Assert.Equal("https://cdn.yp.example.com/index.txt", request.RequestUri?.AbsoluteUri);
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(body, Encoding.UTF8, "text/plain"),
+            };
+        });
+        using var source = new SystemPeerCastIndexTextSource(handler);
+
+        var text = await source.ReadAsync(new Uri("http://yp.example.com/index.txt"));
+
+        Assert.Equal(body, text);
+        Assert.Equal(2, handler.RequestCount);
+    }
+
+    [Theory]
+    [InlineData("127.0.0.1")]
+    [InlineData("192.168.1.10")]
+    [InlineData("::1")]
+    public async Task PublicHostRedirectToDomainResolvingToRestrictedIpIsBlockedAtConnect(string resolvedIp)
+    {
+        using var serverCancellation = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        try
+        {
+            var endpoint = Assert.IsType<IPEndPoint>(listener.LocalEndpoint);
+            var server = Task.Run(async () =>
+            {
+                using var client = await listener.AcceptTcpClientAsync(serverCancellation.Token);
+                await using var stream = client.GetStream();
+                _ = await ReadRequestAsync(stream, serverCancellation.Token);
+                var redirect = Encoding.ASCII.GetBytes(
+                    $"HTTP/1.1 302 Found\r\nLocation: http://rebind.example.com:{endpoint.Port}/final/index.txt\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                await stream.WriteAsync(redirect.AsMemory(), serverCancellation.Token);
+                await stream.FlushAsync(serverCancellation.Token);
+            }, serverCancellation.Token);
+
+            using var source = new SystemPeerCastIndexTextSource(
+                serverCertificateCustomValidationCallback: null,
+                dnsResolver: (host, _) => ValueTask.FromResult(
+                    host.Equals("rebind.example.com", StringComparison.OrdinalIgnoreCase)
+                        ? new[] { IPAddress.Parse(resolvedIp) }
+                        : new[] { IPAddress.Loopback }));
+
+            await Assert.ThrowsAsync<InvalidDataException>(async () =>
+                await source.ReadAsync(
+                    new Uri($"http://yp.example.com:{endpoint.Port}/index.txt"),
+                    serverCancellation.Token));
+            await server;
+            Assert.False(listener.Pending());
+        }
+        finally
+        {
+            listener.Stop();
+        }
+    }
+
+    private sealed class StubRedirectHandler(Func<HttpRequestMessage, HttpResponseMessage> responder)
+        : HttpMessageHandler
+    {
+        public int RequestCount { get; private set; }
+
+        protected override Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request,
+            CancellationToken cancellationToken)
+        {
+            RequestCount++;
+            return Task.FromResult(responder(request));
+        }
+    }
+
     private static X509Certificate2 CreateLoopbackCertificate()
     {
         using var rsa = RSA.Create(2048);

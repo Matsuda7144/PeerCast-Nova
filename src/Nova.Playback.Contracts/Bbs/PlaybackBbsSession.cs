@@ -121,7 +121,7 @@ public sealed class PlaybackBbsSession : IAsyncDisposable
                 result = await _client.PostAsync(_target, new BbsPostRequest(name, mail, message), linked.Token)
                     .ConfigureAwait(false);
             }
-            catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException)
+            catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException or InvalidDataException)
             {
                 return new BbsPostResult(false, "掲示板への接続に失敗しました。");
             }
@@ -245,7 +245,7 @@ public sealed class PlaybackBbsSession : IAsyncDisposable
         {
             throw;
         }
-        catch (Exception exception) when (exception is HttpRequestException or InvalidOperationException)
+        catch (Exception exception) when (exception is HttpRequestException or InvalidOperationException or InvalidDataException)
         {
             _statusMessage = "掲示板の取得に失敗しました";
         }

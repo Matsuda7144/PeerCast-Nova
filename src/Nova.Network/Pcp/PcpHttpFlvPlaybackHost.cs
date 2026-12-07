@@ -242,6 +242,13 @@ public sealed class PcpHttpFlvPlaybackHost :
                 connection,
                 cancellationToken).ConfigureAwait(false);
 
+            if (!IsAllowedRequestHeaders(request, LocalEndPoint.Port))
+            {
+                await WriteErrorAsync(connection, 403, "Forbidden", cancellationToken)
+                    .ConfigureAwait(false);
+                return;
+            }
+
             if (!string.Equals(request.Method, "GET", StringComparison.Ordinal))
             {
                 await WriteErrorAsync(connection, 405, "Method Not Allowed", cancellationToken)
@@ -565,6 +572,132 @@ public sealed class PcpHttpFlvPlaybackHost :
         var id = target[prefix.Length..];
         if (id.EndsWith(".pls", StringComparison.Ordinal)) id = id[..^4];
         return TryResolveSource(StreamPrefix + id, out source);
+    }
+
+    internal static bool IsAllowedRequestHeaders(
+        PcpHttpRequestHeader request,
+        int listeningPort)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+
+        // ネイティブプレイヤー専用エンドポイントのため、ブラウザ由来の Origin 付きリクエストはすべて拒否する。
+        if (request.Headers.ContainsKey("Origin"))
+        {
+            return false;
+        }
+
+        if (!request.Headers.TryGetValue("Host", out var hostValue))
+        {
+            // HTTP/1.0 クライアントなど Host を省略するローカル再生クライアントとの互換を維持する。
+            return true;
+        }
+
+        if (!TryParseHostHeader(hostValue, out var host, out var port))
+        {
+            return false;
+        }
+
+        var isLoopbackHost =
+            string.Equals(host, "127.0.0.1", StringComparison.Ordinal) ||
+            string.Equals(host, "localhost", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(host, "[::1]", StringComparison.Ordinal);
+        if (!isLoopbackHost)
+        {
+            return false;
+        }
+
+        return !port.HasValue || port.Value == listeningPort;
+    }
+
+    private static bool TryParseHostHeader(
+        string value,
+        out string host,
+        out int? port)
+    {
+        host = string.Empty;
+        port = null;
+
+        var trimmed = value.Trim();
+        if (trimmed.Length == 0)
+        {
+            return false;
+        }
+
+        foreach (var ch in trimmed)
+        {
+            if (ch == ',' || char.IsWhiteSpace(ch))
+            {
+                return false;
+            }
+        }
+
+        if (trimmed[0] == '[')
+        {
+            var closingBracket = trimmed.IndexOf(']');
+            if (closingBracket <= 1)
+            {
+                return false;
+            }
+
+            host = trimmed[..(closingBracket + 1)];
+            var remainder = trimmed[(closingBracket + 1)..];
+            if (remainder.Length == 0)
+            {
+                return true;
+            }
+
+            if (remainder[0] != ':')
+            {
+                return false;
+            }
+
+            return TryParseHostPort(remainder[1..], out port);
+        }
+
+        var colonIndex = trimmed.IndexOf(':');
+        if (colonIndex < 0)
+        {
+            host = trimmed;
+            return true;
+        }
+
+        if (trimmed.IndexOf(':', colonIndex + 1) >= 0)
+        {
+            return false;
+        }
+
+        host = trimmed[..colonIndex];
+        if (host.Length == 0)
+        {
+            return false;
+        }
+
+        return TryParseHostPort(trimmed[(colonIndex + 1)..], out port);
+    }
+
+    private static bool TryParseHostPort(string portText, out int? port)
+    {
+        port = null;
+        if (portText.Length is < 1 or > 5)
+        {
+            return false;
+        }
+
+        foreach (var ch in portText)
+        {
+            if (!char.IsAsciiDigit(ch))
+            {
+                return false;
+            }
+        }
+
+        if (!int.TryParse(portText, out var parsed) || parsed is < 1 or > 65535)
+        {
+            return false;
+        }
+
+        port = parsed;
+        return true;
     }
 
     private void RemoveSource(PcpHttpFlvPlaybackSession source)
