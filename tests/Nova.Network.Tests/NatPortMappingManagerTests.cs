@@ -405,4 +405,42 @@ public sealed class NatPortMappingManagerTests
         Assert.Equal(NatExternalReachability.Unknown, snapshot.ExternalReachability);
         Assert.Null(snapshot.ExternalAddress);
     }
+
+    [Fact]
+    public async Task RuntimePump_RecoversAfterTransientNetworkSourceException()
+    {
+        var router = new FakeNatRouter { AutoComplete = true };
+        var source = new FlakyNatNetworkSource();
+        await using var runtime = new NatPortMappingRuntime(
+            new NatPortMappingOptions { Enabled = true },
+            router,
+            source);
+        using var owner = runtime.Manager.AcquirePublicTcpListener(new(IPAddress.Any, 7144));
+
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        while (runtime.Manager.Snapshot.SingleOrDefault()?.Status != NatMappingStatus.Mapped)
+        {
+            await Task.Delay(25, deadline.Token);
+        }
+
+        Assert.True(source.Calls >= 2);
+        await runtime.DisposeAsync();
+        Assert.Equal(NatShutdownOutcome.Completed, runtime.ShutdownOutcome);
+    }
+
+    private sealed class FlakyNatNetworkSource : INatNetworkSource
+    {
+        private int calls;
+        public int Calls => Volatile.Read(ref calls);
+
+        public NatNetworkIdentity? GetCurrentNetwork()
+        {
+            if (Interlocked.Increment(ref calls) == 1)
+            {
+                throw new InvalidOperationException("transient network query failure");
+            }
+
+            return NatPortMappingTestHarness.Home;
+        }
+    }
 }

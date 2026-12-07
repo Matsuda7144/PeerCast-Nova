@@ -192,13 +192,16 @@ public sealed partial class ObsPublishChannelHost : IAsyncDisposable
                 var head = state == ChannelSessionState.Receiving &&
                     _headAvailable.Task.IsCompletedSuccessfully && _headAvailable.Task.Result;
                 var port = ingest.Port ?? (_options.Ingest.Port > 0 ? _options.Ingest.Port : (int?)null);
-                if (_portMapping is not null && (_relay.Snapshot.WanIngress?.PingResponses > 0 || AnnounceStatus.TrackerReportedOpen))
+                var wanStatus = ReadWanStatus(active);
+                if (active && _portMapping is not null && (_relay.Snapshot.WanIngress?.PingResponses > 0 || AnnounceStatus.TrackerReportedOpen))
                 {
-                    var reportedPort = _options.Wan.Port > 0 ? _options.Wan.Port : RelayEndPoint.Port;
+                    var reportedPort = _options.Wan.Port > 0
+                        ? _options.Wan.Port
+                        : wanStatus?.BindPort ?? TryReadRelayPort();
                     if (reportedPort is >= 1 and <= 65535)
                     {
                         _ = _portMapping.ReportExternalReachability(
-                            reportedPort,
+                            reportedPort.Value,
                             NatExternalReachability.Reachable,
                             _options.Wan.AdvertisedAddress);
                     }
@@ -209,7 +212,7 @@ public sealed partial class ObsPublishChannelHost : IAsyncDisposable
                     port is null ? null : $"rtmp://127.0.0.1:{port}/{_options.Ingest.Application}",
                     _options.Ingest.StreamName, head ? Volatile.Read(ref _httpStreamUrl) : null,
                     result?.EndReason, result?.Rejection?.Stage, result?.Rejection?.Reason)
-                { LanRelay = ReadLanStatus(active), WanRelay = ReadWanStatus(active), Announce = AnnounceStatus with { InboundPingObserved = _relay.Snapshot.WanIngress?.PingResponses > 0 } };
+                { LanRelay = ReadLanStatus(active), WanRelay = wanStatus, Announce = AnnounceStatus with { InboundPingObserved = _relay.Snapshot.WanIngress?.PingResponses > 0 } };
                 // Serialize observed revisions across tracker, TCP and terminal facts.
                 // TCP accept/listener changes need not advance ChannelStatusTracker.
                 // These are observation revisions, not an atomic network-event log.
@@ -632,7 +635,10 @@ public sealed partial class ObsPublishChannelHost : IAsyncDisposable
             // into implicit startup. No owner callback exists before Start.
             if (_completion is null)
             {
-                await _forcedCancellationTask!.ConfigureAwait(false);
+                if (_forcedCancellationTask is { } forcedTask)
+                {
+                    await forcedTask.ConfigureAwait(false);
+                }
                 _completion = RunAsync(_stop.Token);
             }
         }
@@ -718,13 +724,32 @@ public sealed partial class ObsPublishChannelHost : IAsyncDisposable
         }
     }
 
+    private IPEndPoint? TryReadRelayEndPoint()
+    {
+        if (_relay.Snapshot.State != PcpDownstreamRelayServerState.Running)
+        {
+            return null;
+        }
+
+        try
+        {
+            return _relay.LocalEndPoint;
+        }
+        catch (InvalidOperationException)
+        {
+            return null;
+        }
+    }
+
+    private int? TryReadRelayPort() => TryReadRelayEndPoint()?.Port;
+
     private ObsPublishWanStatus? ReadWanStatus(bool active)
     {
         if (!_options.Wan.Enabled) return null;
         var incomplete = _result is { ShutdownCompleted: false };
         var ready = active && _wanFailure == ObsPublishWanFailure.None && _wanNetwork?.Invalidated.IsCompleted != true &&
             _relay.Snapshot.State == PcpDownstreamRelayServerState.Running;
-        var bound = ready ? _relay.LocalEndPoint : null;
+        var bound = ready ? TryReadRelayEndPoint() : null;
         ready &= bound?.Address.ToString() == _options.Wan.Address && bound.Port == _options.Wan.Port;
         return new(true, ready, ready ? bound!.Address.ToString() : null, ready ? bound!.Port : null,
             _options.Wan.AdvertisedAddress.Length == 0 ? null : _options.Wan.AdvertisedAddress,
@@ -734,7 +759,7 @@ public sealed partial class ObsPublishChannelHost : IAsyncDisposable
     private ObsPublishLanStatus ReadLanStatus(bool active)
     {
         var ready = _options.Lan.Enabled && active && _relay.Snapshot.State == PcpDownstreamRelayServerState.Running;
-        var endpoint = ready ? _relay.LocalEndPoint : null;
+        var endpoint = ready ? TryReadRelayEndPoint() : null;
         return new(_options.Lan.Enabled, ready, endpoint?.Address.ToString(), endpoint?.Port, _lanFailure);
     }
 

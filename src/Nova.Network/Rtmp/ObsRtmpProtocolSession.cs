@@ -44,6 +44,7 @@ internal sealed class ObsRtmpProtocolSession(
                 {
                     if (await CommandAsync(message, cancellationToken).ConfigureAwait(false))
                     {
+                        await publishing.CompleteAsync(cancellationToken).ConfigureAwait(false);
                         return ObsRtmpIngestEndReason.PublisherStopped;
                     }
                 }

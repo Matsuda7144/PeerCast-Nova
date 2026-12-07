@@ -71,6 +71,22 @@ public sealed class NatPmpMappingBackendTests
         Assert.Null(NatPmpMappingBackend.DecodeResponse(Request(), packet));
     }
 
+    [Theory]
+    [InlineData(1)]
+    [InlineData(5)]
+    public void EightByteErrorResponse_IsDecodedAsRejected(byte resultCode)
+    {
+        byte[] packet = [0, 130, 0, resultCode, 0, 0, 0, 42];
+        var result = NatPmpMappingBackend.DecodeResponse(Request(), packet);
+        Assert.NotNull(result);
+        Assert.Equal(NatBackendOutcome.Rejected, result.Outcome);
+        Assert.Equal($"NatPmpResult{resultCode}", result.DetailCode);
+        Assert.Equal(42u, result.RouterEpochSeconds);
+        Assert.Null(result.LifetimeSeconds);
+
+        Assert.Null(NatPmpMappingBackend.DecodeResponse(Request(), new byte[10]));
+    }
+
     [Fact]
     public void DeleteConfirmation_RequiresZeroLifetimeAndZeroExternalPort()
     {

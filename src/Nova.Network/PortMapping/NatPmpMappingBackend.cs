@@ -172,6 +172,12 @@ public sealed class NatPmpMappingBackend : INatMappingBackend
         var epoch = BinaryPrimitives.ReadUInt32BigEndian(packet[4..]);
         if (code != 0)
         {
+            if (packet.Length == 8)
+            {
+                return new NatBackendResult(NatBackendOutcome.Rejected, RouterEpochSeconds: epoch,
+                    DetailCode: "NatPmpResult" + code.ToString(CultureInfo.InvariantCulture));
+            }
+
             if (packet.Length != 16 ||
                 BinaryPrimitives.ReadUInt16BigEndian(packet[8..]) != request.Identity.InternalPort)
             {

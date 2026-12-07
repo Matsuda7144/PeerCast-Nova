@@ -138,6 +138,76 @@ public sealed class UpnpIgdMappingBackendTests
         Assert.Null(retry.ExternalAddress);
     }
 
+    [Fact]
+    public async Task DescriptionReceipt_IsAtMostTwentyCharactersWithHexSuffix()
+    {
+        var router = new FakeUpnpGateway();
+        var backend = new UpnpIgdMappingBackend(NatPortMappingTestHarness.Home, router);
+
+        var mapped = await backend.ExecuteAsync(Request(), default);
+        Assert.Equal(NatBackendOutcome.Success, mapped.Outcome);
+        Assert.NotNull(router.Entry);
+        var description = router.Entry!.Element("NewPortMappingDescription")?.Value;
+        Assert.NotNull(description);
+        Assert.StartsWith("Nova-", description, StringComparison.Ordinal);
+        Assert.Equal(17, description.Length);
+        Assert.True(description.Length <= 20);
+        Assert.All(description["Nova-".Length..], ch => Assert.True(char.IsAsciiHexDigit(ch)));
+    }
+
+    [Theory]
+    [InlineData("1", NatBackendOutcome.Success)]
+    [InlineData("true", NatBackendOutcome.Success)]
+    [InlineData("TRUE", NatBackendOutcome.Success)]
+    [InlineData("True", NatBackendOutcome.Success)]
+    [InlineData("0", NatBackendOutcome.ResultUnknown)]
+    [InlineData("FALSE", NatBackendOutcome.ResultUnknown)]
+    public async Task NewEnabled_MatchesCaseInsensitiveTrueAndOneOnly(string enabledValue, NatBackendOutcome expectedOutcome)
+    {
+        var router = new FakeUpnpGateway { EnabledValue = enabledValue };
+        var backend = new UpnpIgdMappingBackend(NatPortMappingTestHarness.Home, router);
+
+        var result = await backend.ExecuteAsync(Request(), default);
+        Assert.Equal(expectedOutcome, result.Outcome);
+        if (expectedOutcome == NatBackendOutcome.ResultUnknown)
+        {
+            Assert.Equal("OwnershipUnconfirmed", result.DetailCode);
+        }
+    }
+
+    [Fact]
+    public async Task ExternalIpTimeoutOrFailure_PreservesMappingSuccess()
+    {
+        var slowRouter = new FakeUpnpGateway
+        {
+            OnGetExternalIpAddress = async token =>
+            {
+                await Task.Delay(Timeout.InfiniteTimeSpan, token);
+                return "198.41.0.4";
+            },
+        };
+        var slowBackend = new UpnpIgdMappingBackend(
+            NatPortMappingTestHarness.Home,
+            slowRouter,
+            operationBudget: TimeSpan.FromSeconds(5),
+            externalIpBudget: TimeSpan.FromMilliseconds(50));
+
+        var slowResult = await slowBackend.ExecuteAsync(Request(), default);
+        Assert.Equal(NatBackendOutcome.Success, slowResult.Outcome);
+        Assert.Equal(7144, slowResult.ExternalPort);
+        Assert.Null(slowResult.ExternalAddress);
+
+        var faultRouter = new FakeUpnpGateway
+        {
+            OnGetExternalIpAddress = _ => throw new HttpRequestException("simulated external ip failure"),
+        };
+        var faultBackend = new UpnpIgdMappingBackend(NatPortMappingTestHarness.Home, faultRouter);
+        var faultResult = await faultBackend.ExecuteAsync(Request(), default);
+        Assert.Equal(NatBackendOutcome.Success, faultResult.Outcome);
+        Assert.Equal(7144, faultResult.ExternalPort);
+        Assert.Null(faultResult.ExternalAddress);
+    }
+
     internal static NatMappingRequest Request() => new(Guid.NewGuid(), 1,
         new(NatPortMappingTestHarness.Home, NatMappingProtocol.Tcp, 7144), NatMappingOperation.Map, 7144, 120, 1);
     internal static NatMappingRequest Delete(NatMappingRequest request) => request with
@@ -162,9 +232,13 @@ internal sealed class FakeUpnpGateway : IUpnpIgdTransport
     public int Adds { get; private set; }
     public int Deletes { get; private set; }
     public string? ExternalIpAddress { get; set; }
+    public string EnabledValue { get; set; } = "1";
+    public Func<CancellationToken, Task<string?>>? OnGetExternalIpAddress { get; set; }
 
     public Task<string?> TryGetExternalIpAddressAsync(CancellationToken cancellationToken) =>
-        Task.FromResult(ExternalIpAddress);
+        OnGetExternalIpAddress is not null
+            ? OnGetExternalIpAddress(cancellationToken)
+            : Task.FromResult(ExternalIpAddress);
 
     public async Task<UpnpSoapReply> InvokeAsync(string action, IReadOnlyList<KeyValuePair<string, string>> arguments, CancellationToken cancellationToken)
     {
@@ -184,7 +258,7 @@ internal sealed class FakeUpnpGateway : IUpnpIgdTransport
                 if (AddError is { } addError) return new(addError, null);
                 if (PermanentOnly && lifetime != 0) return new(725, null);
                 Assert.Equal(port.ToString(CultureInfo.InvariantCulture), values["NewInternalPort"]);
-                Entries[port] = Mapping(values["NewPortMappingDescription"], values["NewInternalClient"], lifetime, port);
+                Entries[port] = Mapping(values["NewPortMappingDescription"], values["NewInternalClient"], lifetime, port, EnabledValue);
                 if (AfterAdd is { } after) await after(cancellationToken);
                 return new(null, new XElement("AddPortMappingResponse"));
             case "DeletePortMapping":
@@ -195,8 +269,8 @@ internal sealed class FakeUpnpGateway : IUpnpIgdTransport
         }
     }
 
-    internal static XElement Mapping(string description, string address = "192.168.1.2", uint lifetime = 120, int port = 7144) =>
+    internal static XElement Mapping(string description, string address = "192.168.1.2", uint lifetime = 120, int port = 7144, string enabled = "1") =>
         new("GetSpecificPortMappingEntryResponse", new XElement("NewInternalClient", address),
-            new XElement("NewInternalPort", port), new XElement("NewEnabled", "1"),
+            new XElement("NewInternalPort", port), new XElement("NewEnabled", enabled),
             new XElement("NewPortMappingDescription", description), new XElement("NewLeaseDuration", lifetime));
 }

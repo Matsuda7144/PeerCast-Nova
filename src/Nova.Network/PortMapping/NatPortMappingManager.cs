@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Sockets;
+using PeerCast.Nova.Foundation.Threading;
 
 namespace PeerCast.Nova.Network.PortMapping;
 
@@ -289,7 +290,9 @@ public sealed class NatPortMappingManager : IAsyncDisposable
                     // The backend may ignore cancellation or have already changed the router.
                     // Its device permit remains held until the original task really finishes.
                     pending.Cancellation.Cancel();
-                    _ = RetainLateObservationAsync(task);
+                    BackgroundTaskRunner.Observe(
+                        RetainLateObservationAsync(task),
+                        "NatPortMapping.RetainLateObservation");
                     cancellationToken.ThrowIfCancellationRequested();
                 }
             }

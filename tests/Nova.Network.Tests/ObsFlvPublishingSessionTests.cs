@@ -356,7 +356,11 @@ public sealed class ObsFlvPublishingSessionTests
     public async Task Audio_only_stream_publishes_audio_only_flv_head_and_data_packets()
     {
         var consumer = new ObsRtmpTestConsumer();
-        var publisher = Create(consumer);
+        var publisher = Create(consumer, new ObsRtmpIngestOptions
+        {
+            SingleTrackWaitMaxPackets = 3,
+            SingleTrackWaitMaxSpanMs = 1500,
+        });
         var metadata = ObsRtmpTestClient.Command("@setDataFrame", "onMetaData",
             new Dictionary<string, object?> { ["audiodatarate"] = 128.0 });
         await publisher.AcceptAsync(Message(18, metadata), CancellationToken.None);
@@ -365,9 +369,12 @@ public sealed class ObsFlvPublishingSessionTests
 
         await publisher.AcceptAsync(Message(8, Audio, 40), CancellationToken.None);
         await publisher.AcceptAsync(Message(8, Audio, 60), CancellationToken.None);
+        Assert.Empty(consumer.Packets);
+
+        await publisher.AcceptAsync(Message(8, Audio, 80), CancellationToken.None);
 
         var packets = consumer.Packets.ToArray();
-        Assert.Equal(3, packets.Length);
+        Assert.Equal(4, packets.Length);
         Assert.Equal(0x64616568U, packets[0].Type);
         Assert.Equal(0x04, packets[0].Payload[4]);
         var retained = new PcpFlvBootstrapRetention();
@@ -378,13 +385,18 @@ public sealed class ObsFlvPublishingSessionTests
         Assert.Equal(AudioConfiguration, retained.Snapshot().AudioConfiguration.Span[11..^4].ToArray());
         Assert.Equal(0x61746164U, packets[1].Type);
         Assert.Equal(0x61746164U, packets[2].Type);
+        Assert.Equal(0x61746164U, packets[3].Type);
     }
 
     [Fact]
     public async Task Video_only_stream_waits_for_real_idr_then_publishes_video_only_flv_head_and_data_packets()
     {
         var consumer = new ObsRtmpTestConsumer();
-        var publisher = Create(consumer);
+        var publisher = Create(consumer, new ObsRtmpIngestOptions
+        {
+            SingleTrackWaitMaxPackets = 2,
+            SingleTrackWaitMaxSpanMs = 1500,
+        });
         await publisher.AcceptAsync(Message(9, VideoConfiguration), CancellationToken.None);
         Assert.Empty(consumer.Packets);
 
@@ -393,9 +405,12 @@ public sealed class ObsFlvPublishingSessionTests
         Assert.Empty(consumer.Packets);
 
         await publisher.AcceptAsync(Message(9, Idr, 33), CancellationToken.None);
+        Assert.Empty(consumer.Packets);
+
+        await publisher.AcceptAsync(Message(9, interframe, 66), CancellationToken.None);
 
         var packets = consumer.Packets.ToArray();
-        Assert.Equal(2, packets.Length);
+        Assert.Equal(3, packets.Length);
         Assert.Equal(0x64616568U, packets[0].Type);
         Assert.Equal(0x01, packets[0].Payload[4]);
         var retained = new PcpFlvBootstrapRetention();
@@ -405,22 +420,118 @@ public sealed class ObsFlvPublishingSessionTests
         Assert.False(retained.StatusSnapshot.AudioConfigurationRetained);
         Assert.Equal(VideoConfiguration, retained.Snapshot().VideoConfiguration.Span[11..^4].ToArray());
         Assert.Equal(0x61746164U, packets[1].Type);
+        Assert.Equal(Idr, packets[1].Payload[11..^4]);
+        Assert.Equal(0x61746164U, packets[2].Type);
+        Assert.Equal(interframe, packets[2].Payload[11..^4]);
     }
 
     [Fact]
     public async Task Single_track_bootstrap_rejects_late_addition_of_missing_codec_configuration()
     {
-        var audioOnly = Create(new());
+        var options = new ObsRtmpIngestOptions
+        {
+            SingleTrackWaitMaxPackets = 1,
+            SingleTrackWaitMaxSpanMs = 1500,
+        };
+        var audioOnly = Create(new(), options);
         await audioOnly.AcceptAsync(Message(8, AudioConfiguration), CancellationToken.None);
         await audioOnly.AcceptAsync(Message(8, Audio, 20), CancellationToken.None);
-        await Assert.ThrowsAsync<InvalidDataException>(async () =>
+        var audioEx = await Assert.ThrowsAsync<InvalidDataException>(async () =>
             await audioOnly.AcceptAsync(Message(9, VideoConfiguration, 30), CancellationToken.None));
+        Assert.Equal(ObsRtmpRejectionReason.CodecReplacement, ObsRtmpRejection.Get(audioEx).Reason);
 
-        var videoOnly = Create(new());
+        var videoOnly = Create(new(), options);
         await videoOnly.AcceptAsync(Message(9, VideoConfiguration), CancellationToken.None);
         await videoOnly.AcceptAsync(Message(9, Idr, 33), CancellationToken.None);
-        await Assert.ThrowsAsync<InvalidDataException>(async () =>
+        var videoEx = await Assert.ThrowsAsync<InvalidDataException>(async () =>
             await videoOnly.AcceptAsync(Message(8, AudioConfiguration, 40), CancellationToken.None));
+        Assert.Equal(ObsRtmpRejectionReason.CodecReplacement, ObsRtmpRejection.Get(videoEx).Reason);
+    }
+
+    [Fact]
+    public async Task Audio_first_with_delayed_video_configuration_promotes_to_dual_track_and_starts_at_idr()
+    {
+        var consumer = new ObsRtmpTestConsumer();
+        var publisher = Create(consumer, new ObsRtmpIngestOptions
+        {
+            SingleTrackWaitMaxPackets = 8,
+            SingleTrackWaitMaxSpanMs = 1500,
+        });
+
+        await publisher.AcceptAsync(Message(8, AudioConfiguration, 0), CancellationToken.None);
+        await publisher.AcceptAsync(Message(8, Audio, 20), CancellationToken.None);
+        await publisher.AcceptAsync(Message(8, Audio, 40), CancellationToken.None);
+        Assert.Empty(consumer.Packets);
+
+        await publisher.AcceptAsync(Message(9, VideoConfiguration, 50), CancellationToken.None);
+        var packetsAfterConfig = consumer.Packets.ToArray();
+        Assert.Single(packetsAfterConfig);
+        Assert.Equal(0x64616568U, packetsAfterConfig[0].Type);
+        Assert.Equal(0x05, packetsAfterConfig[0].Payload[4]);
+        var retained = new PcpFlvBootstrapRetention();
+        retained.Observe(packetsAfterConfig[0].Payload);
+        Assert.True(retained.StatusSnapshot.AudioConfigurationRetained);
+        Assert.True(retained.StatusSnapshot.VideoConfigurationRetained);
+
+        await publisher.AcceptAsync(Message(9, Idr, 60), CancellationToken.None);
+        await publisher.AcceptAsync(Message(8, Audio, 80), CancellationToken.None);
+
+        var packets = consumer.Packets.ToArray();
+        Assert.Equal(3, packets.Length);
+        Assert.Equal(Idr, packets[1].Payload[11..^4]);
+        Assert.Equal(Audio, packets[2].Payload[11..^4]);
+    }
+
+    [Fact]
+    public async Task Video_first_with_delayed_audio_configuration_promotes_to_dual_track_and_preserves_buffered_media_order()
+    {
+        var consumer = new ObsRtmpTestConsumer();
+        var publisher = Create(consumer, new ObsRtmpIngestOptions
+        {
+            SingleTrackWaitMaxPackets = 8,
+            SingleTrackWaitMaxSpanMs = 1500,
+        });
+        byte[] interframe = [0x27, 1, 0, 0, 0, 0, 0, 0, 1, 0x41];
+
+        await publisher.AcceptAsync(Message(9, VideoConfiguration, 0), CancellationToken.None);
+        await publisher.AcceptAsync(Message(9, interframe, 10), CancellationToken.None);
+        await publisher.AcceptAsync(Message(9, Idr, 33), CancellationToken.None);
+        await publisher.AcceptAsync(Message(9, interframe, 66), CancellationToken.None);
+        Assert.Empty(consumer.Packets);
+
+        await publisher.AcceptAsync(Message(8, AudioConfiguration, 70), CancellationToken.None);
+        await publisher.AcceptAsync(Message(8, Audio, 80), CancellationToken.None);
+
+        var packets = consumer.Packets.ToArray();
+        Assert.Equal(4, packets.Length);
+        Assert.Equal(0x64616568U, packets[0].Type);
+        Assert.Equal(0x05, packets[0].Payload[4]);
+        Assert.Equal(Idr, packets[1].Payload[11..^4]);
+        Assert.Equal(interframe, packets[2].Payload[11..^4]);
+        Assert.Equal(Audio, packets[3].Payload[11..^4]);
+    }
+
+    [Fact]
+    public async Task Short_single_track_stream_flushes_buffered_packets_on_complete()
+    {
+        var consumer = new ObsRtmpTestConsumer();
+        var publisher = Create(consumer, new ObsRtmpIngestOptions
+        {
+            SingleTrackWaitMaxPackets = 64,
+            SingleTrackWaitMaxSpanMs = 1500,
+        });
+
+        await publisher.AcceptAsync(Message(8, AudioConfiguration, 0), CancellationToken.None);
+        await publisher.AcceptAsync(Message(8, Audio, 20), CancellationToken.None);
+        Assert.Empty(consumer.Packets);
+
+        await publisher.CompleteAsync(CancellationToken.None);
+
+        var packets = consumer.Packets.ToArray();
+        Assert.Equal(2, packets.Length);
+        Assert.Equal(0x64616568U, packets[0].Type);
+        Assert.Equal(0x04, packets[0].Payload[4]);
+        Assert.Equal(Audio, packets[1].Payload[11..^4]);
     }
 
     internal static RtmpMessage Message(byte type, byte[] bytes, uint timestamp = 0) => new(type, 1, timestamp, bytes);

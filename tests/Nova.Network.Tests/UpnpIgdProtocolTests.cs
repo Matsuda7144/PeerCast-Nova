@@ -19,6 +19,10 @@ public sealed class UpnpIgdProtocolTests
         Assert.Null(Parse(packet.Replace("ST: upnp:rootdevice", "ST: ssdp:all", StringComparison.Ordinal)));
         Assert.Null(Parse(packet.Replace("USN: uuid:router::upnp:rootdevice\r\n", "", StringComparison.Ordinal)));
         Assert.Null(Parse(packet.Replace("LOCATION:", "LOCATION: http://192.168.1.1/other\r\nLOCATION:", StringComparison.Ordinal)));
+        Assert.Null(Parse(packet.Replace("ST: upnp:rootdevice", "ST: upnp:rootdevice\r\nST: urn:schemas-upnp-org:device:InternetGatewayDevice:1", StringComparison.Ordinal)));
+        Assert.Null(Parse(packet.Replace("USN: uuid:router::upnp:rootdevice", "USN: uuid:router::upnp:rootdevice\r\nUSN: uuid:other::upnp:rootdevice", StringComparison.Ordinal)));
+        var duplicateNonCritical = "HTTP/1.1 200 OK\r\nEXT:\r\nEXT:\r\nCACHE-CONTROL: max-age=1800\r\nCACHE-CONTROL: max-age=120\r\nST: upnp:rootdevice\r\nUSN: uuid:router::upnp:rootdevice\r\nLOCATION: http://192.168.1.1:1234/root.xml\r\nLOCATION: http://192.168.1.1:1234/root.xml\r\n\r\n";
+        Assert.Equal(new Uri("http://192.168.1.1:1234/root.xml"), Parse(duplicateNonCritical));
         Assert.Null(Parse(new string('a', 8193)));
     }
 
@@ -74,6 +78,18 @@ public sealed class UpnpIgdProtocolTests
         Assert.Throws<XmlException>(() => UpnpIgdTransport.ParseReply(success, type, "DeletePortMapping"));
         var fault = Encoding.UTF8.GetBytes("<s:Envelope xmlns:s='http://schemas.xmlsoap.org/soap/envelope/'><s:Body><s:Fault><detail><UPnPError xmlns='urn:schemas-upnp-org:control-1-0'><errorCode>718</errorCode></UPnPError></detail></s:Fault></s:Body></s:Envelope>");
         Assert.Equal(718, UpnpIgdTransport.ParseReply(fault, type, "AddPortMapping").ErrorCode);
+    }
+
+    [Theory]
+    [InlineData("<s:detail><u:UPnPError xmlns:u='urn:schemas-upnp-org:control-1-0'><u:errorCode>714</u:errorCode></u:UPnPError></s:detail>", 714)]
+    [InlineData("<detail><UPnPError><errorCode>725</errorCode></UPnPError></detail>", 725)]
+    [InlineData("<s:detail><UPnPError><errorCode> 714 </errorCode></UPnPError></s:detail>", 714)]
+    [InlineData("<detail><UPnPError xmlns='urn:schemas-upnp-org:control-1-0'><errorCode>725</errorCode></UPnPError></detail>", 725)]
+    public void Soap_FaultParserToleratesDetailAndControlNamespaceVariants(string detailXml, int expectedError)
+    {
+        var type = UpnpIgdProtocol.ServiceTypes[0];
+        var fault = Encoding.UTF8.GetBytes($"<s:Envelope xmlns:s='http://schemas.xmlsoap.org/soap/envelope/'><s:Body><s:Fault>{detailXml}</s:Fault></s:Body></s:Envelope>");
+        Assert.Equal(expectedError, UpnpIgdTransport.ParseReply(fault, type, "AddPortMapping").ErrorCode);
     }
 
     [Fact]

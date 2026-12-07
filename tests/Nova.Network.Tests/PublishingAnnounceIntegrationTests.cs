@@ -175,6 +175,7 @@ public sealed class PublishingAnnounceIntegrationTests
         Assert.True(PublishingAnnounceSession.ShouldReconnect(new(id, PcpAnnounceFailure.Transport, true, false, false, true, null)));
         Assert.True(PublishingAnnounceSession.ShouldReconnect(new(id, PcpAnnounceFailure.Connection, false, false, false, true, null)));
         Assert.True(PublishingAnnounceSession.ShouldReconnect(new(id, PcpAnnounceFailure.Timeout, false, false, false, true, null)));
+        Assert.True(PublishingAnnounceSession.ShouldReconnect(new(id, PcpAnnounceFailure.TrackerQuit, true, false, false, true, null)));
 
         Assert.False(PublishingAnnounceSession.ShouldReconnect(new(id, PcpAnnounceFailure.Transport, true, false, false, false, null)));
         Assert.False(PublishingAnnounceSession.ShouldReconnect(new(id, PcpAnnounceFailure.Protocol, false, false, false, true, null)));
@@ -203,10 +204,138 @@ public sealed class PublishingAnnounceIntegrationTests
         Assert.Equal(first.BroadcastId, second.BroadcastId);
     }
 
-    private sealed class SequentialConnector(Func<IPcpAnnounceConnection> nextConnection) : IPcpAnnounceConnector
+    [Fact]
+    public async Task InitialDnsFailureRetriesWithBackoffAndRecoversToAnnounce()
     {
+        var connection = CreateOpenConnection();
+        var connector = new SequentialConnector(() => connection);
+        var dnsAttempts = 0;
+
+        await using var owner = new PublishingAnnounceOwner(
+            connector,
+            (_, _) =>
+            {
+                if (Interlocked.Increment(ref dnsAttempts) == 1)
+                {
+                    throw new System.Net.Sockets.SocketException((int)System.Net.Sockets.SocketError.TryAgain);
+                }
+
+                return Task.FromResult(new[] { IPAddress.Parse("198.41.0.5") });
+            },
+            reconnectBaseDelay: TimeSpan.FromMilliseconds(10));
+
+        var session = StartFixture(
+            owner,
+            new(true, "test", "pcp://retry.example:7144"),
+            new(Guid.NewGuid()),
+            new(Guid.NewGuid()),
+            new("DNS Recovery", "", "", "https://example.com/", "FLV", 128),
+            new(IPAddress.Parse("192.168.1.2"), 7144),
+            new(IPAddress.Parse("198.41.0.4"), 17144),
+            () => true);
+
+        _ = await connection.NextWriteAsync(); // HELO
+        var bcst = AnnounceTestData.Decode(await connection.NextWriteAsync());
+        Assert.Equal("DNS Recovery", AnnounceTestData.Name(bcst));
+        Assert.Equal(2, Volatile.Read(ref dnsAttempts));
+
+        Assert.True(await session.StopAsync(PcpAnnounceStopReason.Finish));
+        Assert.True(session.CleanupProven);
+    }
+
+    [Fact]
+    public async Task TrackerQuitAutomaticallyReconnectsWhileBannedDoesNot()
+    {
+        var first = CreateOpenConnection();
+        var second = CreateOpenConnection();
+        var queue = new Queue<AnnounceFakeConnection>([first, second]);
+        var connectorCalls = 0;
+        var connector = new SequentialConnector(() =>
+        {
+            Interlocked.Increment(ref connectorCalls);
+            return queue.Dequeue();
+        });
+
+        await using var owner = new PublishingAnnounceOwner(
+            connector,
+            (_, _) => throw new InvalidOperationException("Numeric endpoint must not resolve DNS."),
+            reconnectBaseDelay: TimeSpan.FromMilliseconds(10));
+
+        var session = StartFixture(
+            owner,
+            new(true, "test", "pcp://198.41.0.5:7144"),
+            new(Guid.NewGuid()),
+            new(Guid.NewGuid()),
+            new("Quit Recovery", "", "", "https://example.com/", "FLV", 128),
+            new(IPAddress.Parse("192.168.1.2"), 7144),
+            new(IPAddress.Parse("198.41.0.4"), 17144),
+            () => true);
+
+        _ = await first.NextWriteAsync(); // HELO
+        _ = await first.NextWriteAsync(); // BCST
+        first.Receive(PcpAnnounceCodec.CreateQuit());
+
+        _ = await second.NextWriteAsync(); // HELO on reconnect
+        var reconnectBcst = AnnounceTestData.Decode(await second.NextWriteAsync());
+        Assert.Equal("Quit Recovery", AnnounceTestData.Name(reconnectBcst));
+        Assert.Equal(2, Volatile.Read(ref connectorCalls));
+
+        Assert.True(await session.StopAsync(PcpAnnounceStopReason.Finish));
+        Assert.True(session.CleanupProven);
+
+        // Banned 時は再接続しないことを確認
+        var bannedCalls = 0;
+        var bannedConnector = new SequentialConnector(() =>
+        {
+            Interlocked.Increment(ref bannedCalls);
+            return Task.FromException<IPcpAnnounceConnection>(new PcpAnnounceBannedException());
+        });
+        await using var bannedOwner = new PublishingAnnounceOwner(
+            bannedConnector,
+            (_, _) => throw new InvalidOperationException("Numeric endpoint must not resolve DNS."),
+            reconnectBaseDelay: TimeSpan.FromMilliseconds(10));
+        var bannedSession = StartFixture(
+            bannedOwner,
+            new(true, "test", "pcp://198.41.0.5:7144"),
+            new(Guid.NewGuid()),
+            new(Guid.NewGuid()),
+            new("Banned", "", "", "https://example.com/", "FLV", 128),
+            new(IPAddress.Parse("192.168.1.2"), 7144),
+            new(IPAddress.Parse("198.41.0.4"), 17144),
+            () => true);
+
+        using var deadline = new CancellationTokenSource(AnnounceTestData.Deadline);
+        while (!bannedSession.Status.CleanupProven || bannedSession.Status.State != "Failed")
+        {
+            await Task.Delay(10, deadline.Token);
+        }
+
+        Assert.Equal(1, Volatile.Read(ref bannedCalls));
+        Assert.True(await bannedSession.StopAsync(PcpAnnounceStopReason.Finish));
+    }
+
+    private static AnnounceFakeConnection CreateOpenConnection()
+    {
+        var conn = new AnnounceFakeConnection();
+        var oleh = PcpHeloCodec.CreateOleh("fake", Guid.NewGuid());
+        var fields = oleh.Children.Concat(new[]
+        {
+            PcpAtom.Leaf(PcpKnownAtomNames.HeloRemoteIp, PcpWireValueCodec.EncodeLegacyIpv4(IPAddress.Parse("198.41.0.4"))),
+            PcpAtom.Leaf(PcpKnownAtomNames.HeloPort, PcpWireValueCodec.EncodeUInt16(17144)),
+        }).ToList();
+        conn.ReplaceHandshake(PcpAtom.Parent(oleh.Name, fields));
+        return conn;
+    }
+
+    private sealed class SequentialConnector(Func<Task<IPcpAnnounceConnection>> nextConnection) : IPcpAnnounceConnector
+    {
+        public SequentialConnector(Func<IPcpAnnounceConnection> nextConnection)
+            : this(() => Task.FromResult(nextConnection()))
+        {
+        }
+
         public Task<IPcpAnnounceConnection> ConnectAsync(IPEndPoint endpoint, CancellationToken cancellationToken) =>
-            Task.FromResult(nextConnection());
+            nextConnection();
     }
 
     private static PublishingAnnounceSession StartFixture(PublishingAnnounceOwner owner, PublishingAnnounceOptions options,
