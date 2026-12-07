@@ -177,6 +177,53 @@ public sealed class ObsPublishWanLifecycleTests
         Assert.DoesNotContain(expectedPort, nat.Manager.ReadState().RegisteredInternalPorts);
     }
 
+    [Fact]
+    public async Task PublishingStatusAfterStopDoesNotThrowOrReportReachability()
+    {
+        await using var nat = new NatPortMappingTestHarness();
+        var interfaces = new ObsPublishWanTests.Interfaces(ObsPublishWanTests.Nic);
+        var changes = new ObsPublishWanTests.Changes();
+        var options = ObsPublishWanTests.Options;
+        await using var host = new ObsPublishChannelHost(
+            new ObsPublishChannelOptions { Wan = options, Ingest = new() { Port = 0 } },
+            null, null, null, null, null, interfaces,
+            (id, session, _) => new Registration(id, session), changes,
+            bindForTests: _ => new(IPAddress.Loopback, 0),
+            wanIngressForTests: new() { SourceAllowed = address => address is not null && IPAddress.IsLoopback(address) },
+            portMapping: nat.Manager);
+
+        using var listenerToken = nat.Acquire(options.Port);
+        await nat.MapAsync(options.Port);
+
+        host.Start();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        await using var ping = await new TcpTransportConnector().ConnectAsync(host.RelayEndPoint, timeout.Token);
+        var bytes = new byte[PcpPreamble.Size];
+        PcpPreamble.Write(bytes);
+        var writer = new ArrayBufferWriter<byte>();
+        PcpAtomTreeCodec.Write(writer, PcpHeloCodec.CreateHelo("fixture", Guid.NewGuid()));
+        await ping.WriteAsync(bytes.Concat(writer.WrittenSpan.ToArray()).ToArray(), timeout.Token);
+        var pipe = PipeReader.Create(ping.TransportStream, new StreamPipeReaderOptions(leaveOpen: true));
+        await using var atoms = new PcpAtomPipeMessageReader(pipe);
+        _ = await atoms.ReadNextAsync(timeout.Token);
+        await pipe.CompleteAsync();
+
+        var activeStatus = host.PublishingStatus;
+        Assert.NotNull(activeStatus.Announce);
+        Assert.True(activeStatus.Announce.InboundPingObserved);
+        Assert.Equal(PeerCast.Nova.Network.PortMapping.NatExternalReachability.Reachable, Assert.Single(nat.Manager.Snapshot).ExternalReachability);
+
+        await host.DisposeAsync();
+        _ = await host.Completion.WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.True(nat.Manager.ReportExternalReachability(options.Port, PeerCast.Nova.Network.PortMapping.NatExternalReachability.Unreachable));
+        var stopped1 = host.PublishingStatus;
+        var stopped2 = host.PublishingStatus;
+        Assert.Equal(ChannelSessionState.Stopped, stopped1.State);
+        Assert.Equal(ChannelSessionState.Stopped, stopped2.State);
+        Assert.Equal(PeerCast.Nova.Network.PortMapping.NatExternalReachability.Unreachable, Assert.Single(nat.Manager.Snapshot).ExternalReachability);
+    }
+
     private sealed class Registration(ChannelId channel, ChannelSessionId session) : IPcpDownstreamRelayRegistration
     {
         public ChannelId ChannelId => channel;

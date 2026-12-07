@@ -121,7 +121,7 @@ internal sealed class RtmpChunkReader
             {
                 await ReadExactlyAsync(_scratch.AsMemory(0, 4), cancellationToken).ConfigureAwait(false);
                 var extended = BinaryPrimitives.ReadUInt32BigEndian(_scratch);
-                if (format == 3 && extended != state.TimeField)
+                if (continuing && format == 3 && extended != state.TimeField)
                 {
                     throw ObsRtmpRejection.Create(ObsRtmpRejectionStage.RtmpChunkHeader,
                         ObsRtmpRejectionReason.ExtendedTimestampMismatch, "Inconsistent extended RTMP timestamp.",

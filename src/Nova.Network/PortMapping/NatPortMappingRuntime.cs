@@ -1,3 +1,5 @@
+using PeerCast.Nova.Foundation.Logging;
+
 namespace PeerCast.Nova.Network.PortMapping;
 
 /// <summary>Owns network monitoring and the automatic renew/reconcile pump.</summary>
@@ -71,10 +73,25 @@ public sealed class NatPortMappingRuntime : IAsyncDisposable
     {
         try
         {
-            while (true)
+            while (!stop.IsCancellationRequested)
             {
-                lock (networkGate) { Manager.UpdateNetwork(networkSource.GetCurrentNetwork()); }
-                await Manager.ReconcileAsync(stop.Token).ConfigureAwait(false);
+                try
+                {
+                    lock (networkGate) { Manager.UpdateNetwork(networkSource.GetCurrentNetwork()); }
+                    await Manager.ReconcileAsync(stop.Token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (stop.IsCancellationRequested)
+                {
+                    break;
+                }
+                catch (Exception exception)
+                {
+                    FileNovaLogger.Default.Log(
+                        LogLevel.Warning,
+                        "NAT ポートマッピングの定期更新サイクルで一時的なエラーが発生したため、次回サイクルで再試行します。",
+                        exception);
+                }
+
                 await Task.Delay(TimeSpan.FromMilliseconds(250), clock, stop.Token).ConfigureAwait(false);
             }
         }

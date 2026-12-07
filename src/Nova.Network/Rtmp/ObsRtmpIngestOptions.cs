@@ -21,6 +21,12 @@ public sealed record ObsRtmpIngestOptions
 
     public int MaximumPacketBytes { get; init; } = 64 * 1024;
 
+    public int SingleTrackWaitMaxPackets { get; init; } = 64;
+
+    public int SingleTrackWaitMaxBytes { get; init; } = 1024 * 1024;
+
+    public int SingleTrackWaitMaxSpanMs { get; init; } = 1500;
+
     /// <summary>Connected protocol I/O deadline, not a publisher arrival deadline.</summary>
     public TimeSpan IoTimeout { get; init; } = TimeSpan.FromSeconds(15);
 
@@ -45,6 +51,9 @@ public sealed record ObsRtmpIngestOptions
             MaximumPacketBytes is < 64 or > 64 * 1024 ||
             MaximumBootstrapBytes is < 64 or > 64 * 1024 ||
             MaximumBootstrapBytes > MaximumPacketBytes ||
+            SingleTrackWaitMaxPackets is < 1 or > 512 ||
+            SingleTrackWaitMaxBytes is < 1 or > 4 * 1024 * 1024 ||
+            SingleTrackWaitMaxSpanMs is < 1 or > 10_000 ||
             IoTimeout <= TimeSpan.Zero || IoTimeout > TimeSpan.FromMinutes(1))
         {
             throw new ArgumentException("The RTMP ingest limits are outside the supported bounds.");

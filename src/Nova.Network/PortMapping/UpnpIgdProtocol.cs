@@ -56,7 +56,24 @@ internal static class UpnpIgdProtocol
         {
             if (line.Length == 0) break;
             var colon = line.IndexOf(':');
-            if (colon < 1 || !headers.TryAdd(line[..colon].Trim(), line[(colon + 1)..].Trim())) return null;
+            if (colon < 1) return null;
+            var name = line[..colon].Trim();
+            if (name.Length == 0) return null;
+            var value = line[(colon + 1)..].Trim();
+            if (headers.TryGetValue(name, out var existing))
+            {
+                if ((name.Equals("LOCATION", StringComparison.OrdinalIgnoreCase) ||
+                     name.Equals("ST", StringComparison.OrdinalIgnoreCase) ||
+                     name.Equals("USN", StringComparison.OrdinalIgnoreCase)) &&
+                    !string.Equals(existing, value, StringComparison.Ordinal))
+                {
+                    return null;
+                }
+
+                continue;
+            }
+
+            headers.Add(name, value);
         }
         return headers.TryGetValue("ST", out var st) && st == "upnp:rootdevice" &&
             headers.TryGetValue("USN", out var usn) && usn.StartsWith("uuid:", StringComparison.Ordinal) &&
@@ -312,7 +329,9 @@ internal sealed class UpnpIgdTransport(NatNetworkIdentity network, UpnpIgdServic
         if (body?.Element(UpnpIgdProtocol.SoapNamespace + "Fault") is { } fault)
         {
             XNamespace control = "urn:schemas-upnp-org:control-1-0";
-            var code = fault.Element("detail")?.Element(control + "UPnPError")?.Element(control + "errorCode")?.Value;
+            var detail = fault.Element("detail") ?? fault.Element(UpnpIgdProtocol.SoapNamespace + "detail");
+            var upnpError = detail?.Element(control + "UPnPError") ?? detail?.Element("UPnPError");
+            var code = (upnpError?.Element(control + "errorCode") ?? upnpError?.Element("errorCode"))?.Value.Trim();
             if (int.TryParse(code, NumberStyles.None, CultureInfo.InvariantCulture, out var error)) return new(error, null);
         }
         if (body?.Element(XName.Get(action + "Response", serviceType)) is { } response) return new(null, response);

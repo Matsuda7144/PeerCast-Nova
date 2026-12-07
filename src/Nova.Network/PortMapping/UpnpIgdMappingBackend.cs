@@ -11,14 +11,25 @@ namespace PeerCast.Nova.Network.PortMapping;
 /// </summary>
 public sealed class UpnpIgdMappingBackend : INatMappingBackend
 {
+    private static readonly TimeSpan DefaultOperationBudget = TimeSpan.FromSeconds(6);
+    private static readonly TimeSpan DefaultExternalIpBudget = TimeSpan.FromSeconds(1);
+
     private readonly NatNetworkIdentity network;
     private readonly IUpnpIgdTransport transport;
+    private readonly TimeSpan operationBudget;
+    private readonly TimeSpan externalIpBudget;
     private readonly Dictionary<int, Receipt> receipts = [];
 
-    internal UpnpIgdMappingBackend(NatNetworkIdentity network, IUpnpIgdTransport transport)
+    internal UpnpIgdMappingBackend(
+        NatNetworkIdentity network,
+        IUpnpIgdTransport transport,
+        TimeSpan? operationBudget = null,
+        TimeSpan? externalIpBudget = null)
     {
         this.network = network;
         this.transport = transport;
+        this.operationBudget = operationBudget ?? DefaultOperationBudget;
+        this.externalIpBudget = externalIpBudget ?? DefaultExternalIpBudget;
     }
 
     public bool MayCreatePermanentLease(NatMappingIdentity identity) => true;
@@ -41,13 +52,13 @@ public sealed class UpnpIgdMappingBackend : INatMappingBackend
             return Result(NatBackendOutcome.NotSent, "InvalidUpnpRequest");
 
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        budget.CancelAfter(TimeSpan.FromSeconds(2));
+        budget.CancelAfter(operationBudget);
         var port = request.Identity.InternalPort;
         receipts.TryGetValue(port, out var receipt);
         if (receipt is null)
         {
             if (request.Operation == NatMappingOperation.Unmap) return Result(NatBackendOutcome.ResultUnknown, "OwnershipUnconfirmed");
-            receipt = new(request.SuggestedExternalPort, "Nova-" + Guid.NewGuid().ToString("N"));
+            receipt = new(request.SuggestedExternalPort, "Nova-" + Guid.NewGuid().ToString("N")[..12]);
             receipts.Add(port, receipt);
         }
         try
@@ -110,7 +121,9 @@ public sealed class UpnpIgdMappingBackend : INatMappingBackend
             string? externalAddress = null;
             try
             {
-                var candidate = await transport.TryGetExternalIpAddressAsync(budget.Token).ConfigureAwait(false);
+                using var externalIpBudgetCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                externalIpBudgetCts.CancelAfter(externalIpBudget);
+                var candidate = await transport.TryGetExternalIpAddressAsync(externalIpBudgetCts.Token).ConfigureAwait(false);
                 if (PeerCast.Nova.Network.Publishing.PublishingIpv4.IsPublicAddress(candidate))
                 {
                     externalAddress = candidate;
@@ -153,7 +166,13 @@ public sealed class UpnpIgdMappingBackend : INatMappingBackend
         IPAddress.TryParse(Value(entry, "NewInternalClient"), out var address) && address.ToString() == network.InternalAddress &&
         Value(entry, "NewInternalPort") == port.ToString(CultureInfo.InvariantCulture) &&
         Value(entry, "NewPortMappingDescription") == receipt.Description &&
-        Value(entry, "NewEnabled") is "1" or "true";
+        IsEnabledValue(Value(entry, "NewEnabled"));
+
+    private static bool IsEnabledValue(string value)
+    {
+        var trimmed = value.Trim();
+        return trimmed == "1" || string.Equals(trimmed, "true", StringComparison.OrdinalIgnoreCase);
+    }
 
     private static uint ReadLifetime(XElement entry) => uint.Parse(Value(entry, "NewLeaseDuration"), NumberStyles.None, CultureInfo.InvariantCulture);
     private static string Value(XElement entry, string name)

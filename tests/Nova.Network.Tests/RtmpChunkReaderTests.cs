@@ -164,6 +164,34 @@ public sealed class RtmpChunkReaderTests
             await Create(input).ReadAsync(CancellationToken.None));
     }
 
+    [Fact]
+    public async Task Extended_timestamp_allows_new_format_three_messages_and_rejects_mismatched_continuations()
+    {
+        var first = ObsRtmpTestClient.WireMessage(9, 1, 0x01000000, new byte[130]);
+        var payload2 = Enumerable.Repeat((byte)0x55, 130).ToArray();
+        // 新規 format 3 メッセージ（1 バイト + 拡張タイムスタンプ 4 バイト + チャンクデータ）
+        var secondAsFormat3 = new List<byte> { 0xC6, 0, 0, 0, 0x21 };
+        secondAsFormat3.AddRange(payload2.AsSpan(0, 128).ToArray());
+        secondAsFormat3.AddRange([0xC6, 0, 0, 0, 0x21]);
+        secondAsFormat3.AddRange(payload2.AsSpan(128, 2).ToArray());
+
+        using var input = new MemoryStream(first.Concat(secondAsFormat3).ToArray());
+        var reader = Create(input);
+        var msg1 = await reader.ReadAsync(CancellationToken.None);
+        var msg2 = await reader.ReadAsync(CancellationToken.None);
+        Assert.Equal(0x01000000U, msg1.Timestamp);
+        Assert.Equal(0x01000021U, msg2.Timestamp);
+        Assert.Equal(payload2, msg2.Payload);
+
+        var mismatched = first.ToArray();
+        mismatched[148] = 1; // 継続チャンクの拡張タイムスタンプを不一致に改変
+        using var badInput = new MemoryStream(mismatched);
+        var badReader = Create(badInput);
+        var exception = await Assert.ThrowsAsync<InvalidDataException>(async () =>
+            await badReader.ReadAsync(CancellationToken.None));
+        Assert.Equal(ObsRtmpRejectionReason.ExtendedTimestampMismatch, ObsRtmpRejection.Get(exception).Reason);
+    }
+
     private static RtmpChunkReader Create(Stream stream, ObsRtmpIngestOptions? options = null) =>
         new(stream, options ?? new(), (_, _) => ValueTask.CompletedTask);
 

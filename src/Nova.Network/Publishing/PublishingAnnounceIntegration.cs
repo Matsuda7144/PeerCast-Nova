@@ -246,7 +246,7 @@ internal sealed class PublishingAnnounceSession : IAsyncDisposable
 
     internal static bool ShouldReconnect(PcpAnnounceResult result) =>
         result.CleanupProven &&
-        result.Failure is PcpAnnounceFailure.Connection or PcpAnnounceFailure.Transport or PcpAnnounceFailure.Timeout;
+        result.Failure is PcpAnnounceFailure.Connection or PcpAnnounceFailure.Transport or PcpAnnounceFailure.Timeout or PcpAnnounceFailure.TrackerQuit;
 
     internal static TimeSpan ComputeReconnectDelay(int attempt, TimeSpan baseDelay)
     {
@@ -350,6 +350,7 @@ internal sealed class PublishingAnnounceSession : IAsyncDisposable
         private readonly PublishingAnnounceSession _session;
         private readonly object _gate = new();
         private readonly Task _run;
+        private readonly List<Task> _abandonedDns = [];
         private Task<IPEndPoint>? _dns;
         private PcpAnnounceWorker? _worker;
         private PublishingAnnounceCapability? _capability;
@@ -378,14 +379,60 @@ internal sealed class PublishingAnnounceSession : IAsyncDisposable
             {
                 try
                 {
-                    using var dnsDeadline = CancellationTokenSource.CreateLinkedTokenSource(_session._stop.Token);
-                    dnsDeadline.CancelAfter(TimeSpan.FromSeconds(10));
-                    _dns = PcpAnnounceProductionConnector.ResolveAsync(PcpAnnounceEndpoint.Parse(target.Endpoint), resolver, dnsDeadline.Token);
-                    _ = _dns.ContinueWith(task => { _ = task.Exception; }, TaskScheduler.Default);
-                    var endpoint = await _dns.WaitAsync(TimeSpan.FromSeconds(10), _session._stop.Token).ConfigureAwait(false);
+                    var parsedTarget = PcpAnnounceEndpoint.Parse(target.Endpoint);
                     var consecutiveFailures = 0;
                     while (!_session._stop.IsCancellationRequested)
                     {
+                        if (_closing || !ready()) return;
+
+                        IPEndPoint endpoint;
+                        try
+                        {
+                            using var dnsDeadline = CancellationTokenSource.CreateLinkedTokenSource(_session._stop.Token);
+                            dnsDeadline.CancelAfter(TimeSpan.FromSeconds(10));
+                            var dnsTask = PcpAnnounceProductionConnector.ResolveAsync(parsedTarget, resolver, dnsDeadline.Token);
+                            _ = dnsTask.ContinueWith(static task => { _ = task.Exception; }, TaskScheduler.Default);
+                            lock (_gate)
+                            {
+                                _dns = dnsTask;
+                            }
+                            endpoint = await dnsTask.WaitAsync(TimeSpan.FromSeconds(10), _session._stop.Token).ConfigureAwait(false);
+                        }
+                        catch (OperationCanceledException) when (_closing || _session._stop.IsCancellationRequested)
+                        {
+                            return;
+                        }
+                        catch (Exception)
+                        {
+                            Task? pendingDns;
+                            lock (_gate)
+                            {
+                                pendingDns = _dns;
+                                if (pendingDns is not null && !pendingDns.IsCompleted)
+                                {
+                                    _abandonedDns.Add(pendingDns);
+                                    _ = pendingDns.ContinueWith(completed =>
+                                    {
+                                        lock (_gate)
+                                        {
+                                            _abandonedDns.Remove(completed);
+                                        }
+                                    }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+                                }
+                            }
+
+                            consecutiveFailures++;
+                            if (_closing || _session._stop.IsCancellationRequested || !ready())
+                            {
+                                return;
+                            }
+
+                            Volatile.Write(ref _reconnecting, true);
+                            var dnsDelay = ComputeReconnectDelay(consecutiveFailures - 1, reconnectBaseDelay);
+                            await Task.Delay(dnsDelay, _session._stop.Token).ConfigureAwait(false);
+                            continue;
+                        }
+
                         PcpAnnounceWorker worker;
                         lock (_gate)
                         {
@@ -433,7 +480,15 @@ internal sealed class PublishingAnnounceSession : IAsyncDisposable
             });
         }
 
-        internal bool CleanupProven => !_deadline && (_dns is null || _dns.IsCompleted) && _run.IsCompleted && (_worker?.CleanupProven ?? true);
+        internal bool CleanupProven => !_deadline && HasNoPendingDns() && _run.IsCompleted && (_worker?.CleanupProven ?? true);
+
+        private bool HasNoPendingDns()
+        {
+            lock (_gate)
+            {
+                return (_dns is null || _dns.IsCompleted) && _abandonedDns.All(static task => task.IsCompleted);
+            }
+        }
 
         internal TargetSnapshot ReadStatus()
         {

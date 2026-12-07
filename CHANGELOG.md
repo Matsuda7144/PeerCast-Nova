@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+- **自動ポート開放（UPnP IGD / NAT-PMP）の家庭用ルーター互換性・耐障害性を改善**:
+  - `UpnpIgdMappingBackend` の所有権確認用 `NewPortMappingDescription` を 17 文字（`"Nova-" + 12 桁 hex`）へ短縮し、文字数上限が厳しい家庭用ルーターでの切り捨てによる `OwnershipUnconfirmed` を防止しました。また、`NewEnabled` の大文字小文字非区別判定（`"1"` / `"true"` / `"TRUE"` 等）、操作全体予算の 6 秒化、および `GetExternalIPAddress` のベストエフォート取得の独立 1 秒予算分離を実施しました。
+  - `UpnpIgdProtocol` で `EXT:` / `CACHE-CONTROL:` 等の非重要 SSDP ヘッダ重複（および重要ヘッダの同一値重複）を許容しつつ `LOCATION` / `ST` / `USN` の異値重複は引き続き拒否するよう改善し、SOAP Fault 解析で `soap:detail` や無名前空間の `UPnPError` / `errorCode` を許容して 714 / 725 等のエラーコードを抽出できるようにしました。
+  - `NatPortMappingRuntime` の定期ポンプがネットワーク取得等の一時例外で停止せず警告ログ記録後に次サイクルへ継続するよう修正し、`NatPortMappingManager` の遅延結果観測タスク（`RetainLateObservationAsync`）を `BackgroundTaskRunner.Observe` で監視保護しました。
+  - `NatPmpMappingBackend` で RFC 6886 Section 3.5 準拠の 8 バイトエラー応答を受理し、不要なリトライを行わず即座に `Rejected` として処理するようにしました。
+
+- **配信機能（RTMP / FLV / YP アナウンス / 配信ホスト）の安定性・長時間配信・自動復旧を改善**:
+  - `ObsFlvPublishingSession` に有界な単一トラック事前バッファ（既定最大 64 パケット / 1 MiB / 1500 ms・終了時自動確定）を導入し、OBS の音声・映像エンコーダ初期化ズレによる `CodecReplacement` 強制切断を解消しました（単一トラック配信および確定後の途中コーデック変更拒否は維持）。
+  - `PublishingAnnounceIntegration` で DNS 解決をバックオフ付き再接続ループ内へ移し、初回の一時的な DNS 失敗および YP の `TrackerQuit` 切断から自動的に復旧するよう修正しました（`Banned` / `Protocol` / `Cancelled` は非再接続を維持）。
+  - `ObsPublishChannelHost` の `PublishingStatus` が配信停止後に `ReportExternalReachability` を再報告したり停止済みリレーの `RelayEndPoint` 参照で例外を送出しないよう修正し、`DisposeCoreAsync` の強制キャンセルタスク待機を null 安全化しました。
+  - `RtmpChunkReader` の拡張タイムスタンプ一致検証を継続チャンク（`continuing == true`）のみに限定し、配信時間 4 時間 39 分（`0xFFFFFF` ms）超過後の新規 `format == 3` メッセージを正常に読み取れるよう修正しました。
+
 ## [0.4.1] - 2026-12-07
 
 - **チャンネルフィルタ評価の正規表現キャッシュ導入および PeCaRecorder インポーター堅牢化**:

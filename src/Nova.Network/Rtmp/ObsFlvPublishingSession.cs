@@ -17,6 +17,8 @@ internal sealed class ObsFlvPublishingSession(
     IObsRtmpEncodedMediaConsumer? encodedConsumer = null,
     long initialByteCount = 0)
 {
+    private readonly List<PendingMediaPacket> _pendingMedia = [];
+    private int _pendingMediaBytes;
     private byte[]? _audio;
     private byte[]? _video;
     private byte[]? _metadata;
@@ -24,6 +26,16 @@ internal sealed class ObsFlvPublishingSession(
     private bool _bootstrapPublished;
     private bool _mediaStarted;
     private bool _videoEnded;
+
+    private readonly record struct PendingMediaPacket(
+        byte Type,
+        uint Timestamp,
+        byte[] Payload,
+        bool IsVideoKeyframeIdr,
+        bool IsVideoEndMarker);
+
+    private int EffectiveSingleTrackWaitMaxBytes =>
+        Math.Min(options.SingleTrackWaitMaxBytes, options.MaximumBufferedBytes);
 
     public long PacketCount { get; private set; }
 
@@ -123,9 +135,9 @@ internal sealed class ObsFlvPublishingSession(
 
                 if (!_bootstrapPublished && _video is null && encodedConsumer is null)
                 {
-                    await PublishFlvBootstrapAsync(cancellationToken).ConfigureAwait(false);
-                    _mediaStarted = true;
-                    tag = PublishMedia(message);
+                    await BufferOrFlushSingleTrackAsync(
+                        new(8, message.Timestamp, bytes.ToArray(), IsVideoKeyframeIdr: false, IsVideoEndMarker: false),
+                        cancellationToken).ConfigureAwait(false);
                 }
                 else if (_mediaStarted)
                 {
@@ -179,7 +191,13 @@ internal sealed class ObsFlvPublishingSession(
 
                     _videoEnded = true;
 
-                    if (_mediaStarted && encodedConsumer is null)
+                    if (!_bootstrapPublished && _audio is null && encodedConsumer is null && _pendingMedia.Count > 0)
+                    {
+                        await BufferOrFlushSingleTrackAsync(
+                            new(9, message.Timestamp, bytes.ToArray(), IsVideoKeyframeIdr: false, IsVideoEndMarker: true),
+                            cancellationToken).ConfigureAwait(false);
+                    }
+                    else if (_mediaStarted && encodedConsumer is null)
                     {
                         tag = CreateTag(9, message.Timestamp, bytes);
                     }
@@ -187,16 +205,17 @@ internal sealed class ObsFlvPublishingSession(
                 else
                 {
                     var idr = ValidateNalus(bytes.AsSpan(5));
+                    var isKeyframeIdr = bytes[0] >> 4 == 1 && idr;
                     if (!_bootstrapPublished && _audio is null && encodedConsumer is null)
                     {
-                        if (bytes[0] >> 4 == 1 && idr)
+                        if (_pendingMedia.Count > 0 || isKeyframeIdr)
                         {
-                            await PublishFlvBootstrapAsync(cancellationToken).ConfigureAwait(false);
-                            _mediaStarted = true;
-                            tag = PublishMedia(message, idr);
+                            await BufferOrFlushSingleTrackAsync(
+                                new(9, message.Timestamp, bytes.ToArray(), isKeyframeIdr, IsVideoEndMarker: false),
+                                cancellationToken).ConfigureAwait(false);
                         }
                     }
-                    else if (_bootstrapPublished && (_mediaStarted || (bytes[0] >> 4 == 1 && idr)))
+                    else if (_bootstrapPublished && (_mediaStarted || isKeyframeIdr))
                     {
                         _mediaStarted = true;
                         tag = PublishMedia(message, idr);
@@ -223,6 +242,7 @@ internal sealed class ObsFlvPublishingSession(
             else
             {
                 await PublishFlvBootstrapAsync(cancellationToken).ConfigureAwait(false);
+                await FlushPendingMediaForDualTrackAsync(cancellationToken).ConfigureAwait(false);
             }
         }
 
@@ -253,6 +273,90 @@ internal sealed class ObsFlvPublishingSession(
 
         await PublishAsync(head, 0x64616568, cancellationToken).ConfigureAwait(false);
         _bootstrapPublished = true;
+    }
+
+    public async ValueTask CompleteAsync(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (_bootstrapPublished || _pendingMedia.Count == 0 || encodedConsumer is not null)
+        {
+            return;
+        }
+
+        await PublishSingleTrackPendingAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    private async ValueTask BufferOrFlushSingleTrackAsync(
+        PendingMediaPacket entry,
+        CancellationToken cancellationToken)
+    {
+        _pendingMedia.Add(entry);
+        _pendingMediaBytes += entry.Payload.Length;
+
+        var spanMs = Math.Max(0, unchecked((int)(entry.Timestamp - _pendingMedia[0].Timestamp)));
+        if (_pendingMedia.Count >= options.SingleTrackWaitMaxPackets ||
+            _pendingMediaBytes >= EffectiveSingleTrackWaitMaxBytes ||
+            spanMs >= options.SingleTrackWaitMaxSpanMs ||
+            entry.IsVideoEndMarker)
+        {
+            await PublishSingleTrackPendingAsync(cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    private async ValueTask PublishSingleTrackPendingAsync(CancellationToken cancellationToken)
+    {
+        var pending = _pendingMedia.ToArray();
+        _pendingMedia.Clear();
+        _pendingMediaBytes = 0;
+
+        await PublishFlvBootstrapAsync(cancellationToken).ConfigureAwait(false);
+        _mediaStarted = true;
+        foreach (var item in pending)
+        {
+            var tag = CreateTag(item.Type, item.Timestamp, item.Payload);
+            await PublishAsync(tag, 0x61746164, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    private async ValueTask FlushPendingMediaForDualTrackAsync(CancellationToken cancellationToken)
+    {
+        if (_pendingMedia.Count == 0)
+        {
+            return;
+        }
+
+        var pending = _pendingMedia.ToArray();
+        _pendingMedia.Clear();
+        _pendingMediaBytes = 0;
+
+        foreach (var item in pending)
+        {
+            if (item.IsVideoEndMarker)
+            {
+                if (_mediaStarted)
+                {
+                    var endTag = CreateTag(9, item.Timestamp, item.Payload);
+                    await PublishAsync(endTag, 0x61746164, cancellationToken).ConfigureAwait(false);
+                }
+                continue;
+            }
+
+            if (!_mediaStarted)
+            {
+                if (item.Type == 9 && item.IsVideoKeyframeIdr)
+                {
+                    _mediaStarted = true;
+                }
+                else
+                {
+                    // ADR-0491: 両トラック構成では最初の IDR 到達前の初期音声・非 IDR 映像をドロップする。
+                    continue;
+                }
+            }
+
+            var tag = CreateTag(item.Type, item.Timestamp, item.Payload);
+            await PublishAsync(tag, 0x61746164, cancellationToken).ConfigureAwait(false);
+        }
     }
 
     private static ReadOnlySpan<byte> CodecConfiguration(byte[] tag, int codecHeaderBytes) =>
