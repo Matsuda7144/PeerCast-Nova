@@ -87,6 +87,7 @@ internal sealed partial class GenesisIntegratedSettingsController
         _ypRemove = Button("削除…", YpRemoveId);
         _ypToggle = Button("有効 / 無効", YpToggleId);
         _ypList = Control("LISTBOX", "登録YP", YpListId, WindowStyleTabStop | 0x00200000 | 0x0010 | 0x0040 | 1); // 非ソート・固定オーナードロー LISTBOX
+        GenesisWin32ScrollBarTheme.ApplyDarkScrollBarTheme(_ypList);
         _ = PeerCast.Nova.Windows.Win32AccessibilityAnnotation.SetName(_ypList, "登録済み Yellow Page 一覧");
         _ = SendMessageW(_ypList, 0x01A0, 0, _host.Scale(24)); // LB_SETITEMHEIGHT
         var connectionLabels = new[] { "待受ポート", "IPv4上り (kbps)", "IPv6上り (kbps・未対応)", "合計リレー数", "配信毎リレー数", "視聴毎リレー数" };

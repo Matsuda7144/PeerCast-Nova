@@ -66,6 +66,7 @@ internal sealed partial class GenesisPublishingTabController
     {
         _publishingAdvancedPane = CreateWindowExW(0x10000, "STATIC", "", WindowStyleChild | 0x02000000 | 0x00200000,
             0, 0, 1, 1, _host.DetailsPane, 0, instance, 0);
+        GenesisWin32ScrollBarTheme.ApplyDarkScrollBarTheme(_publishingAdvancedPane);
         _ = SetWindowSubclass(_publishingAdvancedPane, PublishingEditorProcedure, PublishingEditorSubclassId, (nuint)_host.Owner);
         _publishingAdvancedFields = new nint[9]; _publishingAdvancedLabels = new nint[9];
         for (var i = 0; i < 9; i++)

@@ -117,7 +117,36 @@ internal sealed partial class GenesisGuiNextAppShellBridge
         private uint _visualDpi;
         private int _visualsDetached;
         private GenesisGuiNextWindowChrome? _windowChrome;
-        internal void RefreshWindowChrome() => _windowChrome?.Refresh();
+        private bool _refreshingScrollBarThemes;
+        private nint[] DarkScrollBarControls =>
+            [_recordingHistoryDetails, .. _publishing.DarkScrollBarControls, .. _settings.DarkScrollBarControls];
+
+        internal void RefreshWindowChrome()
+        {
+            _windowChrome?.Refresh();
+            RefreshScrollBarThemes();
+        }
+
+        private void RefreshScrollBarThemes()
+        {
+            if (!IsModern || Volatile.Read(ref _detached) != 0 || _refreshingScrollBarThemes) return;
+            _refreshingScrollBarThemes = true;
+            try
+            {
+                if (_listView != 0 && IsWindow(_listView))
+                    ApplyListViewColors(_listView, modernAppearance: true);
+                if (_listHeader != 0 && IsWindow(_listHeader))
+                    _ = SetWindowTheme(_listHeader, GenesisWin32ScrollBarTheme.DisabledThemeValue, GenesisWin32ScrollBarTheme.DisabledThemeValue);
+                foreach (var control in DarkScrollBarControls)
+                    if (control != 0 && IsWindow(control))
+                        GenesisWin32ScrollBarTheme.ApplyDarkScrollBarTheme(control);
+                _relayTree.RefreshScrollBarTheme();
+            }
+            finally
+            {
+                _refreshingScrollBarThemes = false;
+            }
+        }
         private GenesisUiFontLease? _visualFont;
         private readonly Dictionary<nint, nint> _originalFonts = new();
         private nint[] VisualButtons => [.. _navigationButtons, _refreshButton, _favoriteButton];

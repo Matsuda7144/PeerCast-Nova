@@ -41,6 +41,7 @@ internal sealed partial class GenesisIntegratedSettingsController
 
     internal bool IsOpen => _settingsCategory is not null;
     internal nint PaneWindow => _settingsPane;
+    internal nint[] DarkScrollBarControls => _settingsPane == 0 ? [] : [_connectionBody, _ypList];
 
     private nint[] SettingsButtons => _settingsPane == 0 ? [] :
     [

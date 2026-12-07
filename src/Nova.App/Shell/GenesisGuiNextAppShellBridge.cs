@@ -267,7 +267,7 @@ internal sealed partial class GenesisGuiNextAppShellBridge : IAsyncDisposable
 
     internal static void ApplyListViewColors(nint listView, bool modernAppearance = false)
     {
-        _ = SetWindowTheme(listView, " ", " ");
+        GenesisWin32ScrollBarTheme.ApplyListViewTheme(listView, modernAppearance);
         _ = SendMessageW(
             listView,
             ListViewMessageSetBackgroundColor,

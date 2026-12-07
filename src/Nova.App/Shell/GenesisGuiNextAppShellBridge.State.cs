@@ -139,6 +139,7 @@ internal sealed partial class GenesisGuiNextAppShellBridge
                 detailsPane, (nint)RecordingHistoryDetailsControlId, GetModuleHandleW(null), 0);
             _ = PeerCast.Nova.Windows.Win32AccessibilityAnnotation.SetName(_recordingHistoryDetails, "録画履歴の詳細");
             ApplyDefaultFont(_recordingHistoryDetails);
+            GenesisWin32ScrollBarTheme.ApplyDarkScrollBarTheme(_recordingHistoryDetails, _modernAppearance);
             ApplyDefaultFont(_recordingHistoryModeButton);
             ApplyDefaultFont(_recordingHistoryRefreshButton);
             _createRuleButton = CreateRecordingModeButton("新規", detailsPane,

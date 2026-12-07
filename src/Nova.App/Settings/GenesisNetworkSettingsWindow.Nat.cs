@@ -178,6 +178,7 @@ internal sealed partial class GenesisNetworkSettingsWindow
             notice = Add("STATIC", "", 20, 620, 760, 42, 2206);
             close = Add("BUTTON", "閉じる", 675, 670, 105, 30, CloseControlId, WindowStyleTabStop | 0x0000000B);
             if (new[] { checkbox, settings, listener, mapping, diagnostics, notice, close, label }.Any(handle => handle == 0)) return false;
+            GenesisWin32ScrollBarTheme.ApplyDarkScrollBarTheme(diagnostics);
             foreach (var control in new[] { checkbox, diagnostics, close })
                 if (!SetWindowSubclass(control, NatKeyboardProcedure, 0x73B0, unchecked((nuint)window))) return false;
             return true;
