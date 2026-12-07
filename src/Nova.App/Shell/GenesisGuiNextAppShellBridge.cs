@@ -1094,6 +1094,14 @@ internal sealed partial class GenesisGuiNextAppShellBridge : IAsyncDisposable
             state.ResetDetailsPresentation();
             state.SynchronizeNativeSelection();
         }
+        else if (state.IsDetailsPane(window) && message is (0x0200 or 0x02A3))
+        {
+            state.TrackDetailsPaneTooltip(message, lParam);
+        }
+        else if (state.IsDetailsPane(window) && message is (0x0201 or 0x0204 or 0x020A))
+        {
+            state.HideHoverTooltip();
+        }
 
         return DefWindowProcW(window, message, wParam, lParam);
     }
@@ -1110,7 +1118,10 @@ internal sealed partial class GenesisGuiNextAppShellBridge : IAsyncDisposable
         _ = referenceData;
         // Release the row image list before the native list's WM_DESTROY owns cleanup.
         if (message == 0x0002 && StatesByListView.TryGetValue(window, out var destroyingState))
+        {
+            destroyingState.HideHoverTooltip();
             destroyingState.DetachVisuals();
+        }
         if (message == WindowMessageNotify && StatesByListView.TryGetValue(window, out var headerState) &&
             headerState.DrawListHeader(lParam, out var headerResult)) return headerResult;
         if (message == WindowMessageNcDestroy)
@@ -1131,6 +1142,8 @@ internal sealed partial class GenesisGuiNextAppShellBridge : IAsyncDisposable
         if (StatesByListView.TryGetValue(window, out var state))
         {
             if (state.IsModern && message is (0x0200 or 0x02A3)) state.TrackListHover(message, lParam);
+            if (message is (0x0200 or 0x02A3)) state.TrackListCellTooltip(message, lParam);
+            else if (message is (0x0201 or 0x0204 or 0x0207 or 0x020A or 0x020E or 0x0114 or 0x0115 or 0x0100 or 0x0008)) state.HideHoverTooltip();
             if (message == WindowMessagePaint)
             {
                 state.PaintSelectedRowAccent();

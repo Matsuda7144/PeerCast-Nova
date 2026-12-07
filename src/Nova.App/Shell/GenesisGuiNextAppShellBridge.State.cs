@@ -229,6 +229,7 @@ internal sealed partial class GenesisGuiNextAppShellBridge
 
         public void Attach()
         {
+            InitializeHoverTooltip();
             _publishing.AttachEditor();
             _tabs.SetPublishingDispatcher(PostPublishingUi);
             _tabs.PropertyChanged += OnTabsPropertyChanged;
@@ -254,6 +255,7 @@ internal sealed partial class GenesisGuiNextAppShellBridge
                 _ = StatesByOwner.TryRemove(_owner, out _);
                 _publishing.Detach();
                 DetachVisuals();
+                DisposeHoverTooltip();
                 _settings.Detach();
                 _detailsUpdates.Close();
                 _favoriteUpdates.Close();

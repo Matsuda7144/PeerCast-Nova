@@ -39,6 +39,10 @@ internal sealed partial class GenesisGuiNextAppShellBridge
             _ = PeerCast.Nova.Windows.Win32AccessibilityAnnotation.SetName(
                 _listView,
                 AccessibleListTitle(_tabs.SelectedTab));
+            if (_settings.IsOpen)
+            {
+                HideHoverTooltip();
+            }
         }
 
         internal bool FocusSearch()
@@ -140,6 +144,18 @@ internal sealed partial class GenesisGuiNextAppShellBridge
             {
                 return;
             }
+            try
+            {
+                SynchronizeDetailsPresentationCore(row);
+            }
+            finally
+            {
+                ReconcileDetailsHoverTooltip();
+            }
+        }
+
+        private void SynchronizeDetailsPresentationCore(GenesisGuiNextNativeTabRow? row)
+        {
             using var update = _detailsUpdates.Begin(
                 (_tabs.SelectedTab, _tabs.RecordingPageMode, _viewModel.RelaySnapshot,
                     GetCurrentRecordingPresentation(), _tabs.RecordingHistoryStatus,

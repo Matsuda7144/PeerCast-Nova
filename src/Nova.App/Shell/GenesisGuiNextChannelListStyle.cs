@@ -40,10 +40,11 @@ internal sealed partial class GenesisGuiNextAppShellBridge
 
         internal void UpdateListPaintData(IReadOnlyList<GenesisNativeListColumnPresentation>? columns, IReadOnlyList<string[]> values)
         {
-            if (!IsModern) return;
             if (!ReferenceEquals(_paintColumns, columns)) _channelListStyle = null;
             _paintColumns = columns;
             _paintValues = values;
+            _hoverTooltip?.ReconcileListData(columns, values);
+            if (!IsModern) return;
             SynchronizeChannelListStyle();
         }
 
