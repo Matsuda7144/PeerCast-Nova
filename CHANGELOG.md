@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.4.2] - 2026-12-07
+
 - **セキュリティ境界の強化（DNS リバインディング・SSRF・応答サイズ上限・録画外部再生ガード）**:
   - `PcpHttpFlvPlaybackHost` に `Host` / `Origin` ヘッダ検証を追加し、`Origin` 付きリクエストの全面拒否および待受ポート一致のループバック `Host` 限定（`127.0.0.1` / `localhost` / `[::1]`、HTTP/1.0 等の `Host` 省略互換は維持）により DNS リバインディングを防止しました。
   - `PlaybackBbsClient` で `SocketsHttpHandler.AllowAutoRedirect` を無効化し、許可 BBS ホスト（`jbbs.shitaraba.net` / `jbbs.livedoor.jp` / `bbs.jpnkn.com`）間かつ HTTPS→HTTP 非ダウングレードのみを手動追従（最大 5 回）するよう制限し、全取得・投稿パスに `HttpCompletionOption.ResponseHeadersRead`＋最大 4 MiB のストリーミング応答サイズ上限を導入しました。
