@@ -16,6 +16,16 @@ public interface IPlaybackBbsClient : IDisposable
 
 public sealed partial class PlaybackBbsClient : IPlaybackBbsClient
 {
+    public const int MaximumResponseBytes = 4 * 1024 * 1024;
+    public const int MaximumRedirects = 5;
+
+    private static readonly HashSet<string> AllowedBbsHosts = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "jbbs.shitaraba.net",
+        "jbbs.livedoor.jp",
+        "bbs.jpnkn.com",
+    };
+
     private const string FallbackVersion = "0.4.1";
     private static readonly string DefaultUserAgent = $"Monazilla/1.00 (PeerCastNova/{ResolveProductVersion()})";
 
@@ -52,6 +62,7 @@ public sealed partial class PlaybackBbsClient : IPlaybackBbsClient
         {
             var socketsHandler = new SocketsHttpHandler
             {
+                AllowAutoRedirect = false,
                 AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate,
                 CookieContainer = new CookieContainer(),
                 PooledConnectionLifetime = TimeSpan.FromMinutes(2),
@@ -71,11 +82,15 @@ public sealed partial class PlaybackBbsClient : IPlaybackBbsClient
 
     public async Task<IReadOnlyList<BbsThreadSummary>> GetThreadsAsync(BbsTarget target, CancellationToken cancellationToken)
     {
-        using var request = new HttpRequestMessage(HttpMethod.Get, target.SubjectUrl);
-        using var response = await _httpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
+        using var response = await SendWithRedirectValidationAsync(
+            HttpMethod.Get,
+            new Uri(target.SubjectUrl),
+            configureRequest: null,
+            createContent: null,
+            cancellationToken).ConfigureAwait(false);
         response.EnsureSuccessStatusCode();
 
-        var bytes = await response.Content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false);
+        var bytes = await ReadBoundedBytesAsync(response.Content, cancellationToken).ConfigureAwait(false);
         var text = BbsTextCodec.Decode(bytes, target.Kind, response.Content.Headers.ContentType?.CharSet);
         return BbsParsers.ParseSubject(text, target.Kind);
     }
@@ -128,15 +143,19 @@ public sealed partial class PlaybackBbsClient : IPlaybackBbsClient
     {
         var fromNumber = state.ExistingPostCount + 1;
         var url = target.GetRawModeUrl(fromNumber)!;
-        using var request = new HttpRequestMessage(HttpMethod.Get, url);
-        using var response = await _httpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
+        using var response = await SendWithRedirectValidationAsync(
+            HttpMethod.Get,
+            new Uri(url),
+            configureRequest: null,
+            createContent: null,
+            cancellationToken).ConfigureAwait(false);
         if (response.StatusCode == HttpStatusCode.NotModified)
         {
             return new BbsFetchResult([], ResetExisting: false, NotModified: true, ThreadTitle: null, state);
         }
 
         response.EnsureSuccessStatusCode();
-        var bytes = await response.Content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false);
+        var bytes = await ReadBoundedBytesAsync(response.Content, cancellationToken).ConfigureAwait(false);
         var text = BbsTextCodec.Decode(bytes, BbsBoardKind.Shitaraba, response.Content.Headers.ContentType?.CharSet);
         var posts = BbsParsers.ParseShitarabaRawMode(text);
 
@@ -168,7 +187,7 @@ public sealed partial class PlaybackBbsClient : IPlaybackBbsClient
             }
 
             response.EnsureSuccessStatusCode();
-            var bytes = await response.Content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false);
+            var bytes = await ReadBoundedBytesAsync(response.Content, cancellationToken).ConfigureAwait(false);
             var isPartial = attemptPartial && response.StatusCode == HttpStatusCode.PartialContent;
             var text = BbsTextCodec.Decode(bytes, BbsBoardKind.Jpnkn, response.Content.Headers.ContentType?.CharSet);
             var startNumber = isPartial ? state.ExistingPostCount + 1 : 1;
@@ -194,21 +213,24 @@ public sealed partial class PlaybackBbsClient : IPlaybackBbsClient
     }
 
     private Task<HttpResponseMessage> SendJpnknDatRequestAsync(
-        string url, BbsFetchState state, bool usePartial, CancellationToken cancellationToken)
-    {
-        var request = new HttpRequestMessage(HttpMethod.Get, url);
-        if (usePartial && state.ExistingDatByteLength > 0)
-        {
-            request.Headers.Range = new RangeHeaderValue(state.ExistingDatByteLength, null);
-        }
+        string url, BbsFetchState state, bool usePartial, CancellationToken cancellationToken) =>
+        SendWithRedirectValidationAsync(
+            HttpMethod.Get,
+            new Uri(url),
+            request =>
+            {
+                if (usePartial && state.ExistingDatByteLength > 0)
+                {
+                    request.Headers.Range = new RangeHeaderValue(state.ExistingDatByteLength, null);
+                }
 
-        if (!string.IsNullOrEmpty(state.LastModified))
-        {
-            request.Headers.TryAddWithoutValidation("If-Modified-Since", state.LastModified);
-        }
-
-        return _httpClient.SendAsync(request, cancellationToken);
-    }
+                if (!string.IsNullOrEmpty(state.LastModified))
+                {
+                    request.Headers.TryAddWithoutValidation("If-Modified-Since", state.LastModified);
+                }
+            },
+            createContent: null,
+            cancellationToken);
 
     private async Task<BbsPostResult> PostShitarabaAsync(
         BbsTarget target, BbsPostRequest postRequest, CancellationToken cancellationToken)
@@ -226,18 +248,27 @@ public sealed partial class PlaybackBbsClient : IPlaybackBbsClient
         ];
 
         var encodedBody = BbsTextCodec.EncodeFormBody(fields, BbsTextCodec.EucJp);
-        using var request = new HttpRequestMessage(HttpMethod.Post, writeUrl)
-        {
-            Content = new ByteArrayContent(Encoding.ASCII.GetBytes(encodedBody)),
-        };
-        request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/x-www-form-urlencoded");
-        if (target.ThreadUrl is { } referer)
-        {
-            request.Headers.Referrer = new Uri(referer);
-        }
+        var encodedBytes = Encoding.ASCII.GetBytes(encodedBody);
+        var referrer = target.ThreadUrl is { } referer ? new Uri(referer) : null;
 
-        using var response = await _httpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
-        var bytes = await response.Content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false);
+        using var response = await SendWithRedirectValidationAsync(
+            HttpMethod.Post,
+            new Uri(writeUrl),
+            request =>
+            {
+                if (referrer is not null)
+                {
+                    request.Headers.Referrer = referrer;
+                }
+            },
+            () =>
+            {
+                var content = new ByteArrayContent(encodedBytes);
+                content.Headers.ContentType = new MediaTypeHeaderValue("application/x-www-form-urlencoded");
+                return content;
+            },
+            cancellationToken).ConfigureAwait(false);
+        var bytes = await ReadBoundedBytesAsync(response.Content, cancellationToken).ConfigureAwait(false);
         var html = BbsTextCodec.Decode(bytes, BbsBoardKind.Shitaraba, response.Content.Headers.ContentType?.CharSet);
         return EvaluatePostResponse(response.IsSuccessStatusCode, html);
     }
@@ -291,21 +322,159 @@ public sealed partial class PlaybackBbsClient : IPlaybackBbsClient
         CancellationToken cancellationToken)
     {
         var encodedBody = BbsTextCodec.EncodeFormBody(fields, BbsTextCodec.ShiftJis);
-        using var request = new HttpRequestMessage(HttpMethod.Post, writeUrl)
-        {
-            Content = new ByteArrayContent(Encoding.ASCII.GetBytes(encodedBody)),
-        };
-        request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/x-www-form-urlencoded");
-        if (refererUrl is not null)
-        {
-            request.Headers.Referrer = new Uri(refererUrl);
-        }
+        var encodedBytes = Encoding.ASCII.GetBytes(encodedBody);
+        var referrer = refererUrl is not null ? new Uri(refererUrl) : null;
 
-        using var response = await _httpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
-        var bytes = await response.Content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false);
+        using var response = await SendWithRedirectValidationAsync(
+            HttpMethod.Post,
+            new Uri(writeUrl),
+            request =>
+            {
+                if (referrer is not null)
+                {
+                    request.Headers.Referrer = referrer;
+                }
+            },
+            () =>
+            {
+                var content = new ByteArrayContent(encodedBytes);
+                content.Headers.ContentType = new MediaTypeHeaderValue("application/x-www-form-urlencoded");
+                return content;
+            },
+            cancellationToken).ConfigureAwait(false);
+        var bytes = await ReadBoundedBytesAsync(response.Content, cancellationToken).ConfigureAwait(false);
         var html = BbsTextCodec.Decode(bytes, BbsBoardKind.Jpnkn, response.Content.Headers.ContentType?.CharSet);
         return (response.IsSuccessStatusCode, html);
     }
+
+    private async Task<HttpResponseMessage> SendWithRedirectValidationAsync(
+        HttpMethod initialMethod,
+        Uri initialUri,
+        Action<HttpRequestMessage>? configureRequest,
+        Func<HttpContent>? createContent,
+        CancellationToken cancellationToken)
+    {
+        ValidateBbsUri(initialUri, previousUri: null);
+
+        var currentMethod = initialMethod;
+        var currentUri = initialUri;
+
+        for (var redirectCount = 0; ; redirectCount++)
+        {
+            using var request = new HttpRequestMessage(currentMethod, currentUri);
+            if (currentMethod == HttpMethod.Post && createContent is not null)
+            {
+                request.Content = createContent();
+            }
+
+            configureRequest?.Invoke(request);
+
+            var response = await _httpClient
+                .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
+                .ConfigureAwait(false);
+
+            if (!IsRedirectStatusCode(response.StatusCode))
+            {
+                return response;
+            }
+
+            Uri? location;
+            HttpStatusCode statusCode;
+            try
+            {
+                location = response.Headers.Location;
+                statusCode = response.StatusCode;
+            }
+            finally
+            {
+                response.Dispose();
+            }
+
+            if (redirectCount >= MaximumRedirects)
+            {
+                throw new InvalidDataException("Too many HTTP redirects.");
+            }
+
+            if (location is null)
+            {
+                throw new InvalidDataException("The HTTP redirect response is missing a Location header.");
+            }
+
+            var nextUri = location.IsAbsoluteUri
+                ? location
+                : new Uri(currentUri, location);
+            ValidateBbsUri(nextUri, currentUri);
+
+            if (currentMethod == HttpMethod.Post &&
+                statusCode is HttpStatusCode.MovedPermanently or HttpStatusCode.Found or HttpStatusCode.SeeOther)
+            {
+                currentMethod = HttpMethod.Get;
+            }
+
+            currentUri = nextUri;
+        }
+    }
+
+    private static async Task<byte[]> ReadBoundedBytesAsync(
+        HttpContent content,
+        CancellationToken cancellationToken)
+    {
+        if (content.Headers.ContentLength is > MaximumResponseBytes)
+        {
+            throw new InvalidDataException("The BBS response is too large.");
+        }
+
+        await using var stream = await content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+        using var output = new MemoryStream();
+        var buffer = new byte[16 * 1024];
+        while (true)
+        {
+            var read = await stream.ReadAsync(buffer.AsMemory(), cancellationToken).ConfigureAwait(false);
+            if (read == 0)
+            {
+                break;
+            }
+
+            if (output.Length + read > MaximumResponseBytes)
+            {
+                throw new InvalidDataException("The BBS response is too large.");
+            }
+
+            output.Write(buffer, 0, read);
+        }
+
+        return output.ToArray();
+    }
+
+    private static void ValidateBbsUri(Uri uri, Uri? previousUri)
+    {
+        if (!uri.IsAbsoluteUri ||
+            (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps) ||
+            string.IsNullOrWhiteSpace(uri.Host) ||
+            !string.IsNullOrEmpty(uri.UserInfo))
+        {
+            throw new InvalidDataException("The BBS URI is not supported.");
+        }
+
+        if (!AllowedBbsHosts.Contains(uri.Host))
+        {
+            throw new InvalidDataException($"The BBS host '{uri.Host}' is not allowed.");
+        }
+
+        if (previousUri is not null &&
+            previousUri.Scheme == Uri.UriSchemeHttps &&
+            uri.Scheme == Uri.UriSchemeHttp)
+        {
+            throw new InvalidDataException("HTTPS to HTTP redirect downgrade is not allowed.");
+        }
+    }
+
+    private static bool IsRedirectStatusCode(HttpStatusCode statusCode) =>
+        statusCode is HttpStatusCode.MovedPermanently
+            or HttpStatusCode.Found
+            or HttpStatusCode.SeeOther
+            or HttpStatusCode.TemporaryRedirect
+            or HttpStatusCode.PermanentRedirect;
 
     internal static BbsPostResult EvaluatePostResponse(bool isSuccessStatusCode, string html)
     {

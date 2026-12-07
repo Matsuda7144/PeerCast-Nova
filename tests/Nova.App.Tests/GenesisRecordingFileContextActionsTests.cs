@@ -293,6 +293,85 @@ public sealed class GenesisRecordingFileContextActionsTests
         Assert.Single(failEffects.Errors);
     }
 
+    [Theory]
+    [InlineData("malware.exe")]
+    [InlineData("script.bat")]
+    [InlineData("shortcut.lnk")]
+    [InlineData("batch.cmd")]
+    [InlineData("noextension")]
+    [InlineData("video.mp4:evil.exe")]
+    public async Task ExecuteAsync_RejectsDisallowedExtensionOrAdsForPlayFileWithoutCallingEffects(string fileName)
+    {
+        var path = Path.Combine(SampleRoot, fileName);
+        var target = new GenesisRecordingFileContextTarget(path, fileName, IsLibraryRow: true);
+        var effects = new FakeEffects { Exists = true };
+
+        var executed = await GenesisRecordingFileContextActions.ExecuteAsync(
+            target,
+            GenesisRecordingFileContextCommand.PlayFile,
+            effects);
+
+        Assert.False(executed);
+        Assert.Empty(effects.Played);
+        Assert.Equal(0, effects.FileExistsCallCount);
+        Assert.Single(effects.Errors);
+    }
+
+    [Theory]
+    [InlineData(@"\\server\share\video.mp4")]
+    [InlineData("//server/share/video.mp4")]
+    [InlineData(@"\\?\C:\video.mp4")]
+    [InlineData("video.mp4")]
+    [InlineData(@"..\video.mp4")]
+    public async Task ExecuteAsync_RejectsUncDeviceAndRelativePathsForPlayFileWithoutCheckingExistence(string invalidPath)
+    {
+        var target = new GenesisRecordingFileContextTarget(invalidPath, "video.mp4", IsLibraryRow: true);
+        var effects = new FakeEffects { Exists = true };
+
+        var executed = await GenesisRecordingFileContextActions.ExecuteAsync(
+            target,
+            GenesisRecordingFileContextCommand.PlayFile,
+            effects);
+
+        Assert.False(executed);
+        Assert.Empty(effects.Played);
+        Assert.Equal(0, effects.FileExistsCallCount);
+        Assert.Single(effects.Errors);
+    }
+
+    [Theory]
+    [InlineData("video.flv")]
+    [InlineData("video.mp4")]
+    [InlineData("VIDEO.MP4")]
+    [InlineData("video.mkv")]
+    [InlineData("video.ts")]
+    [InlineData("video.wmv")]
+    public async Task ExecuteAsync_AllowsWhitelistedLocalVideoExtensionsForPlayFile(string fileName)
+    {
+        var path = Path.Combine(SampleRoot, fileName);
+        var target = new GenesisRecordingFileContextTarget(path, fileName, IsLibraryRow: true);
+        var effects = new FakeEffects { Exists = true };
+
+        var executed = await GenesisRecordingFileContextActions.ExecuteAsync(
+            target,
+            GenesisRecordingFileContextCommand.PlayFile,
+            effects);
+
+        Assert.True(executed);
+        Assert.Equal([path], effects.Played);
+        Assert.Empty(effects.Errors);
+    }
+
+    [Theory]
+    [InlineData(@"C:\recordings\malware.exe")]
+    [InlineData(@"\\server\share\video.mp4")]
+    [InlineData("relative.mp4")]
+    public void SystemEffectsPlayFile_ThrowsOnInvalidPathAsDefenseInDepth(string invalidPath)
+    {
+        var effects = new SystemGenesisRecordingFileContextEffects(0);
+        Assert.Throws<InvalidOperationException>(() => effects.PlayFile(invalidPath));
+    }
+
     private sealed class FakeEffects : IGenesisRecordingFileContextEffects
     {
         public bool Exists { get; init; }
@@ -316,7 +395,12 @@ public sealed class GenesisRecordingFileContextActionsTests
         public List<(string Title, string Message)> Errors { get; } = [];
         public List<(string Title, string Message)> Infos { get; } = [];
 
-        public bool FileExists(string filePath) => Exists;
+        public int FileExistsCallCount { get; private set; }
+        public bool FileExists(string filePath)
+        {
+            FileExistsCallCount++;
+            return Exists;
+        }
         public void PlayFile(string filePath) => Played.Add(filePath);
         public void RevealInExplorer(string filePath) => Revealed.Add(filePath);
         public void CopyPath(string filePath) => Copied.Add(filePath);

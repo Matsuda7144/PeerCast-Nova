@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+- **セキュリティ境界の強化（DNS リバインディング・SSRF・応答サイズ上限・録画外部再生ガード）**:
+  - `PcpHttpFlvPlaybackHost` に `Host` / `Origin` ヘッダ検証を追加し、`Origin` 付きリクエストの全面拒否および待受ポート一致のループバック `Host` 限定（`127.0.0.1` / `localhost` / `[::1]`、HTTP/1.0 等の `Host` 省略互換は維持）により DNS リバインディングを防止しました。
+  - `PlaybackBbsClient` で `SocketsHttpHandler.AllowAutoRedirect` を無効化し、許可 BBS ホスト（`jbbs.shitaraba.net` / `jbbs.livedoor.jp` / `bbs.jpnkn.com`）間かつ HTTPS→HTTP 非ダウングレードのみを手動追従（最大 5 回）するよう制限し、全取得・投稿パスに `HttpCompletionOption.ResponseHeadersRead`＋最大 4 MiB のストリーミング応答サイズ上限を導入しました。
+  - `GenesisRecordingFileContextActions` の `PlayFile` および `SystemGenesisRecordingFileContextEffects.PlayFile` に二重のパス検証を追加し、UNC／デバイスパス・相対パス・代替データストリームおよび許可動画拡張子（`.flv` / `.mp4` / `.mkv` / `.ts` / `.wmv`）以外の外部起動を拒否するよう強化しました。
+  - `SystemPeerCastIndexTextSource` で公開ホスト YP からのリダイレクト時に HTTPS→HTTP ダウングレードおよびループバック／プライベート／リンクローカル等制限アドレス（接続時の DNS 解決先検証を含む）への遷移を拒否するよう強化しました（明示設定されたローカル YP プロキシの直接指定は引き続き動作します）。
+
 - **自動ポート開放（UPnP IGD / NAT-PMP）の家庭用ルーター互換性・耐障害性を改善**:
   - `UpnpIgdMappingBackend` の所有権確認用 `NewPortMappingDescription` を 17 文字（`"Nova-" + 12 桁 hex`）へ短縮し、文字数上限が厳しい家庭用ルーターでの切り捨てによる `OwnershipUnconfirmed` を防止しました。また、`NewEnabled` の大文字小文字非区別判定（`"1"` / `"true"` / `"TRUE"` 等）、操作全体予算の 6 秒化、および `GetExternalIPAddress` のベストエフォート取得の独立 1 秒予算分離を実施しました。
   - `UpnpIgdProtocol` で `EXT:` / `CACHE-CONTROL:` 等の非重要 SSDP ヘッダ重複（および重要ヘッダの同一値重複）を許容しつつ `LOCATION` / `ST` / `USN` の異値重複は引き続き拒否するよう改善し、SOAP Fault 解析で `soap:detail` や無名前空間の `UPnPError` / `errorCode` を許容して 714 / 725 等のエラーコードを抽出できるようにしました。

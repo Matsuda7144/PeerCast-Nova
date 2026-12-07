@@ -63,6 +63,57 @@ internal interface IGenesisRecordingFileContextEffects
 
 internal static class GenesisRecordingFileContextActions
 {
+    private static readonly string[] AllowedPlayableExtensions =
+    [
+        ".flv",
+        ".mp4",
+        ".mkv",
+        ".ts",
+        ".wmv",
+    ];
+
+    internal static bool TryValidatePlayableRecordingPath(
+        string? filePath,
+        out string? errorMessage)
+    {
+        if (string.IsNullOrWhiteSpace(filePath) || filePath.Contains('\0', StringComparison.Ordinal))
+        {
+            errorMessage = "再生対象の録画ファイルパスが不正です。";
+            return false;
+        }
+
+        if (filePath.Length >= 2 &&
+            filePath[0] is '\\' or '/' &&
+            filePath[1] is '\\' or '/')
+        {
+            errorMessage = $"UNC パスやデバイスパスは外部再生できません:\n{filePath}";
+            return false;
+        }
+
+        if (!Path.IsPathFullyQualified(filePath))
+        {
+            errorMessage = $"完全修飾されていないパスは外部再生できません:\n{filePath}";
+            return false;
+        }
+
+        var fileName = Path.GetFileName(filePath);
+        if (string.IsNullOrEmpty(fileName) || fileName.Contains(':', StringComparison.Ordinal))
+        {
+            errorMessage = $"不正な録画ファイル名です:\n{filePath}";
+            return false;
+        }
+
+        var extension = Path.GetExtension(filePath);
+        if (!AllowedPlayableExtensions.Contains(extension, StringComparer.OrdinalIgnoreCase))
+        {
+            errorMessage = $"許可されていない拡張子のファイルは外部再生できません ({extension}):\n{filePath}";
+            return false;
+        }
+
+        errorMessage = null;
+        return true;
+    }
+
     public static bool TryCapture(
         GenesisGuiNextNativeTabRow? row,
         out GenesisRecordingFileContextTarget? target)
@@ -228,6 +279,14 @@ internal static class GenesisRecordingFileContextActions
                     return true;
 
                 case GenesisRecordingFileContextCommand.PlayFile:
+                    if (!TryValidatePlayableRecordingPath(target.FilePath, out var playValidationError))
+                    {
+                        effects.ReportError(
+                            "録画ファイル操作",
+                            playValidationError!);
+                        return false;
+                    }
+
                     if (!effects.FileExists(target.FilePath))
                     {
                         effects.ReportError(
@@ -337,8 +396,15 @@ internal sealed class SystemGenesisRecordingFileContextEffects(
 
     public bool FileExists(string filePath) => File.Exists(filePath);
 
-    public void PlayFile(string filePath) =>
+    public void PlayFile(string filePath)
+    {
+        if (!GenesisRecordingFileContextActions.TryValidatePlayableRecordingPath(filePath, out var validationError))
+        {
+            throw new InvalidOperationException(validationError);
+        }
+
         _ = Process.Start(new ProcessStartInfo(filePath) { UseShellExecute = true });
+    }
 
     public void RevealInExplorer(string filePath)
     {

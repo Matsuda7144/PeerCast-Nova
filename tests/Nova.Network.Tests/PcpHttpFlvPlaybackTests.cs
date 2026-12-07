@@ -320,6 +320,90 @@ public sealed class PcpHttpFlvPlaybackTests
         Assert.Equal(nextTsPacket, await ReadExactlyAsync(stream, nextTsPacket.Length));
     }
 
+    [Fact]
+    public async Task Requests_RejectDisallowedHostAndAnyOriginWith403AcrossAllEndpoints()
+    {
+        await using var host = new PcpHttpFlvPlaybackHost(
+            playerChannelInfo: _ => new PcpPlayerChannelInfo(new("test-channel", contentType: "FLV")));
+        host.Start();
+        await using var source = host.Create(ChannelId, SessionId);
+        await source.ConsumeAsync(
+            CreatePacket(0, HeadPacketType, CreateFlvHeader()),
+            CancellationToken.None);
+
+        var port = host.LocalEndPoint.Port;
+        var wrongPort = port == 65535 ? 65534 : port + 1;
+        string[] paths =
+        [
+            "/admin?cmd=viewxml",
+            $"/stream/{ChannelId}",
+            $"/pls/{ChannelId}.pls",
+        ];
+        string[] disallowedHeaders =
+        [
+            "Host: attacker.example\r\n",
+            $"Host: attacker.example:{port}\r\n",
+            $"Host: 127.0.0.1:{wrongPort}\r\n",
+            $"Host: localhost:{wrongPort}\r\n",
+            "Host: 127.0.0.1\r\nHost: localhost\r\n",
+            "Host: \r\n",
+            $"Host: 127.0.0.1:{port}\r\nOrigin: https://attacker.example\r\n",
+            $"Host: 127.0.0.1:{port}\r\nOrigin: http://127.0.0.1:{port}\r\n",
+            $"Host: 127.0.0.1:{port}\r\nOrigin: null\r\n",
+        ];
+
+        foreach (var path in paths)
+        {
+            foreach (var headers in disallowedHeaders)
+            {
+                using var client = new TcpClient(AddressFamily.InterNetwork);
+                await client.ConnectAsync(IPAddress.Loopback, port);
+                var stream = client.GetStream();
+                await stream.WriteAsync(Encoding.ASCII.GetBytes(
+                    $"GET {path} HTTP/1.1\r\n{headers}Connection: close\r\n\r\n"));
+                var responseHeader = await ReadHttpHeaderAsync(stream);
+                Assert.StartsWith("HTTP/1.1 403 Forbidden\r\n", responseHeader);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task Requests_AllowValidLoopbackHostVariantsAndHttp10WithoutOrigin()
+    {
+        await using var host = new PcpHttpFlvPlaybackHost(
+            playerChannelInfo: _ => new PcpPlayerChannelInfo(new("test-channel", contentType: "FLV")));
+        host.Start();
+        await using var source = host.Create(ChannelId, SessionId);
+        await source.ConsumeAsync(
+            CreatePacket(0, HeadPacketType, CreateFlvHeader()),
+            CancellationToken.None);
+
+        var port = host.LocalEndPoint.Port;
+        string[] validRequests =
+        [
+            $"GET /admin?cmd=viewxml HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n",
+            $"GET /admin?cmd=viewxml HTTP/1.1\r\nHost: localhost:{port}\r\nConnection: close\r\n\r\n",
+            $"GET /admin?cmd=viewxml HTTP/1.1\r\nHost: [::1]:{port}\r\nConnection: close\r\n\r\n",
+            "GET /admin?cmd=viewxml HTTP/1.0\r\n\r\n",
+            $"GET /stream/{ChannelId} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n",
+            $"GET /stream/{ChannelId} HTTP/1.1\r\nHost: localhost:{port}\r\nConnection: close\r\n\r\n",
+        ];
+
+        foreach (var rawRequest in validRequests)
+        {
+            using var client = new TcpClient(AddressFamily.InterNetwork);
+            await client.ConnectAsync(IPAddress.Loopback, port);
+            var stream = client.GetStream();
+            await stream.WriteAsync(Encoding.ASCII.GetBytes(rawRequest));
+            var responseHeader = await ReadHttpHeaderAsync(stream);
+            Assert.StartsWith("HTTP/1.1 200 OK\r\n", responseHeader);
+
+            client.Dispose();
+            await WaitUntilAsync(() =>
+                host.ActiveStreamClientCount == 0 && host.ActiveConnectionCount == 0);
+        }
+    }
+
     private static PcpChannelPacket CreatePacket(
         long sequence,
         uint type,
