@@ -114,6 +114,7 @@ internal sealed partial class GenesisGuiNextAppShellBridge
             }
 
             _mainPaneVisibility = visibility;
+            HideHoverTooltip();
             _ = PresentVisible(_listView, visibility.ListVisible ? ShowWindowShowNoActivate : ShowWindowHide);
             _ = PresentVisible(_detailsPane, visibility.DetailsVisible ? ShowWindowShowNoActivate : ShowWindowHide);
             if (_paneSplitter != 0 && IsWindow(_paneSplitter))
@@ -150,6 +151,7 @@ internal sealed partial class GenesisGuiNextAppShellBridge
                     PaintPaneSplitter(window);
                     return true;
                 case 0x0201: // WM_LBUTTONDOWN
+                    HideHoverTooltip();
                     if (GetCursorPos(out var downPoint) && GetClientRect(_detailsPane, out var currentDetails))
                     {
                         _splitterDragging = true;
@@ -305,6 +307,7 @@ internal sealed partial class GenesisGuiNextAppShellBridge
             LayoutInProgress = true;
             try
             {
+                HideHoverTooltip();
                 _layoutDpi = dpi;
                 UpdateVisualDpi(dpi);
                 // The interaction bridge reparents channel controls into a notification

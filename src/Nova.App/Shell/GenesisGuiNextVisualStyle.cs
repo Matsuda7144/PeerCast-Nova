@@ -176,6 +176,7 @@ internal sealed partial class GenesisGuiNextAppShellBridge
         internal void DetachVisuals()
         {
             if (!IsModern || Interlocked.Exchange(ref _visualsDetached, 1) != 0) return;
+            HideHoverTooltip();
             _windowChrome?.Dispose(); _windowChrome = null;
             if (_listHeader != 0 && IsWindow(_listHeader)) _ = RemoveWindowSubclass(_listHeader, VisualProcedure, VisualSubclassId);
             _listHeader = 0;
@@ -204,6 +205,7 @@ internal sealed partial class GenesisGuiNextAppShellBridge
         private void UpdateVisualDpi(uint dpi)
         {
             if (!IsModern || _visualDpi == dpi) return;
+            HideHoverTooltip();
             var font = GenesisUiFontLease.TryCreate(new SystemUiFontNativeApi(), dpi, GenesisGuiNextDesign.BodyFontHeight);
             if (font is not null)
             {
