@@ -88,13 +88,15 @@ internal sealed class GenesisSystemTrayBridge : IAsyncDisposable
     private readonly nint _window;
     private readonly nint _icon;
     private readonly GenesisSystemTrayPolicy _policy = new();
+    private nint _ownedIcon;
     private bool _iconAdded;
     private int _disposed;
 
-    private GenesisSystemTrayBridge(nint window, nint icon)
+    private GenesisSystemTrayBridge(nint window, nint icon, bool ownsIcon)
     {
         _window = window;
         _icon = icon;
+        _ownedIcon = ownsIcon ? icon : 0;
     }
 
     public static GenesisSystemTrayBridge? TryCreate(nint window)
@@ -104,21 +106,23 @@ internal sealed class GenesisSystemTrayBridge : IAsyncDisposable
             return null;
         }
 
-        var icon = LoadIconW(0, (nint)ApplicationIconResourceId);
+        var icon = LoadTrayIcon(out var ownsIcon);
         if (icon == 0)
         {
             return null;
         }
 
-        var bridge = new GenesisSystemTrayBridge(window, icon);
+        var bridge = new GenesisSystemTrayBridge(window, icon, ownsIcon);
         if (!BridgesByWindow.TryAdd(window, bridge))
         {
+            bridge.ReleaseOwnedIcon();
             return null;
         }
 
         if (!bridge.AddTrayIcon())
         {
             _ = BridgesByWindow.TryRemove(window, out _);
+            bridge.ReleaseOwnedIcon();
             return null;
         }
 
@@ -126,10 +130,69 @@ internal sealed class GenesisSystemTrayBridge : IAsyncDisposable
         {
             bridge.DeleteTrayIcon();
             _ = BridgesByWindow.TryRemove(window, out _);
+            bridge.ReleaseOwnedIcon();
             return null;
         }
 
         return bridge;
+    }
+
+    internal static IReadOnlyList<string> ResolveIconSourceCandidates(
+        string? assemblyLocation,
+        string? processPath)
+    {
+        var candidates = new List<string>(2);
+        if (!string.IsNullOrWhiteSpace(assemblyLocation))
+        {
+            candidates.Add(assemblyLocation);
+        }
+
+        if (!string.IsNullOrWhiteSpace(processPath) &&
+            !candidates.Contains(processPath, StringComparer.OrdinalIgnoreCase))
+        {
+            candidates.Add(processPath);
+        }
+
+        return candidates;
+    }
+
+    internal static nint LoadTrayIcon(out bool ownsIcon)
+    {
+        ownsIcon = false;
+        if (!OperatingSystem.IsWindows())
+        {
+            return 0;
+        }
+
+        var candidates = ResolveIconSourceCandidates(
+            typeof(GenesisSystemTrayBridge).Assembly.Location,
+            Environment.ProcessPath);
+        foreach (var candidatePath in candidates)
+        {
+            if (ExtractIconExW(candidatePath, 0, out var largeIcon, out var smallIcon, 1) == 0)
+            {
+                continue;
+            }
+
+            if (smallIcon != 0)
+            {
+                if (largeIcon != 0)
+                {
+                    _ = DestroyIcon(largeIcon);
+                }
+
+                ownsIcon = true;
+                return smallIcon;
+            }
+
+            if (largeIcon != 0)
+            {
+                ownsIcon = true;
+                return largeIcon;
+            }
+        }
+
+        return LoadIconW(0, (nint)ApplicationIconResourceId);
     }
 
     public ValueTask DisposeAsync()
@@ -138,6 +201,7 @@ internal sealed class GenesisSystemTrayBridge : IAsyncDisposable
         {
             _ = BridgesByWindow.TryRemove(_window, out _);
             DeleteTrayIcon();
+            ReleaseOwnedIcon();
             if (_window != 0 && IsWindow(_window))
             {
                 _ = RemoveWindowSubclass(_window, SubclassDelegate, TraySubclassId);
@@ -145,6 +209,15 @@ internal sealed class GenesisSystemTrayBridge : IAsyncDisposable
         }
 
         return ValueTask.CompletedTask;
+    }
+
+    private void ReleaseOwnedIcon()
+    {
+        var ownedIcon = Interlocked.Exchange(ref _ownedIcon, 0);
+        if (ownedIcon != 0)
+        {
+            _ = DestroyIcon(ownedIcon);
+        }
     }
 
     private static uint RegisterTaskbarCreatedMessage() =>
@@ -192,6 +265,11 @@ internal sealed class GenesisSystemTrayBridge : IAsyncDisposable
 
     private void HideToTray()
     {
+        if (!_iconAdded)
+        {
+            _ = AddTrayIcon();
+        }
+
         _ = ShowWindow(_window, ShowWindowHide);
         if (_policy.TryConsumeFirstHideNotice())
         {
@@ -223,6 +301,7 @@ internal sealed class GenesisSystemTrayBridge : IAsyncDisposable
             if (BridgesByWindow.TryRemove(window, out var removed))
             {
                 removed.DeleteTrayIcon();
+                removed.ReleaseOwnedIcon();
             }
 
             _ = RemoveWindowSubclass(window, SubclassDelegate, subclassId);

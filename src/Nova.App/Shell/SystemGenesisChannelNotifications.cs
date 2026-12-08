@@ -82,7 +82,6 @@ internal sealed class SystemGenesisChannelNotificationPresenter :
     private const uint NotifyIconNoSound = 0x00000010;
     private const uint NotifyIconRespectQuietTime = 0x00000080;
     private const uint NotificationIconId = 7144;
-    private const int ApplicationIconResourceId = 32512;
     private const int MaximumToolTipCharacters = 127;
     private const int MaximumInfoCharacters = 255;
     private const int MaximumInfoTitleCharacters = 63;
@@ -91,14 +90,16 @@ internal sealed class SystemGenesisChannelNotificationPresenter :
     private readonly object _sync = new();
     private readonly nint _window;
     private readonly nint _icon;
+    private nint _ownedIcon;
     private Timer? _cleanupTimer;
     private bool _iconAdded;
     private int _disposed;
 
-    private SystemGenesisChannelNotificationPresenter(nint window, nint icon)
+    private SystemGenesisChannelNotificationPresenter(nint window, nint icon, bool ownsIcon)
     {
         _window = window;
         _icon = icon;
+        _ownedIcon = ownsIcon ? icon : 0;
     }
 
     public static SystemGenesisChannelNotificationPresenter? TryCreate(long windowToken)
@@ -114,8 +115,8 @@ internal sealed class SystemGenesisChannelNotificationPresenter :
             return null;
         }
 
-        var icon = LoadIconW(0, (nint)ApplicationIconResourceId);
-        return icon == 0 ? null : new(window, icon);
+        var icon = GenesisSystemTrayBridge.LoadTrayIcon(out var ownsIcon);
+        return icon == 0 ? null : new(window, icon, ownsIcon);
     }
 
     public ValueTask PresentAsync(
@@ -164,6 +165,11 @@ internal sealed class SystemGenesisChannelNotificationPresenter :
             cleanupTimer = _cleanupTimer;
             _cleanupTimer = null;
             RemoveIconLocked();
+            var ownedIcon = Interlocked.Exchange(ref _ownedIcon, 0);
+            if (ownedIcon != 0)
+            {
+                _ = DestroyIcon(ownedIcon);
+            }
         }
 
         cleanupTimer?.Dispose();

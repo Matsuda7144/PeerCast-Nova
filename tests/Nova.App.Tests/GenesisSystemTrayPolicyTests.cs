@@ -48,4 +48,46 @@ public sealed class GenesisSystemTrayPolicyTests
         Assert.False(GenesisSystemTrayPolicy.IsMinimizedSize(0x0005, 2));
         Assert.False(GenesisSystemTrayPolicy.IsMinimizedSize(0x0112, 1));
     }
+
+    [Fact]
+    public void ResolveIconSourceCandidatesPrefersAssemblyAndDeduplicatesProcessPath()
+    {
+        var both = GenesisSystemTrayBridge.ResolveIconSourceCandidates(
+            @"C:\Nova\Nova.App.dll",
+            @"C:\Program Files\dotnet\dotnet.exe");
+        Assert.Equal([@"C:\Nova\Nova.App.dll", @"C:\Program Files\dotnet\dotnet.exe"], both);
+
+        var same = GenesisSystemTrayBridge.ResolveIconSourceCandidates(
+            @"C:\Nova\Nova.App.exe",
+            @"c:\nova\nova.app.exe");
+        Assert.Equal([@"C:\Nova\Nova.App.exe"], same);
+
+        var singleFile = GenesisSystemTrayBridge.ResolveIconSourceCandidates(
+            string.Empty,
+            @"C:\Nova\Nova.App.exe");
+        Assert.Equal([@"C:\Nova\Nova.App.exe"], singleFile);
+    }
+
+    [Fact]
+    public void LoadTrayIconExtractsEmbeddedApplicationIconOnWindows()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var icon = GenesisSystemTrayBridge.LoadTrayIcon(out var ownsIcon);
+        try
+        {
+            Assert.NotEqual(0, icon);
+            Assert.True(ownsIcon);
+        }
+        finally
+        {
+            if (ownsIcon && icon != 0)
+            {
+                _ = Win32NativeMethods.DestroyIcon(icon);
+            }
+        }
+    }
 }
