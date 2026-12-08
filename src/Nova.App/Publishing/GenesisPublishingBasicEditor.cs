@@ -56,6 +56,18 @@ internal sealed class GenesisPublishingBasicEditor(PublishingSettingsController 
         }
     }
 
+    internal bool ApplyPreset(PublishingPreset preset)
+    {
+        ArgumentNullException.ThrowIfNull(preset);
+        lock (_gate)
+        {
+            if (_released || _saving || _editor is null) return false;
+            _editor.Edit(preset.ApplyTo(_editor.Input));
+            Result = new(false, $"プリセット「{preset.Name}」を反映しました。保存して次回配信から適用してください。");
+            return true;
+        }
+    }
+
     internal void Edit(string name, string genre, string description, string comment, string contact, string bitrate)
     {
         lock (_gate)

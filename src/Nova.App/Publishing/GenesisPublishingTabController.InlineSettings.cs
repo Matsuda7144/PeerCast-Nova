@@ -17,13 +17,14 @@ internal sealed partial class GenesisPublishingTabController
     private static readonly Win32SubclassProcedure PublishingEditorProcedure = ProcessPublishingEditor;
     private static readonly string[] BasicFieldNames = ["ChannelName", "Genre", "Description", "Comment", "ContactUrl", "BitrateKbps"];
 
+    private readonly PublishingPresetStore _presetStore = PublishingPresetStore.CreateDefault();
     private GenesisPublishingBasicEditor? _publishingEditor;
-    private nint _publishingEditPane, _publishingEdit, _publishingSave, _publishingCancel, _publishingEditNote;
+    private nint _publishingEditPane, _publishingEdit, _publishingSave, _publishingCancel, _publishingEditNote, _publishingPresetButton;
     private nint[] _publishingInputs = [], _publishingInputLabels = [];
     private bool _publishingWritingInputs, _publishingPlacingInputs;
     private int _publishingEditScroll;
 
-    private nint[] PublishingEditorButtons => [_publishingEdit, _publishingSave, _publishingCancel, .. PublishingAdvancedButtons];
+    private nint[] PublishingEditorButtons => [_publishingEdit, _publishingSave, _publishingCancel, _publishingPresetButton, .. PublishingAdvancedButtons];
     private nint[] PublishingEditorControls => [_publishingEditPane, _publishingEditNote, .. _publishingInputLabels, .. _publishingInputs, .. PublishingEditorButtons, .. PublishingAdvancedControls];
 
     private static nint ProcessPublishingEditor(nint window, uint message, nuint wParam, nint lParam, nuint id, nuint owner)
@@ -67,6 +68,7 @@ internal sealed partial class GenesisPublishingTabController
         _publishingEdit = _host.CreateOwnerDrawButton("編集", _host.DetailsPane, PublishingEditId, 0, instance);
         _publishingSave = _host.CreateOwnerDrawButton("保存", _host.DetailsPane, PublishingSaveId, 0, instance);
         _publishingCancel = _host.CreateOwnerDrawButton("キャンセル", _host.DetailsPane, PublishingCancelId, 0, instance);
+        _publishingPresetButton = _host.CreateOwnerDrawButton("プリセット ▾", _host.DetailsPane, PublishingPresetId, 0, instance);
         CreateAdvanced(instance);
     }
 
@@ -113,6 +115,10 @@ internal sealed partial class GenesisPublishingTabController
         else if (id == PublishingCancelId && control == _publishingCancel)
         {
             if (editor.Cancel()) { _host.SynchronizeNativeSelection(); _ = SetFocus(_publishingEdit); }
+        }
+        else if (id == PublishingPresetId && control == _publishingPresetButton)
+        {
+            ShowPublishingPresetMenu(editor);
         }
         else return false;
         _host.SynchronizeNativeSelection();
@@ -178,6 +184,7 @@ internal sealed partial class GenesisPublishingTabController
         foreach (var h in new[] { _publishingEditPane, _publishingEditNote }.Concat(_publishingInputLabels).Concat(_publishingInputs))
             _ = _host.PresentVisible(h, visible && editing ? ShowWindowShowNoActivate : ShowWindowHide);
         _ = _host.PresentVisible(_publishingEdit, visible && !editing ? ShowWindowShowNoActivate : ShowWindowHide);
+        _ = _host.PresentVisible(_publishingPresetButton, visible ? ShowWindowShowNoActivate : ShowWindowHide);
         foreach (var h in new[] { _publishingSave, _publishingCancel })
             _ = _host.PresentVisible(h, visible && editing ? ShowWindowShowNoActivate : ShowWindowHide);
         foreach (var h in _publishingInputs.Concat(PublishingEditorButtons))
@@ -192,12 +199,168 @@ internal sealed partial class GenesisPublishingTabController
         var box = layout.Basic;
         _ = _host.PresentBounds(_publishingBasic, box.Left, box.Top, box.Width, box.Height, true);
         _ = _host.PresentBounds(_publishingEditPane, box.Left, box.Top, box.Width, box.Height, true);
+        var preset = layout.BasicPreset;
+        _ = _host.PresentBounds(_publishingPresetButton, preset.Left, preset.Top, preset.Width, preset.Height, true);
         var action = layout.BasicAction;
         _ = _host.PresentBounds(_publishingEdit, action.Left, action.Top, action.Width, action.Height, true);
         _ = _host.PresentBounds(_publishingSave, action.Left, action.Top, 88, action.Height, true);
         _ = _host.PresentBounds(_publishingCancel, action.Left + 100, action.Top, 128, action.Height, true);
         PlaceInlineInputs();
         PlaceAdvanced(layout);
+    }
+
+    private void ShowPublishingPresetMenu(GenesisPublishingBasicEditor editor)
+    {
+        const uint menuFlagGrayed = 0x0001;
+        const uint menuFlagPopup = 0x0010;
+        const uint menuFlagSeparator = 0x0800;
+        const uint menuCmdSaveCurrent = 1;
+        const uint menuCmdApplyBase = 100;
+        const uint menuCmdDeleteBase = 300;
+
+        var presets = _presetStore.Load();
+        var menu = CreatePopupMenu();
+        if (menu == 0)
+        {
+            return;
+        }
+
+        try
+        {
+            if (presets.Count == 0)
+            {
+                _ = AppendMenuW(menu, menuFlagGrayed, 0, "（保存済みプリセットなし）");
+            }
+            else
+            {
+                for (var i = 0; i < presets.Count; i++)
+                {
+                    _ = AppendMenuW(menu, 0, menuCmdApplyBase + (nuint)i, presets[i].FormatMenuLabel());
+                }
+            }
+
+            _ = AppendMenuW(menu, menuFlagSeparator, 0, string.Empty);
+            _ = AppendMenuW(menu, 0, menuCmdSaveCurrent, "現在の設定をプリセット保存…");
+
+            if (presets.Count > 0)
+            {
+                var deleteMenu = CreatePopupMenu();
+                if (deleteMenu != 0)
+                {
+                    for (var i = 0; i < presets.Count; i++)
+                    {
+                        _ = AppendMenuW(deleteMenu, 0, menuCmdDeleteBase + (nuint)i, presets[i].Name);
+                    }
+
+                    _ = AppendMenuW(menu, menuFlagPopup, (nuint)deleteMenu, "プリセットを削除");
+                }
+            }
+
+            if (!GetWindowRect(_publishingPresetButton, out var bounds))
+            {
+                return;
+            }
+
+            var selected = TrackPopupMenuEx(menu, 0x0100u, bounds.Left, bounds.Bottom, _host.Owner, 0);
+            if (selected == 0)
+            {
+                return;
+            }
+
+            if (selected == menuCmdSaveCurrent)
+            {
+                SaveCurrentAsPublishingPreset(editor);
+                return;
+            }
+
+            if (selected >= menuCmdApplyBase && selected < menuCmdApplyBase + (uint)presets.Count)
+            {
+                var chosen = presets[(int)(selected - menuCmdApplyBase)];
+                ApplyPublishingPreset(editor, chosen);
+                return;
+            }
+
+            if (selected >= menuCmdDeleteBase && selected < menuCmdDeleteBase + (uint)presets.Count)
+            {
+                var target = presets[(int)(selected - menuCmdDeleteBase)];
+                if (MessageBoxW(_host.Owner, $"プリセット「{target.Name}」を削除しますか？", "配信プリセット", 0x24) == 6)
+                {
+                    var (_, message, _) = _presetStore.DeletePreset(target.Name);
+                    editor.SetStatus(message);
+                }
+            }
+        }
+        finally
+        {
+            _ = DestroyMenu(menu);
+        }
+    }
+
+    private void SaveCurrentAsPublishingPreset(GenesisPublishingBasicEditor editor)
+    {
+        var currentSettings = _host.Tabs.PublishingSettings;
+        var initialName = editor.Editing && editor.Input is { } draft
+            ? draft.ChannelName
+            : currentSettings?.Saved.Values.ChannelName ?? string.Empty;
+
+        if (!GenesisPublishingPresetNameDialog.TryPrompt(_host.Owner, initialName, out var presetName))
+        {
+            return;
+        }
+
+        if (_presetStore.TryFind(presetName) is not null &&
+            MessageBoxW(_host.Owner, $"同名のプリセット「{presetName}」を上書きしますか？", "配信プリセット", 0x24) != 6)
+        {
+            return;
+        }
+
+        PublishingPreset preset;
+        if (editor.Editing && editor.Input is { } editingInput)
+        {
+            preset = PublishingPreset.FromInput(presetName, editingInput);
+        }
+        else if (currentSettings is not null)
+        {
+            preset = PublishingPreset.FromPreferences(presetName, currentSettings.Saved.Values);
+        }
+        else
+        {
+            editor.SetStatus("現在の配信設定を取得できないためプリセットを保存できません。");
+            return;
+        }
+
+        var (_, message, _) = _presetStore.SavePreset(preset);
+        editor.SetStatus(message);
+    }
+
+    private void ApplyPublishingPreset(GenesisPublishingBasicEditor editor, PublishingPreset preset)
+    {
+        var wasEditing = editor.Editing;
+        if (!wasEditing && !editor.Begin())
+        {
+            return;
+        }
+
+        if (!editor.ApplyPreset(preset))
+        {
+            return;
+        }
+
+        if (wasEditing)
+        {
+            if (_publishingEditAdvanced)
+            {
+                InitializeAdvanced();
+            }
+            else
+            {
+                InitializeBasicInputs();
+            }
+        }
+        else
+        {
+            BackgroundTaskRunner.Observe(SaveInlineAsync(), "Publishing.ApplyPreset");
+        }
     }
 
     internal void PlaceInlineInputs()

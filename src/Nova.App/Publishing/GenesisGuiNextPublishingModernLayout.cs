@@ -36,7 +36,8 @@ internal readonly record struct GenesisGuiNextPublishingModernLayout(int Width, 
     internal GenesisGuiNextPublishingGuideRectangle BasicCard => BasicEditing
         ? Box(16, BodyTop, LeftWidth, BodyHeight)
         : Box(16, BodyTop + ObsHeight + 12, LeftWidth, BodyHeight - ObsHeight - 12);
-    internal GenesisGuiNextPublishingGuideRectangle BasicTitle => new(BasicCard.Left + 16, BasicCard.Top + (Compact ? 8 : 14), BasicCard.Width - 32, Compact ? 20 : 26);
+    internal GenesisGuiNextPublishingGuideRectangle BasicTitle => new(BasicCard.Left + 16, BasicCard.Top + (Compact ? 8 : 14), BasicCard.Width - 148, Compact ? 20 : 26);
+    internal GenesisGuiNextPublishingGuideRectangle BasicPreset => new(BasicCard.Right - 124, BasicCard.Top + (Compact ? 6 : 10), 108, Compact ? 26 : 32);
     internal GenesisGuiNextPublishingGuideRectangle Basic => new(BasicCard.Left + 16, BasicCard.Top + HeaderSpace, BasicCard.Width - 32, Math.Max(20, BasicCard.Height - HeaderSpace - FooterSpace));
     internal GenesisGuiNextPublishingGuideRectangle BasicAction => new(Basic.Left, BasicCard.Bottom - FooterSpace + 6, 112, ActionHeight);
     internal GenesisGuiNextPublishingGuideRectangle OptionsCard => BasicEditing
