@@ -158,6 +158,7 @@ internal sealed partial class LibMpvPlaybackWindowHost : IAsyncDisposable
     private const uint MenuCmdOpenScreenshotFolder = 2106;
     private const uint MenuCmdTogglePause = 2107;
     private const uint MenuCmdReload = 2108;
+    private const uint MenuCmdToggleMiniPlayer = 2109;
     private const uint MenuCmdResizeSmall = 2110;
     private const uint MenuCmdResizeMedium = 2111;
     private const uint MenuCmdResizeHd = 2112;
@@ -211,6 +212,7 @@ internal sealed partial class LibMpvPlaybackWindowHost : IAsyncDisposable
     private const nuint VirtualKeyF = 0x46;
     private const nuint VirtualKeyM = 0x4D;
     private const nuint VirtualKeyN = 0x4E;
+    private const nuint VirtualKeyP = 0x50;
     private const nuint VirtualKeyR = 0x52;
     private const nuint VirtualKeyS = 0x53;
     private const nuint VirtualKeyT = 0x54;
@@ -262,11 +264,16 @@ internal sealed partial class LibMpvPlaybackWindowHost : IAsyncDisposable
     private bool _borderless;
     private bool _borderlessMaximized;
     private bool _fullscreen;
+    private bool _miniPlayer;
     private bool _paused;
     private double _playbackSpeed = 1.0;
     private bool _captionOverlayTimerActive;
     private WindowRectangle _preMaximizeRect;
     private WindowRectangle _preFullscreenRect;
+    private WindowRectangle _preMiniPlayerRect;
+    private bool _preMiniPlayerAlwaysOnTop;
+    private bool _preMiniPlayerBorderless;
+    private bool _preMiniPlayerBorderlessMaximized;
     private LibMpvPlaybackWindowState _windowState;
     private LibMpvVideoAdjustment _videoAdjustment = LibMpvVideoAdjustment.Default;
     private string? _statusStatsText;
@@ -828,7 +835,7 @@ internal sealed partial class LibMpvPlaybackWindowHost : IAsyncDisposable
 
                 if (message.Message == WindowMessageMouseMove)
                 {
-                    if (_borderless && !_fullscreen)
+                    if ((_borderless || _miniPlayer) && !_fullscreen)
                     {
                         ShowCaptionOverlay(window);
                     }

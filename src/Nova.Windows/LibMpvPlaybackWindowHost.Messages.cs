@@ -12,9 +12,21 @@ internal sealed partial class LibMpvPlaybackWindowHost
             return true;
         }
 
+        if (virtualKey == VirtualKeyEscape && _miniPlayer)
+        {
+            ToggleMiniPlayer(window);
+            return true;
+        }
+
         if (virtualKey == VirtualKeyF)
         {
             ToggleFullscreen(window);
+            return true;
+        }
+
+        if (virtualKey == VirtualKeyP)
+        {
+            ToggleMiniPlayer(window);
             return true;
         }
 
@@ -118,7 +130,7 @@ internal sealed partial class LibMpvPlaybackWindowHost
         switch (message)
         {
             case WindowMessageNcHitTest:
-                if (_borderless && !_fullscreen)
+                if ((_borderless || _miniPlayer) && !_fullscreen)
                 {
                     var hit = HitTestBorderlessEdge(window, lParam);
                     if (hit != 0)
@@ -194,7 +206,15 @@ internal sealed partial class LibMpvPlaybackWindowHost
             case WindowMessageLeftButtonDblClk:
                 if (IsClientPointInVideoArea(window, lParam))
                 {
-                    ToggleFullscreen(window);
+                    if (_miniPlayer)
+                    {
+                        ToggleMiniPlayer(window);
+                    }
+                    else
+                    {
+                        ToggleFullscreen(window);
+                    }
+
                     return 0;
                 }
 

@@ -39,7 +39,10 @@ internal sealed partial class LibMpvPlaybackWindowHost
 
         _alwaysOnTop = !_alwaysOnTop;
         ApplyAlwaysOnTop(window, _alwaysOnTop);
-        UpdateSavedWindowState(s => s with { AlwaysOnTop = _alwaysOnTop });
+        if (!_miniPlayer)
+        {
+            UpdateSavedWindowState(s => s with { AlwaysOnTop = _alwaysOnTop });
+        }
     }
 
     private static void ApplyAlwaysOnTop(nint window, bool alwaysOnTop) =>
@@ -52,10 +55,131 @@ internal sealed partial class LibMpvPlaybackWindowHost
             0,
             SwpNoMove | SwpNoSize | SwpNoActivate);
 
+    private void ToggleMiniPlayer(nint window)
+    {
+        if (window == 0)
+        {
+            return;
+        }
+
+        if (_fullscreen)
+        {
+            ToggleFullscreen(window);
+        }
+
+        HideBbsPopup();
+        HideCaptionOverlay();
+
+        if (!_miniPlayer)
+        {
+            CaptureNormalWindowBounds(window);
+            if (GetWindowRect(window, out var currentRect))
+            {
+                _preMiniPlayerRect = currentRect;
+            }
+
+            _preMiniPlayerAlwaysOnTop = _alwaysOnTop;
+            _preMiniPlayerBorderless = _borderless;
+            _preMiniPlayerBorderlessMaximized = _borderlessMaximized;
+
+            var monitor = MonitorFromWindow(window, MonitorDefaultToNearest);
+            var monitorInfo = new MonitorInfo { Size = (uint)Marshal.SizeOf<MonitorInfo>() };
+            if (monitor == 0 || !GetMonitorInfoW(monitor, ref monitorInfo))
+            {
+                return;
+            }
+
+            var saved = WindowState;
+            var savedVisibleOnAnyMonitor = false;
+            if (saved.MiniPlayerLeft is { } savedLeft && saved.MiniPlayerTop is { } savedTop)
+            {
+                var probePoint = new WindowPoint { X = savedLeft + 40, Y = savedTop + 40 };
+                savedVisibleOnAnyMonitor = MonitorFromPoint(probePoint, MonitorDefaultToNull) != 0;
+            }
+
+            var (left, top, width, height) = LibMpvPlaybackWindowState.ComputeMiniPlayerBounds(
+                saved.MiniPlayerLeft,
+                saved.MiniPlayerTop,
+                saved.MiniPlayerWidth,
+                saved.MiniPlayerHeight,
+                monitorInfo.Work.Left,
+                monitorInfo.Work.Top,
+                monitorInfo.Work.Right,
+                monitorInfo.Work.Bottom,
+                savedVisibleOnAnyMonitor);
+
+            _miniPlayer = true;
+            _alwaysOnTop = true;
+            _borderlessMaximized = false;
+            SetBottomControlsVisible(visible: false);
+            SetVisibleWindowStyle(window, WindowStyleBorderlessClipChildren);
+            _ = SetWindowPos(
+                window,
+                HwndTopMost,
+                left,
+                top,
+                width,
+                height,
+                SwpFrameChanged | SwpShowWindow);
+            if (GetClientRect(window, out var miniClient))
+            {
+                LayoutControls(miniClient.Right - miniClient.Left, miniClient.Bottom - miniClient.Top);
+            }
+
+            _ = UpdateWindow(window);
+            OsdMessageRequested?.Invoke("ミニプレイヤー: ON (P で通常表示)", 1500);
+        }
+        else
+        {
+            CaptureMiniPlayerBounds(window);
+            _miniPlayer = false;
+            _alwaysOnTop = _preMiniPlayerAlwaysOnTop;
+            _borderless = _preMiniPlayerBorderless;
+            _borderlessMaximized = _preMiniPlayerBorderlessMaximized;
+
+            var style = _borderless ? WindowStyleBorderlessClipChildren : WindowStyleOverlappedClipChildren;
+            SetVisibleWindowStyle(window, style);
+            SetBottomControlsVisible(visible: true);
+
+            var width = Math.Max(
+                LibMpvPlaybackWindowState.MinVideoWidth + EffectiveSidePanelTotalWidth,
+                _preMiniPlayerRect.Right - _preMiniPlayerRect.Left);
+            var height = Math.Max(
+                LibMpvPlaybackWindowState.MinVideoHeight + BottomBarsHeight,
+                _preMiniPlayerRect.Bottom - _preMiniPlayerRect.Top);
+            _ = SetWindowPos(
+                window,
+                _alwaysOnTop ? HwndTopMost : HwndNoTopMost,
+                _preMiniPlayerRect.Left,
+                _preMiniPlayerRect.Top,
+                width,
+                height,
+                SwpFrameChanged | SwpShowWindow);
+            if (!_borderless)
+            {
+                ApplyDarkTitleBar(window);
+            }
+
+            if (GetClientRect(window, out var restoredClient))
+            {
+                LayoutControls(restoredClient.Right - restoredClient.Left, restoredClient.Bottom - restoredClient.Top);
+            }
+
+            _ = UpdateWindow(window);
+            OsdMessageRequested?.Invoke("ミニプレイヤー: OFF", 1200);
+        }
+    }
+
     private void ToggleBorderless(nint window)
     {
         if (window == 0)
         {
+            return;
+        }
+
+        if (_miniPlayer)
+        {
+            ToggleMiniPlayer(window);
             return;
         }
 
@@ -110,6 +234,11 @@ internal sealed partial class LibMpvPlaybackWindowHost
         if (window == 0)
         {
             return;
+        }
+
+        if (!_fullscreen && _miniPlayer)
+        {
+            ToggleMiniPlayer(window);
         }
 
         HideBbsPopup();
@@ -173,7 +302,7 @@ internal sealed partial class LibMpvPlaybackWindowHost
 
     private void ShowCaptionOverlay(nint window)
     {
-        if (!_borderless || _fullscreen || _captionOverlay is null || window == 0 || IsIconic(window))
+        if ((!_borderless && !_miniPlayer) || _fullscreen || _captionOverlay is null || window == 0 || IsIconic(window))
         {
             return;
         }
@@ -183,7 +312,7 @@ internal sealed partial class LibMpvPlaybackWindowHost
             return;
         }
 
-        _captionOverlay.ShowAtTopRight(outer.Right, outer.Top, _borderlessMaximized);
+        _captionOverlay.ShowAtTopRight(outer.Right, outer.Top, _borderlessMaximized || _miniPlayer);
         if (!_captionOverlayTimerActive)
         {
             _ = SetTimer(window, CaptionOverlayTimerId, 120, 0);
@@ -198,13 +327,13 @@ internal sealed partial class LibMpvPlaybackWindowHost
             return;
         }
 
-        if (!_borderless || _fullscreen || IsIconic(window) || !GetWindowRect(window, out var outer))
+        if ((!_borderless && !_miniPlayer) || _fullscreen || IsIconic(window) || !GetWindowRect(window, out var outer))
         {
             HideCaptionOverlay();
             return;
         }
 
-        _captionOverlay.ShowAtTopRight(outer.Right, outer.Top, _borderlessMaximized);
+        _captionOverlay.ShowAtTopRight(outer.Right, outer.Top, _borderlessMaximized || _miniPlayer);
     }
 
     private void HideCaptionOverlay()
@@ -220,7 +349,7 @@ internal sealed partial class LibMpvPlaybackWindowHost
 
     private void CheckCaptionOverlayHover(nint window)
     {
-        if (!_borderless || _fullscreen || window == 0 || IsIconic(window) || !GetCursorPos(out var point))
+        if ((!_borderless && !_miniPlayer) || _fullscreen || window == 0 || IsIconic(window) || !GetCursorPos(out var point))
         {
             HideCaptionOverlay();
             return;
@@ -250,7 +379,14 @@ internal sealed partial class LibMpvPlaybackWindowHost
                 break;
 
             case LibMpvCaptionOverlayButton.Maximize:
-                ToggleBorderlessMaximize(window);
+                if (_miniPlayer)
+                {
+                    ToggleMiniPlayer(window);
+                }
+                else
+                {
+                    ToggleBorderlessMaximize(window);
+                }
                 break;
 
             case LibMpvCaptionOverlayButton.Close:
@@ -368,7 +504,7 @@ internal sealed partial class LibMpvPlaybackWindowHost
         }
 
         _borderlessMaximized = false;
-        var style = _borderless ? WindowStyleBorderlessClipChildren : WindowStyleOverlappedClipChildren;
+        var style = _borderless || _miniPlayer ? WindowStyleBorderlessClipChildren : WindowStyleOverlappedClipChildren;
         var rect = new WindowRectangle
         {
             Left = 0,
@@ -456,6 +592,12 @@ internal sealed partial class LibMpvPlaybackWindowHost
 
     private void CaptureNormalWindowBounds(nint window)
     {
+        if (_miniPlayer)
+        {
+            CaptureMiniPlayerBounds(window);
+            return;
+        }
+
         if (_fullscreen || window == 0 || !GetWindowRect(window, out var outer) || !GetClientRect(window, out var client))
         {
             return;
@@ -474,6 +616,29 @@ internal sealed partial class LibMpvPlaybackWindowHost
             Top = outer.Top,
             VideoWidth = videoWidth,
             VideoHeight = videoHeight,
+        });
+    }
+
+    private void CaptureMiniPlayerBounds(nint window)
+    {
+        if (!_miniPlayer || _fullscreen || window == 0 || !GetWindowRect(window, out var outer))
+        {
+            return;
+        }
+
+        var width = outer.Right - outer.Left;
+        var height = outer.Bottom - outer.Top;
+        if (width < LibMpvPlaybackWindowState.MinMiniPlayerWidth || height < LibMpvPlaybackWindowState.MinMiniPlayerHeight)
+        {
+            return;
+        }
+
+        UpdateSavedWindowState(s => s with
+        {
+            MiniPlayerLeft = outer.Left,
+            MiniPlayerTop = outer.Top,
+            MiniPlayerWidth = width,
+            MiniPlayerHeight = height,
         });
     }
 

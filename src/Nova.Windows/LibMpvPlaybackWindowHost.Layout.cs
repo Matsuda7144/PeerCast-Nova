@@ -9,11 +9,11 @@ internal sealed partial class LibMpvPlaybackWindowHost
 
     private bool IsTimeshift => _options.IsTimeshift;
 
-    private bool IsBbsSidePanelActive => HasBbs && !_fullscreen && Volatile.Read(ref _bbsSidePanelEnabled);
+    private bool IsBbsSidePanelActive => HasBbs && !_fullscreen && !_miniPlayer && Volatile.Read(ref _bbsSidePanelEnabled);
 
     private int EffectiveSidePanelTotalWidth => IsBbsSidePanelActive ? _bbsSidePanelWidth + BbsSidePanelSplitterWidth : 0;
 
-    private int BottomBarsHeight => _fullscreen
+    private int BottomBarsHeight => _fullscreen || _miniPlayer
         ? 0
         : (HasBbs && !IsBbsSidePanelActive ? ThreadBarHeight + BbsInputBarHeight : 0) +
           (IsTimeshift ? TimeshiftBarHeight : 0) +
@@ -35,11 +35,12 @@ internal sealed partial class LibMpvPlaybackWindowHost
         bool bbsSidePanelActive,
         int preferredSidePanelWidth,
         bool isTimeshift,
-        bool fullscreen)
+        bool fullscreen,
+        bool miniPlayer = false)
     {
         var safeWidth = Math.Max(0, clientWidth);
         var safeHeight = Math.Max(0, clientHeight);
-        if (fullscreen)
+        if (fullscreen || miniPlayer)
         {
             return new PlaybackClientLayout(
                 new WindowRectangle { Left = 0, Top = 0, Right = safeWidth, Bottom = safeHeight },
@@ -190,14 +191,15 @@ internal sealed partial class LibMpvPlaybackWindowHost
             IsBbsSidePanelActive,
             _bbsSidePanelWidth,
             IsTimeshift,
-            _fullscreen);
+            _fullscreen,
+            _miniPlayer);
 
     private void PaintControlBar(nint window)
     {
         var hdc = BeginPaint(window, out var paint);
         try
         {
-            if (hdc != 0 && GetClientRect(window, out var client))
+            if (hdc != 0 && !_fullscreen && !_miniPlayer && GetClientRect(window, out var client))
             {
                 var layout = GetCurrentLayout(client.Right - client.Left, client.Bottom - client.Top);
                 var barTop = IsBbsSidePanelActive
