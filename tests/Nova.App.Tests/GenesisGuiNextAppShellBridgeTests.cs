@@ -7,7 +7,10 @@ public sealed class GenesisGuiNextAppShellBridgeTests
         "チャンネル一覧",
         "新着",
         "お気に入り",
+        "NG",
+        "フィルタ",
         "視聴中",
+        "リレーツリー",
         "録画",
         "検索",
         "配信",
@@ -95,7 +98,7 @@ public sealed class GenesisGuiNextAppShellBridgeTests
             out var refreshButtonLeft,
             out var favoriteButtonLeft));
 
-        Assert.Equal(GenesisGuiNextAppShellBridge.MinimumStatusTextWidth, statusTextWidth);
+        Assert.True(statusTextWidth >= 352);
         Assert.True(searchLeft > statusTextWidth);
         Assert.True(searchWidth >= GenesisChannelSearchBoxBridge.MinimumSearchEditWidth);
         Assert.Equal(
@@ -107,7 +110,7 @@ public sealed class GenesisGuiNextAppShellBridgeTests
                 GenesisGuiNextAppShellBridge.RefreshButtonWidth,
             refreshButtonLeft);
         Assert.Equal(
-            totalWidth - GenesisGuiNextAppShellBridge.FavoriteButtonWidth,
+            totalWidth - GenesisGuiNextTopBarLayout.FavoriteWidth - 8,
             favoriteButtonLeft);
         Assert.True(GenesisChannelSearchBoxBridge.TryResolveControlLayout(
             searchWidth,
@@ -181,9 +184,9 @@ public sealed class GenesisGuiNextAppShellBridgeTests
             out var favoriteButtonLeft));
 
         Assert.Equal(
-            totalWidth - GenesisGuiNextAppShellBridge.FavoriteButtonWidth,
+            totalWidth - GenesisGuiNextTopBarLayout.FavoriteWidth - 8,
             favoriteButtonLeft);
-        Assert.Equal(GenesisGuiNextAppShellBridge.MinimumStatusTextWidth, statusTextWidth);
+        Assert.True(statusTextWidth >= 352);
         Assert.True(statusTextWidth < searchLeft);
         Assert.Equal(refreshButtonLeft - GenesisGuiNextAppShellBridge.RefreshButtonGap,
             searchLeft + searchWidth);

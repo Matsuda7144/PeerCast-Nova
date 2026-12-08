@@ -21,7 +21,6 @@ internal interface IGenesisGuiNextShellHost
     nint PublishingFinishButton { get; }
     GenesisGuiNextTabsViewModel Tabs { get; }
     GenesisMainViewModel ViewModel { get; }
-    bool IsModern { get; }
     bool IsDetached { get; }
     bool IsSettingsPageOpen { get; }
     uint LayoutDpi { get; }

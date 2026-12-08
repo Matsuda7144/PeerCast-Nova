@@ -253,11 +253,11 @@ internal static partial class Win32NativeMethods
 
     [DllImport("comdlg32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
-    internal static extern bool GetOpenFileNameW(ref GenesisGuiNextPlaybackSettingsWindow.OpenFileName openFileName);
+    internal static extern bool GetOpenFileNameW(ref GenesisWin32FileDialog.OpenFileName openFileName);
 
     [DllImport("comdlg32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
-    internal static extern bool GetSaveFileNameW(ref GenesisGuiNextPlaybackSettingsWindow.OpenFileName openFileName);
+    internal static extern bool GetSaveFileNameW(ref GenesisWin32FileDialog.OpenFileName openFileName);
 
     [DllImport("comdlg32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]

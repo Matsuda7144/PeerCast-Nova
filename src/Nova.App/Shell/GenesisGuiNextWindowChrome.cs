@@ -14,10 +14,10 @@ internal sealed class GenesisGuiNextWindowChrome : IDisposable
     private readonly Dictionary<int, int> _original = new();
     private bool _changed, _disposed;
 
-    internal static GenesisGuiNextWindowChrome? TryCreate(nint window, bool modern)
+    internal static GenesisGuiNextWindowChrome? TryCreate(nint window)
     {
         // The documented support boundary for all three attributes is Windows 11 build 22000.
-        if (!modern || window == 0 || !OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000)) return null;
+        if (window == 0 || !OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000)) return null;
         return new(ReadHighContrast, attribute => Read(window, attribute),
             (attribute, value) => Write(window, attribute, value));
     }

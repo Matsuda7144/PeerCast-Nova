@@ -20,10 +20,6 @@ internal sealed partial class GenesisGuiNextAppShellBridge
     internal const int MoveFilterDownControlId = 1151;
 
     // 統合設定コントローラー用 ID・メッセージ定数
-    internal const int GeneralCategoryId = 1180;
-    internal const int LegacySettingsId = 1181;
-    internal const int ClassicChoiceId = 1182;
-    internal const int ModernChoiceId = 1183;
     internal const int GeneralSaveId = 1184;
     internal const int GeneralCancelId = 1185;
     internal const int GeneralBackId = 1186;
@@ -69,6 +65,7 @@ internal sealed partial class GenesisGuiNextAppShellBridge
     internal const int BackupExportId = 1271;
     internal const int BackupRestoreId = 1272;
     internal const int BackupImportPeCaRecorderId = 1273;
+    internal const int UpdateCategoryId = 1274;
     internal const uint NetworkSettingsSaveCompleted = 0x8730;
     internal const uint NatSettingsSaveCompleted = 0x8731;
     internal const uint LivePublicSettingsApplied = 0x8732;

@@ -243,18 +243,6 @@ public sealed class GenesisRecordingOutputDirectorySettingsTests
     }
 
     [Fact]
-    public async Task ExistingSettingsMenuDispatchesRecordingRouteWithoutTouchingOtherRoutes()
-    {
-        var calls = 0;
-        var notifications = new GenesisChannelNotificationSettings(new(false, false, false), new SilentSoundPlayer());
-        await GenesisChannelNotificationSettingsMenuInteraction.ApplyAsync(notifications,
-            GenesisChannelNotificationSettingsCommand.Recording, null, null, null,
-            _ => { calls++; return ValueTask.CompletedTask; });
-        Assert.Equal(1, calls);
-        Assert.Contains("録画", GenesisGuiNextSettingsWindowFeedback.Resolve(GenesisGuiNextSettingsWindowKind.Recording).Caption);
-    }
-
-    [Fact]
     public async Task TimeshiftSettingsDefaultPersistValidateAndFallbackSafely()
     {
         using var fixture = new Fixture();

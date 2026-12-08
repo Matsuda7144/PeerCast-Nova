@@ -36,7 +36,6 @@ public sealed class NovaPeCaRecorderImportTests
 
             var settingsStore = new NovaSettingsStore(settingsPath);
             var recordingOutput = new GenesisRecordingOutputDirectorySettings(settingsStore, defaultRecDir);
-            var appearance = new GenesisAppearanceSettings(settingsStore);
             var windowStateStore = new LibMpvPlaybackWindowStateStore(Path.Combine(root, "embedded-player-window.json"));
             var publishingStore = new JsonPublishingPreferencesStore(Path.Combine(root, "publishing.json"));
             var publishingSettings = new PublishingSettingsController(publishingStore);
@@ -65,7 +64,6 @@ public sealed class NovaPeCaRecorderImportTests
                     publishingSettings,
                     publishingStore,
                     recordingOutput,
-                    appearance,
                     backupsDir);
 
                 var sourceDir = Path.Combine(root, "peca");

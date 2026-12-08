@@ -68,7 +68,7 @@ internal static class GenesisChannelContextActions
             manual?.ChannelId, manual?.SessionId,
             viewModel.RecordingOutputSettings?.CurrentRuntimeDirectory)
         {
-            DetailsText = viewModel.UsesModernAppearance ? details.CopyText : null,
+            DetailsText = details.CopyText,
             SourceToCopy = details.Source,
             CanTimeshift = canTimeshift,
             TimeshiftChannelId = timeshiftChannelId,

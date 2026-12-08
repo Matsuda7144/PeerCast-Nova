@@ -156,7 +156,6 @@ public sealed class GenesisPublishingBasicEditorTests
                 Assert.True(GenesisMainWindowLayout.Scale(input.Bottom, dpi) <= GenesisMainWindowLayout.Scale(height, dpi));
             }
         }
-        Assert.False(GenesisGuiNextPublishingModernLayout.Applies(false, GenesisGuiNextTab.Publishing));
     }
 
     [Theory]

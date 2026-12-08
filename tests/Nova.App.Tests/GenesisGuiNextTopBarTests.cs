@@ -18,9 +18,9 @@ public sealed class GenesisGuiNextTopBarTests
         Assert.True(GenesisMainWindowLayout.TryResolve(S(width), S(height), dpi,
             out _, out var top, out var list, out var details));
         Assert.True(GenesisGuiNextAppShellBridge.TryResolveControlLayout(top.Width,
-            out var status, out var searchLeft, out var searchWidth, out var refresh, out var favorite, true));
+            out var status, out var searchLeft, out var searchWidth, out var refresh, out var favorite));
         Assert.True(GenesisChannelSearchBoxBridge.TryResolveControlLayout(searchWidth,
-            out var inputWidth, out var filterLeft, true));
+            out var inputWidth, out var filterLeft));
         Assert.True(inputWidth >= GenesisChannelSearchBoxBridge.MinimumSearchEditWidth);
         Assert.Equal(GenesisGuiNextTopBarLayout.Height, top.Height - 4);
         Assert.True(S(8) + S(status) < S(searchLeft));
@@ -57,13 +57,8 @@ public sealed class GenesisGuiNextTopBarTests
     }
 
     [Fact]
-    public void ClassicRetainsOriginalStatusSearchAndButtonCoordinates()
+    public void UnavailableStatusPresentationUsesPlaceholderValues()
     {
-        Assert.True(GenesisGuiNextAppShellBridge.TryResolveControlLayout(924,
-            out var status, out var searchLeft, out var searchWidth, out var refresh, out var favorite, false));
-        Assert.Equal((300, 316, 388, 712, 792), (status, searchLeft, searchWidth, refresh, favorite));
-        Assert.True(GenesisChannelSearchBoxBridge.TryResolveControlLayout(searchWidth, out var input, out var filter, false));
-        Assert.Equal((152, 212), (input, filter));
         Assert.Equal("接続 — | P2Pノード数 — | 上り — | 下り — | ポート開放 —",
             GenesisGuiNextTopStatusPresentation.FormatUnavailable());
     }

@@ -4,6 +4,8 @@ namespace PeerCast.Nova.App;
 
 internal static class GenesisConnectionSettingsText
 {
+    internal const string NatCheckboxLabel = "ポート自動開放（UPnP / NAT-PMP）";
+
     internal const string Notice =
         "・ポート・帯域・リレー数・WAN公開は、保存すると即時に反映されます（IPv6は未対応）。\r\n" +
         "・「ポート自動開放」はチェックすると即座に反映・保存され、ルーターへのポート開放を自動試行します。\r\n" +

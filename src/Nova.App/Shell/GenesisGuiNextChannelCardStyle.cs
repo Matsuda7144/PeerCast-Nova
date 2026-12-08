@@ -8,7 +8,7 @@ internal sealed partial class GenesisGuiNextAppShellBridge
     {
         private GenesisUiFontLease? _cardTitleFont;
         private bool UsesChannelCard => Volatile.Read(ref _detached) == 0 &&
-            GenesisGuiNextChannelCardLayout.Applies(IsModern, _tabs.SelectedTab);
+            GenesisGuiNextChannelCardLayout.Applies(_tabs.SelectedTab);
         private nint[] CardTexts => [_detailsTitle, _detailsDescription, _detailsMetadata, _detailsIdentity];
         private nint[] CardButtons => [_detailsRecordButton, _detailsStopRecordingButton, _detailsTimeshiftButton, _detailsCopyButton,
             _playButton, _stopButton, _relayStart, _relayStop];

@@ -111,7 +111,6 @@ internal sealed partial class GenesisGuiNextAppShellBridge
             nint backgroundBrush)
         {
             _owner = owner;
-            _modernAppearance = viewModel.UsesModernAppearance;
             _sidebar = sidebar;
             _statusBar = statusBar;
             _statusLabel = statusLabel;
@@ -139,7 +138,7 @@ internal sealed partial class GenesisGuiNextAppShellBridge
                 detailsPane, (nint)RecordingHistoryDetailsControlId, GetModuleHandleW(null), 0);
             _ = PeerCast.Nova.Windows.Win32AccessibilityAnnotation.SetName(_recordingHistoryDetails, "録画履歴の詳細");
             ApplyDefaultFont(_recordingHistoryDetails);
-            GenesisWin32ScrollBarTheme.ApplyDarkScrollBarTheme(_recordingHistoryDetails, _modernAppearance);
+            GenesisWin32ScrollBarTheme.ApplyDarkScrollBarTheme(_recordingHistoryDetails);
             ApplyDefaultFont(_recordingHistoryModeButton);
             ApplyDefaultFont(_recordingHistoryRefreshButton);
             _createRuleButton = CreateRecordingModeButton("新規", detailsPane,

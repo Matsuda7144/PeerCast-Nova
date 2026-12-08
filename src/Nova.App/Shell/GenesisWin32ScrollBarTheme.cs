@@ -3,7 +3,7 @@ using static PeerCast.Nova.App.Win32NativeMethods;
 namespace PeerCast.Nova.App;
 
 /// <summary>
-/// Modern（ダーク）モード時の Win32 スクロールバー向けテーマ適用ヘルパー。
+/// Win32 スクロールバー向けダークテーマ適用ヘルパー（ハイコントラスト時はシステム既定を維持）。
 /// </summary>
 internal static class GenesisWin32ScrollBarTheme
 {
@@ -11,17 +11,8 @@ internal static class GenesisWin32ScrollBarTheme
     internal const string DisabledThemeValue = " ";
     private const uint ListViewMessageGetHeader = 0x101F;
 
-    internal static (string? ApplicationName, string? SubIdList) ResolveListViewTheme(
-        bool modernAppearance,
-        bool? highContrast)
-    {
-        if (!modernAppearance)
-        {
-            return (DisabledThemeValue, DisabledThemeValue);
-        }
-
-        return ResolveDarkScrollBarTheme(highContrast);
-    }
+    internal static (string? ApplicationName, string? SubIdList) ResolveListViewTheme(bool? highContrast) =>
+        ResolveDarkScrollBarTheme(highContrast);
 
     internal static (string? ApplicationName, string? SubIdList) ResolveDarkScrollBarTheme(bool? highContrast) =>
         highContrast == false
@@ -30,7 +21,6 @@ internal static class GenesisWin32ScrollBarTheme
 
     internal static bool ApplyListViewTheme(
         nint listView,
-        bool modernAppearance,
         Func<bool?> highContrast,
         Func<nint, string?, string?, int> setTheme,
         Func<nint, nint> getHeader)
@@ -44,16 +34,13 @@ internal static class GenesisWin32ScrollBarTheme
             return false;
         }
 
-        var (applicationName, subIdList) = ResolveListViewTheme(modernAppearance, highContrast());
+        var (applicationName, subIdList) = ResolveListViewTheme(highContrast());
         _ = setTheme(listView, applicationName, subIdList);
 
-        if (modernAppearance)
+        var header = getHeader(listView);
+        if (header != 0)
         {
-            var header = getHeader(listView);
-            if (header != 0)
-            {
-                _ = setTheme(header, DisabledThemeValue, DisabledThemeValue);
-            }
+            _ = setTheme(header, DisabledThemeValue, DisabledThemeValue);
         }
 
         return true;
@@ -61,14 +48,13 @@ internal static class GenesisWin32ScrollBarTheme
 
     internal static bool ApplyDarkScrollBarTheme(
         nint control,
-        bool applyDarkTheme,
         Func<bool?> highContrast,
         Func<nint, string?, string?, int> setTheme)
     {
         ArgumentNullException.ThrowIfNull(highContrast);
         ArgumentNullException.ThrowIfNull(setTheme);
 
-        if (control == 0 || !applyDarkTheme)
+        if (control == 0)
         {
             return false;
         }
@@ -78,7 +64,7 @@ internal static class GenesisWin32ScrollBarTheme
         return true;
     }
 
-    internal static void ApplyListViewTheme(nint listView, bool modernAppearance)
+    internal static void ApplyListViewTheme(nint listView)
     {
         if (!OperatingSystem.IsWindows() || listView == 0)
         {
@@ -87,22 +73,20 @@ internal static class GenesisWin32ScrollBarTheme
 
         _ = ApplyListViewTheme(
             listView,
-            modernAppearance,
             GenesisGuiNextWindowChrome.ReadHighContrast,
             SafeSetWindowTheme,
             static lv => SendMessageW(lv, ListViewMessageGetHeader, 0, 0));
     }
 
-    internal static void ApplyDarkScrollBarTheme(nint control, bool applyDarkTheme = true)
+    internal static void ApplyDarkScrollBarTheme(nint control)
     {
-        if (!OperatingSystem.IsWindows() || !applyDarkTheme || control == 0)
+        if (!OperatingSystem.IsWindows() || control == 0)
         {
             return;
         }
 
         _ = ApplyDarkScrollBarTheme(
             control,
-            applyDarkTheme,
             GenesisGuiNextWindowChrome.ReadHighContrast,
             SafeSetWindowTheme);
     }

@@ -79,7 +79,7 @@ internal sealed partial class GenesisIntegratedSettingsController
         _connectionPortCheck = _host.CreateOwnerDrawButton("ポート開放テスト", _connectionBody, ConnectionPortCheckId, 0, instance);
         _connectionPortCheckStatus = Control("STATIC", string.Empty, 0, 0);
         _ = SetParent(_connectionPortCheckStatus, _connectionBody);
-        _connectionAutoMapping = Check(GenesisNetworkSettingsWindow.NatCheckboxLabel, ConnectionAutoMappingId);
+        _connectionAutoMapping = Check(GenesisConnectionSettingsText.NatCheckboxLabel, ConnectionAutoMappingId);
         _natSettingsStatus = Control("STATIC", string.Empty, 0, 0);
         _ = SetParent(_natSettingsStatus, _connectionBody);
         _ypEnabled = Check("有効（保存時に反映）", YpEnabledId);
@@ -648,7 +648,7 @@ internal sealed partial class GenesisIntegratedSettingsController
 
     internal bool DrawYpList(Win32DrawItem draw)
     {
-        if (!_host.IsModern || draw.ControlWindow != _ypList)
+        if (draw.ControlWindow != _ypList)
         {
             return false;
         }

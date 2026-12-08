@@ -85,19 +85,8 @@ public sealed class GenesisChannelContextActionsTests
         var first = new GenesisChannelItem("First", "pcp://first", new string('長', 1000));
         var second = new GenesisChannelItem("Second", "pcp://second");
         var captured = GenesisChannelContextActions.Capture(model, new(first, first));
-        Assert.Null(captured.DetailsText); // Classic's native menu is unchanged.
-        var root = Path.Combine(Path.GetTempPath(), "Nova-phase15-tests", Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(root);
-        GenesisChannelContextTarget target;
-        try
-        {
-            var store = new NovaSettingsStore(Path.Combine(root, "settings.json"));
-            await store.UpdateAsync(value => value with { GuiMode = PeerCast.Nova.Foundation.Configuration.NovaGuiMode.Modern });
-            model.AppearanceSettings = new GenesisAppearanceSettings(store);
-            target = GenesisChannelContextActions.Capture(model, new(first, first));
-            Assert.Equal(GenesisGuiNextChannelDetailsProjection.FromChannel(first).CopyText, target.DetailsText);
-        }
-        finally { Directory.Delete(root, recursive: true); }
+        Assert.Equal(GenesisGuiNextChannelDetailsProjection.FromChannel(first).CopyText, captured.DetailsText);
+        var target = captured;
         model.ReplaceChannels([first, second]); model.SelectedChannel = second;
         var effects = new Effects();
         Assert.True(GenesisChannelContextActions.IsAction(GenesisChannelContextMenuCommand.CopyDetails));
@@ -121,37 +110,28 @@ public sealed class GenesisChannelContextActionsTests
         var tabs = new GenesisGuiNextTabsViewModel(favorites) { SelectedTab = GenesisGuiNextTab.Favorites };
         var model = new GenesisMainViewModel(new FakePlaybackSessionController());
         var effects = new Effects();
-        var root = Directory.CreateTempSubdirectory("Nova-favorite-copy-");
-        try
-        {
-            var store = new NovaSettingsStore(Path.Combine(root.FullName, "settings.json"));
-            await store.UpdateAsync(settings => settings with { GuiMode = PeerCast.Nova.Foundation.Configuration.NovaGuiMode.Modern });
-            model.AppearanceSettings = new GenesisAppearanceSettings(store);
+        var unobserved = Assert.Single(GenesisGuiNextNativeTabProjection.Create(tabs));
+        var target = GenesisChannelContextActions.Capture(model, unobserved);
+        Assert.Empty(target.SourceToCopy);
+        await GenesisChannelContextActions.ExecuteAsync(model, target, GenesisChannelContextMenuCommand.CopyDetails, effects);
 
-            var unobserved = Assert.Single(GenesisGuiNextNativeTabProjection.Create(tabs));
-            var target = GenesisChannelContextActions.Capture(model, unobserved);
-            Assert.Empty(target.SourceToCopy);
-            await GenesisChannelContextActions.ExecuteAsync(model, target, GenesisChannelContextMenuCommand.CopyDetails, effects);
+        var copied = Assert.IsType<string>(effects.CopiedDetails);
+        Assert.Contains("現在の詳細は未取得", copied, StringComparison.Ordinal);
+        Assert.DoesNotContain(saved.Source, copied, StringComparison.Ordinal);
+        Assert.DoesNotContain(channelId, copied, StringComparison.Ordinal);
 
-            var copied = Assert.IsType<string>(effects.CopiedDetails);
-            Assert.Contains("現在の詳細は未取得", copied, StringComparison.Ordinal);
-            Assert.DoesNotContain(saved.Source, copied, StringComparison.Ordinal);
-            Assert.DoesNotContain(channelId, copied, StringComparison.Ordinal);
+        var catalog = new GenesisChannelCatalogSnapshot([current]);
+        tabs.ApplyChannelViews(GenesisChannelViewProjectionSnapshot.FromCatalog(catalog));
+        var observed = Assert.Single(GenesisGuiNextNativeTabProjection.Create(tabs));
+        target = GenesisChannelContextActions.Capture(model, observed);
+        Assert.Equal(current.Source, target.SourceToCopy);
+        await GenesisChannelContextActions.ExecuteAsync(model, target, GenesisChannelContextMenuCommand.CopyDetails, effects);
 
-            var catalog = new GenesisChannelCatalogSnapshot([current]);
-            tabs.ApplyChannelViews(GenesisChannelViewProjectionSnapshot.FromCatalog(catalog));
-            var observed = Assert.Single(GenesisGuiNextNativeTabProjection.Create(tabs));
-            target = GenesisChannelContextActions.Capture(model, observed);
-            Assert.Equal(current.Source, target.SourceToCopy);
-            await GenesisChannelContextActions.ExecuteAsync(model, target, GenesisChannelContextMenuCommand.CopyDetails, effects);
-
-            copied = Assert.IsType<string>(effects.CopiedDetails);
-            Assert.Contains(current.Description!, copied, StringComparison.Ordinal);
-            Assert.Contains(current.Source, copied, StringComparison.Ordinal);
-            Assert.Contains(channelId, copied, StringComparison.Ordinal);
-            Assert.DoesNotContain(saved.Source, copied, StringComparison.Ordinal);
-        }
-        finally { root.Delete(recursive: true); }
+        copied = Assert.IsType<string>(effects.CopiedDetails);
+        Assert.Contains(current.Description!, copied, StringComparison.Ordinal);
+        Assert.Contains(current.Source, copied, StringComparison.Ordinal);
+        Assert.Contains(channelId, copied, StringComparison.Ordinal);
+        Assert.DoesNotContain(saved.Source, copied, StringComparison.Ordinal);
     }
 
     [Fact]

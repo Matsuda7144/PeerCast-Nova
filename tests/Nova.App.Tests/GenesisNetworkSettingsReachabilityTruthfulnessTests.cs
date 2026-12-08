@@ -28,13 +28,12 @@ public sealed class GenesisNetworkSettingsReachabilityTruthfulnessTests
                 activeDirectListeners: 0)));
         var viewModel = new GenesisNetworkSettingsViewModel(controller);
 
-        var content = GenesisNetworkSettingsWindowContent.Create(viewModel);
+        var presentation = GenesisNetworkSettingsPresentation.Create(viewModel);
 
-        Assert.Contains("IPv4 reachability: Unknown", content.StatusLines);
-        Assert.Contains("IPv6 reachability: Unknown", content.StatusLines);
-        Assert.Contains("External IPv4: —", content.StatusLines);
-        Assert.Contains("External IPv6: —", content.StatusLines);
-        Assert.Contains("Port reachability has not been checked.", content.AvailabilityNote);
+        Assert.Equal("Unknown", presentation.Ipv4ReachabilityText);
+        Assert.Equal("Unknown", presentation.Ipv6ReachabilityText);
+        Assert.Equal("—", presentation.ExternalIpv4Text);
+        Assert.Equal("—", presentation.ExternalIpv6Text);
     }
 
     private sealed class StaticNetworkSettingsController : IGenesisNetworkSettingsController

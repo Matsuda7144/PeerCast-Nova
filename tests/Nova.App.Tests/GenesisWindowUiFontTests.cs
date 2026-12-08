@@ -286,7 +286,7 @@ public sealed class GenesisWindowUiFontTests
     [Fact]
     public void CoverageProbeIncludesNavigationAndPublishingLabels()
     {
-        var labels = string.Concat(GenesisGuiNextNavigationPresentation.ItemsFor(true).Concat(JapaneseCoverageLabels));
+        var labels = string.Concat(GenesisGuiNextNavigationPresentation.Items.Concat(JapaneseCoverageLabels));
         foreach (var character in labels.Where(static character => character > 127).Distinct())
         {
             Assert.Contains(character, SystemUiFontNativeApi.JapaneseSample);

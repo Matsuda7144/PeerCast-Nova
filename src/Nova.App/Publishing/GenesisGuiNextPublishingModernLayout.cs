@@ -3,7 +3,7 @@ namespace PeerCast.Nova.App;
 // Modern retains the same controls and commands. Only the active editor receives the larger card.
 internal readonly record struct GenesisGuiNextPublishingModernLayout(int Width, int Height, bool AdvancedExpanded = false, bool BasicEditing = false)
 {
-    internal static bool Applies(bool modern, GenesisGuiNextTab tab) => modern && tab == GenesisGuiNextTab.Publishing;
+    internal static bool Applies(GenesisGuiNextTab tab) => tab == GenesisGuiNextTab.Publishing;
     private int ContentWidth => Math.Min(Width, 1440);
     private int ContentHeight => Math.Min(Height, 960);
     private int Offset => (Width - ContentWidth) / 2;

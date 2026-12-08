@@ -20,7 +20,6 @@ internal sealed partial class GenesisGuiNextAppShellBridge
         nint IGenesisGuiNextShellHost.PublishingFinishButton => _publishingFinishButton;
         GenesisGuiNextTabsViewModel IGenesisGuiNextShellHost.Tabs => _tabs;
         GenesisMainViewModel IGenesisGuiNextShellHost.ViewModel => _viewModel;
-        bool IGenesisGuiNextShellHost.IsModern => IsModern;
         bool IGenesisGuiNextShellHost.IsDetached => Volatile.Read(ref _detached) != 0;
         bool IGenesisGuiNextShellHost.IsSettingsPageOpen => _settings.IsOpen;
         uint IGenesisGuiNextShellHost.LayoutDpi => _layoutDpi;

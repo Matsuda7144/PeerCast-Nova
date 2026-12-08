@@ -112,14 +112,11 @@ public sealed class GenesisGuiNextNgAndFilterTabsTests
     [Fact]
     public void SidebarNavigationIncludesNgAndFiltersWithinMinimumSidebarHeight()
     {
-        foreach (var modern in new[] { false, true })
-        {
-            var entries = GenesisGuiNextNavigationPresentation.NavigationEntriesFor(modern);
-            Assert.Contains(entries, e => e.TabIndex == (int)GenesisGuiNextTab.Ng && e.Label == "NG");
-            Assert.Contains(entries, e => e.TabIndex == (int)GenesisGuiNextTab.Filters && e.Label == "フィルタ");
-            var rowHeight = GenesisGuiNextNavigationPresentation.RowHeight(modern);
-            var totalHeight = 8 + (entries.Count * rowHeight) + 8;
-            Assert.True(totalHeight <= 376, $"Sidebar entries overflow minimum height: {totalHeight}");
-        }
+        var entries = GenesisGuiNextNavigationPresentation.Entries;
+        Assert.Contains(entries, e => e.TabIndex == (int)GenesisGuiNextTab.Ng && e.Label == "NG");
+        Assert.Contains(entries, e => e.TabIndex == (int)GenesisGuiNextTab.Filters && e.Label == "フィルタ");
+        const int rowHeight = GenesisGuiNextNavigationPresentation.RowHeight;
+        var totalHeight = 8 + (entries.Count * rowHeight) + 8;
+        Assert.True(totalHeight <= 376, $"Sidebar entries overflow minimum height: {totalHeight}");
     }
 }

@@ -270,7 +270,6 @@ internal sealed partial class GenesisGuiNextAppShellBridge
             }
 
             var itemIndex = NavigationIndexFor(commandId);
-            if (itemIndex == (int)GenesisGuiNextTab.RelayTree && !IsModern) return;
             if (itemIndex >= 0 && itemIndex < _navigationButtons.Length &&
                 !(GenesisGuiNextNavigationPresentation.TryResolveExistingView(itemIndex, out var targetTab) && targetTab == GenesisGuiNextTab.Publishing) &&
                 !_publishing.CanLeaveEditor()) return;
@@ -316,10 +315,7 @@ internal sealed partial class GenesisGuiNextAppShellBridge
                     _ = InvalidateRect(_sidebar, 0, false);
                     if (primaryCommand == GenesisGuiNextPrimaryCommand.Settings)
                     {
-                        if (!_settings.Open())
-                            _ = GenesisChannelNotificationSettingsButtonBridge.TryOpenForOwner(
-                                _owner,
-                                _navigationButtons[itemIndex]);
+                        _ = _settings.Open();
                     }
                     else if (primaryCommand == GenesisGuiNextPrimaryCommand.About)
                     {

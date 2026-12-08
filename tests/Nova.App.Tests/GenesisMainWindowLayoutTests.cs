@@ -26,7 +26,7 @@ public sealed class GenesisMainWindowLayoutTests
             out var sidebar, out var status, out var list, out var details));
         Assert.True(GenesisGuiNextAppShellBridge.TryResolveControlLayout(status.Width,
             out _, out _, out _, out _, out var favoriteLeft));
-        Assert.Equal(status.Width, favoriteLeft + GenesisGuiNextAppShellBridge.FavoriteButtonWidth);
+        Assert.Equal(status.Width, favoriteLeft + GenesisGuiNextTopBarLayout.FavoriteWidth + 8);
         Assert.True(GenesisGuiNextAppShellBridge.TryResolvePlaybackButtonLayout(sidebar.Width, sidebar.Height,
             out _, out _, out var playbackTop, out _, out var buttonHeight));
         Assert.True(playbackTop + buttonHeight <= sidebar.Height);

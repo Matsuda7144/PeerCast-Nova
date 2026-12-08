@@ -264,10 +264,9 @@ internal sealed class GenesisMainWindowNativeSurface : IAsyncDisposable
             channelList,
             ListViewMessageSetExtendedStyle,
             0,
-            (nint)((viewModel.UsesModernAppearance ? 0u : 0x00000001u) |
-                ListViewExtendedStyleFullRowSelect |
+            (nint)(ListViewExtendedStyleFullRowSelect |
                 ListViewExtendedStyleDoubleBuffer));
-        GenesisGuiNextAppShellBridge.ApplyListViewColors(channelList, viewModel.UsesModernAppearance);
+        GenesisGuiNextAppShellBridge.ApplyListViewColors(channelList);
         _ = GenesisWindowUiFont.Apply(
             SendMessageW(channelList, ListViewMessageGetHeader, 0, 0));
 

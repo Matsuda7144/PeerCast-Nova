@@ -5,8 +5,8 @@ internal sealed record GenesisGuiNextChannelCardLayout(
     int Width,
     int Height = GenesisGuiNextAppShellPlacement.DetailsHeight)
 {
-    internal static bool Applies(bool modern, GenesisGuiNextTab tab) => modern &&
-        (StylesSidebarPlayback(tab) || tab is GenesisGuiNextTab.Playing or GenesisGuiNextTab.Logs);
+    internal static bool Applies(GenesisGuiNextTab tab) =>
+        StylesSidebarPlayback(tab) || tab is GenesisGuiNextTab.Playing or GenesisGuiNextTab.Logs;
 
     internal static bool StylesSidebarPlayback(GenesisGuiNextTab tab) =>
         tab is GenesisGuiNextTab.Channels or GenesisGuiNextTab.New or GenesisGuiNextTab.Favorites or GenesisGuiNextTab.Ng;
@@ -67,11 +67,10 @@ internal sealed record GenesisGuiNextChannelCardLayout(
 // Visibility only: lifecycle and command guards remain in the existing activation/dispatch.
 internal sealed record GenesisGuiNextRelayControlsPresentation(bool Start, bool Stop, bool Status)
 {
-    internal static GenesisGuiNextRelayControlsPresentation Resolve(bool modern, GenesisGuiNextTab tab,
+    internal static GenesisGuiNextRelayControlsPresentation Resolve(GenesisGuiNextTab tab,
         GenesisRelayActivationSnapshot snapshot, bool canStop)
     {
         var allowed = GenesisGuiNextPublishingGuideLayout.ShowRelayControls(tab);
-        if (!modern) return new(allowed, allowed, allowed);
         // Keep a path back to stop an existing owner, and never conceal failure/cleanup evidence.
         var needsAttention = canStop || snapshot.State != GenesisRelayActivationState.Stopped ||
             snapshot.Error != GenesisRelayActivationError.None || !snapshot.CleanupConfirmed || snapshot.ListenerBound;

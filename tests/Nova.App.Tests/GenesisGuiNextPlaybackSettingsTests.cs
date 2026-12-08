@@ -151,11 +151,11 @@ public sealed class GenesisGuiNextPlaybackSettingsTests
     {
         const string path = "C:\\Player Tools\\配信\\PCRPlayer64.exe";
 
-        Assert.True(GenesisGuiNextPlaybackSettingsWindow.TryResolveBrowsePath(
+        Assert.True(GenesisWin32FileDialog.TryResolveBrowsePath(
             $" \"{path}\" ",
             out var selected));
         Assert.Equal(path, selected);
-        Assert.False(GenesisGuiNextPlaybackSettingsWindow.TryResolveBrowsePath(" ", out _));
+        Assert.False(GenesisWin32FileDialog.TryResolveBrowsePath(" ", out _));
     }
 
     [Fact]
@@ -204,18 +204,18 @@ public sealed class GenesisGuiNextPlaybackSettingsTests
     public void OpenFileNameLayoutMatchesWin32PointerAndWordAlignment()
     {
         Assert.Equal(IntPtr.Size == 8 ? 152 : 88,
-            Marshal.SizeOf<GenesisGuiNextPlaybackSettingsWindow.OpenFileName>());
-        AssertOffset(nameof(GenesisGuiNextPlaybackSettingsWindow.OpenFileName.Owner), 8, 4);
-        AssertOffset(nameof(GenesisGuiNextPlaybackSettingsWindow.OpenFileName.File), 48, 28);
-        AssertOffset(nameof(GenesisGuiNextPlaybackSettingsWindow.OpenFileName.MaximumFile), 56, 32);
-        AssertOffset(nameof(GenesisGuiNextPlaybackSettingsWindow.OpenFileName.FileOffset), 100, 56);
-        AssertOffset(nameof(GenesisGuiNextPlaybackSettingsWindow.OpenFileName.DefaultExtension), 104, 60);
-        AssertOffset(nameof(GenesisGuiNextPlaybackSettingsWindow.OpenFileName.Reserved), 136, 76);
-        AssertOffset(nameof(GenesisGuiNextPlaybackSettingsWindow.OpenFileName.ExtendedFlags), 148, 84);
+            Marshal.SizeOf<GenesisWin32FileDialog.OpenFileName>());
+        AssertOffset(nameof(GenesisWin32FileDialog.OpenFileName.Owner), 8, 4);
+        AssertOffset(nameof(GenesisWin32FileDialog.OpenFileName.File), 48, 28);
+        AssertOffset(nameof(GenesisWin32FileDialog.OpenFileName.MaximumFile), 56, 32);
+        AssertOffset(nameof(GenesisWin32FileDialog.OpenFileName.FileOffset), 100, 56);
+        AssertOffset(nameof(GenesisWin32FileDialog.OpenFileName.DefaultExtension), 104, 60);
+        AssertOffset(nameof(GenesisWin32FileDialog.OpenFileName.Reserved), 136, 76);
+        AssertOffset(nameof(GenesisWin32FileDialog.OpenFileName.ExtendedFlags), 148, 84);
 
         static void AssertOffset(string field, int x64, int x86) =>
             Assert.Equal((nint)(IntPtr.Size == 8 ? x64 : x86),
-                Marshal.OffsetOf<GenesisGuiNextPlaybackSettingsWindow.OpenFileName>(field));
+                Marshal.OffsetOf<GenesisWin32FileDialog.OpenFileName>(field));
     }
 
     [Theory]
@@ -226,18 +226,18 @@ public sealed class GenesisGuiNextPlaybackSettingsTests
         var initial = library ? @"C:\Player Tools\配信\libmpv-2.dll" : @"C:\Player Tools\配信\PCRPlayer64.exe";
         var selected = library ? @"D:\新しい Player\libmpv-2.dll" : @"D:\新しい Player\PCRBrowser.exe";
         var harness = new BrowseHarness();
-        harness.ShowDialog = (ref GenesisGuiNextPlaybackSettingsWindow.OpenFileName dialog) =>
+        harness.ShowDialog = (ref GenesisWin32FileDialog.OpenFileName dialog) =>
         {
             Assert.Equal((nint)123, dialog.Owner);
-            Assert.Equal((uint)Marshal.SizeOf<GenesisGuiNextPlaybackSettingsWindow.OpenFileName>(), dialog.StructSize);
-            Assert.Equal((uint)GenesisGuiNextPlaybackSettingsWindow.BrowseFileCapacity, dialog.MaximumFile);
+            Assert.Equal((uint)Marshal.SizeOf<GenesisWin32FileDialog.OpenFileName>(), dialog.StructSize);
+            Assert.Equal((uint)GenesisWin32FileDialog.BrowseFileCapacity, dialog.MaximumFile);
             Assert.Equal(0x1808u, dialog.Flags);
             Assert.Equal(library ? "dll" : "exe", dialog.DefaultExtension);
             Assert.Equal(0, dialog.InitialDirectory);
             Assert.Equal(initial, Marshal.PtrToStringUni(dialog.File));
             Assert.Equal(0, Marshal.ReadInt16(dialog.File, initial.Length * sizeof(char)));
             Assert.Equal(0, Marshal.ReadInt16(dialog.File,
-                (GenesisGuiNextPlaybackSettingsWindow.BrowseFileCapacity - 1) * sizeof(char)));
+                (GenesisWin32FileDialog.BrowseFileCapacity - 1) * sizeof(char)));
 
             var native = Marshal.AllocHGlobal((int)dialog.StructSize);
             try
@@ -245,22 +245,22 @@ public sealed class GenesisGuiNextPlaybackSettingsTests
                 Marshal.StructureToPtr(dialog, native, false);
                 try
                 {
-                    var copy = Marshal.PtrToStructure<GenesisGuiNextPlaybackSettingsWindow.OpenFileName>(native);
+                    var copy = Marshal.PtrToStructure<GenesisWin32FileDialog.OpenFileName>(native);
                     Assert.Equal(dialog.File, copy.File);
                     Assert.Equal(dialog.Owner, copy.Owner);
                     Assert.Equal(dialog.MaximumFile, copy.MaximumFile);
                     Assert.Equal(dialog.Title, copy.Title);
                     Assert.Equal(dialog.DefaultExtension, copy.DefaultExtension);
                     var filter = new char[dialog.Filter!.Length];
-                    var offset = Marshal.OffsetOf<GenesisGuiNextPlaybackSettingsWindow.OpenFileName>(
-                        nameof(GenesisGuiNextPlaybackSettingsWindow.OpenFileName.Filter));
+                    var offset = Marshal.OffsetOf<GenesisWin32FileDialog.OpenFileName>(
+                        nameof(GenesisWin32FileDialog.OpenFileName.Filter));
                     Marshal.Copy(Marshal.ReadIntPtr(native, (int)offset), filter, 0, filter.Length);
                     Assert.Equal(library ? "libmpv DLL (*.dll)\0*.dll\0\0" :
                         "Executable files (*.exe)\0*.exe\0All files (*.*)\0*.*\0\0", new string(filter));
                 }
                 finally
                 {
-                    Marshal.DestroyStructure<GenesisGuiNextPlaybackSettingsWindow.OpenFileName>(native);
+                    Marshal.DestroyStructure<GenesisWin32FileDialog.OpenFileName>(native);
                 }
             }
             finally
@@ -294,7 +294,7 @@ public sealed class GenesisGuiNextPlaybackSettingsTests
     {
         var harness = new BrowseHarness
         {
-            ShowDialog = (ref GenesisGuiNextPlaybackSettingsWindow.OpenFileName dialog) =>
+            ShowDialog = (ref GenesisWin32FileDialog.OpenFileName dialog) =>
             {
                 Assert.Equal(0, Marshal.ReadInt16(dialog.File));
                 return false;
@@ -319,11 +319,11 @@ public sealed class GenesisGuiNextPlaybackSettingsTests
         Assert.Equal(length, initial.Length);
         var harness = new BrowseHarness
         {
-            ShowDialog = (ref GenesisGuiNextPlaybackSettingsWindow.OpenFileName dialog) =>
+            ShowDialog = (ref GenesisWin32FileDialog.OpenFileName dialog) =>
             {
                 Assert.Equal(seeded ? initial : string.Empty, Marshal.PtrToStringUni(dialog.File));
                 Assert.Equal(0, Marshal.ReadInt16(dialog.File,
-                    (GenesisGuiNextPlaybackSettingsWindow.BrowseFileCapacity - 1) * sizeof(char)));
+                    (GenesisWin32FileDialog.BrowseFileCapacity - 1) * sizeof(char)));
                 return false;
             },
         };
@@ -339,7 +339,7 @@ public sealed class GenesisGuiNextPlaybackSettingsTests
     {
         var harness = new BrowseHarness();
         var errorReads = 0;
-        harness.ShowDialog = (ref GenesisGuiNextPlaybackSettingsWindow.OpenFileName dialog) =>
+        harness.ShowDialog = (ref GenesisWin32FileDialog.OpenFileName dialog) =>
         {
             WriteSelection(dialog.File, @"D:\discarded\PCRPlayer64.exe");
             return false;
@@ -370,9 +370,9 @@ public sealed class GenesisGuiNextPlaybackSettingsTests
     {
         var harness = new BrowseHarness
         {
-            ShowDialog = (ref GenesisGuiNextPlaybackSettingsWindow.OpenFileName dialog) =>
+            ShowDialog = (ref GenesisWin32FileDialog.OpenFileName dialog) =>
             {
-                var characters = new char[GenesisGuiNextPlaybackSettingsWindow.BrowseFileCapacity];
+                var characters = new char[GenesisWin32FileDialog.BrowseFileCapacity];
                 if (unterminated) Array.Fill(characters, 'x');
                 Marshal.Copy(characters, 0, dialog.File, characters.Length);
                 return true;
@@ -390,10 +390,10 @@ public sealed class GenesisGuiNextPlaybackSettingsTests
     [Fact]
     public void BrowseReadsTerminatorAtLastCharacterWithinCapacity()
     {
-        var selected = new string('x', GenesisGuiNextPlaybackSettingsWindow.BrowseFileCapacity - 1);
+        var selected = new string('x', GenesisWin32FileDialog.BrowseFileCapacity - 1);
         var harness = new BrowseHarness
         {
-            ShowDialog = (ref GenesisGuiNextPlaybackSettingsWindow.OpenFileName dialog) =>
+            ShowDialog = (ref GenesisWin32FileDialog.OpenFileName dialog) =>
             {
                 WriteSelection(dialog.File, selected);
                 return true;
@@ -411,7 +411,7 @@ public sealed class GenesisGuiNextPlaybackSettingsTests
     {
         var harness = new BrowseHarness
         {
-            ShowDialog = (ref GenesisGuiNextPlaybackSettingsWindow.OpenFileName _) =>
+            ShowDialog = (ref GenesisWin32FileDialog.OpenFileName _) =>
                 throw (marshalFailure ? new MarshalDirectiveException(@"C:\private\path") :
                     new ArgumentException(@"C:\private\path")),
         };
@@ -431,7 +431,7 @@ public sealed class GenesisGuiNextPlaybackSettingsTests
         var harness = new BrowseHarness
         {
 #pragma warning disable CA2201 // Simulate a fatal runtime failure without exhausting process memory.
-            ShowDialog = (ref GenesisGuiNextPlaybackSettingsWindow.OpenFileName _) => throw new OutOfMemoryException(),
+            ShowDialog = (ref GenesisWin32FileDialog.OpenFileName _) => throw new OutOfMemoryException(),
 #pragma warning restore CA2201
         };
 
@@ -456,21 +456,21 @@ public sealed class GenesisGuiNextPlaybackSettingsTests
     private static void WriteSelection(nint buffer, string selected)
     {
         var characters = (selected + '\0').ToCharArray();
-        Assert.True(characters.Length <= GenesisGuiNextPlaybackSettingsWindow.BrowseFileCapacity);
+        Assert.True(characters.Length <= GenesisWin32FileDialog.BrowseFileCapacity);
         Marshal.Copy(characters, 0, buffer, characters.Length);
     }
 
     private sealed class BrowseHarness
     {
-        public GenesisGuiNextPlaybackSettingsWindow.ShowOpenFileDialog ShowDialog { get; set; } =
-            (ref GenesisGuiNextPlaybackSettingsWindow.OpenFileName _) => false;
+        public GenesisWin32FileDialog.ShowOpenFileDialog ShowDialog { get; set; } =
+            (ref GenesisWin32FileDialog.OpenFileName _) => false;
         public Func<uint> GetExtendedError { get; set; } = () => 0;
         public Action<string>? ReportFailure { get; set; }
         public List<string> Diagnostics { get; } = [];
         public int FreeCount { get; private set; }
 
-        public GenesisGuiNextPlaybackSettingsWindow.BrowseResult Browse(string? currentPath, bool library = false) =>
-            GenesisGuiNextPlaybackSettingsWindow.BrowseForPlayerFile(123, currentPath,
+        public GenesisWin32FileDialog.BrowseResult Browse(string? currentPath, bool library = false) =>
+            GenesisWin32FileDialog.BrowseForPlayerFile(123, currentPath,
                 ShowDialog, GetExtendedError, buffer =>
                 {
                     Assert.NotEqual(0, buffer);
@@ -624,82 +624,14 @@ public sealed class GenesisGuiNextPlaybackSettingsTests
     {
         Assert.Equal(
             "指定した実行ファイルが見つかりません。",
-            GenesisGuiNextPlaybackSettingsWindow.GetPlayerPathSaveFeedback(
+            GenesisWin32FileDialog.GetPlayerPathSaveFeedback(
                 GenesisGuiNextPlaybackSettingsUpdateResult.FileNotFound,
                 "C:\\Missing\\PCRPlayer64.exe"));
         Assert.Equal(
             "外部プレイヤーの設定を保存しました。次の再生から使用します。",
-            GenesisGuiNextPlaybackSettingsWindow.GetPlayerPathSaveFeedback(
+            GenesisWin32FileDialog.GetPlayerPathSaveFeedback(
                 GenesisGuiNextPlaybackSettingsUpdateResult.Saved,
                 "C:\\Player\\PCRPlayer64.exe"));
-    }
-
-    [Fact]
-    public async Task SaveButtonClickPersistsPathAndUpdatesPlaybackSource()
-    {
-        if (!OperatingSystem.IsWindows())
-        {
-            return;
-        }
-
-        using var directory = new TemporaryDirectory();
-        var currentPath = directory.CreateExecutableFile("Old Player");
-        var invalidPath = Path.Combine(directory.Path, "Missing Player", "OtherPlayer.exe");
-        var path = directory.CreateExecutableFile("Player Tools", "OtherPlayer.exe");
-        var pathSource = new GenesisGuiNextPlaybackPreferencesSource();
-        var settings = new GenesisGuiNextPlaybackSettings(new(currentPath), pathSource);
-        string? persistedPath = currentPath;
-        settings.BindPersistence(value =>
-        {
-            persistedPath = value.PcrPlayerExecutablePath;
-            return true;
-        });
-
-        var owner = CreateNativeWindow();
-        Assert.NotEqual(0, owner);
-        try
-        {
-            await using var window = GenesisGuiNextPlaybackSettingsWindow.TryCreate(owner, settings);
-            Assert.NotNull(window);
-
-            var settingsWindow = FindOwnedWindow(owner, "再生 / 外部プレイヤー");
-            Assert.NotEqual(0, settingsWindow);
-            var controls = FindSettingsControls(settingsWindow);
-            Assert.NotEqual(0, controls.Path);
-            Assert.NotEqual(0, controls.Save);
-            Assert.NotEqual(0, controls.Status);
-            AssertNativeControlsShareWindowFont(controls.All);
-
-            Assert.True(SetWindowTextW(controls.Path, invalidPath));
-            _ = SendMessageW(controls.Save, ButtonMessageClick, 0, 0);
-
-            Assert.Equal(
-                "指定した実行ファイルが見つかりません。",
-                ReadWindowText(controls.Status));
-            Assert.Equal(invalidPath, ReadWindowText(controls.Path));
-            Assert.Equal(currentPath, settings.PcrPlayerExecutablePath);
-            Assert.Equal(currentPath, persistedPath);
-            Assert.Equal(currentPath, pathSource.Current.PcrPlayerExecutablePath);
-
-            Assert.True(SetWindowTextW(controls.Path, path));
-            _ = SendMessageW(controls.Save, ButtonMessageClick, 0, 0);
-
-            Assert.Equal("外部プレイヤーの設定を保存しました。次の再生から使用します。", ReadWindowText(controls.Status));
-            Assert.Equal(path, persistedPath);
-            Assert.Equal(path, settings.PcrPlayerExecutablePath);
-            Assert.Equal(path, pathSource.Current.PcrPlayerExecutablePath);
-
-            await window.DisposeAsync();
-            await using var reopened = GenesisGuiNextPlaybackSettingsWindow.TryCreate(owner, settings);
-            Assert.NotNull(reopened);
-            var reopenedWindow = FindOwnedWindow(owner, "再生 / 外部プレイヤー");
-            Assert.NotEqual(0, reopenedWindow);
-            AssertNativeControlsShareWindowFont(FindSettingsControls(reopenedWindow).All);
-        }
-        finally
-        {
-            _ = DestroyWindow(owner);
-        }
     }
 
     private sealed class RecordingPlaybackPreferencesStore(

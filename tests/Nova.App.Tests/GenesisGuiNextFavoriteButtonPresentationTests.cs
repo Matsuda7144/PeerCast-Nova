@@ -11,7 +11,7 @@ public sealed class GenesisGuiNextFavoriteButtonPresentationTests
             tabs,
             row: null);
 
-        Assert.Equal("Add Favorite", presentation.Label);
+        Assert.Equal("お気に入り追加", presentation.Label);
         Assert.False(presentation.IsEnabled);
     }
 
@@ -26,7 +26,7 @@ public sealed class GenesisGuiNextFavoriteButtonPresentationTests
             tabs,
             row);
 
-        Assert.Equal("Add Favorite", presentation.Label);
+        Assert.Equal("お気に入り追加", presentation.Label);
         Assert.True(presentation.IsEnabled);
     }
 
@@ -44,7 +44,7 @@ public sealed class GenesisGuiNextFavoriteButtonPresentationTests
             tabs,
             row);
 
-        Assert.Equal("Remove Favorite", presentation.Label);
+        Assert.Equal("お気に入り削除", presentation.Label);
         Assert.True(presentation.IsEnabled);
     }
 
@@ -70,7 +70,7 @@ public sealed class GenesisGuiNextFavoriteButtonPresentationTests
             tabs,
             row);
 
-        Assert.Equal("Remove Favorite", presentation.Label);
+        Assert.Equal("お気に入り削除", presentation.Label);
         Assert.True(presentation.IsEnabled);
     }
 
@@ -87,7 +87,7 @@ public sealed class GenesisGuiNextFavoriteButtonPresentationTests
             tabs,
             displayOnlyRow);
 
-        Assert.Equal("Add Favorite", displayOnly.Label);
+        Assert.Equal("お気に入り追加", displayOnly.Label);
         Assert.False(displayOnly.IsEnabled);
 
         tabs.SelectedTab = GenesisGuiNextTab.Playing;
@@ -95,7 +95,7 @@ public sealed class GenesisGuiNextFavoriteButtonPresentationTests
             tabs,
             new GenesisGuiNextNativeTabRow(channel, channel));
 
-        Assert.Equal("Add Favorite", playing.Label);
+        Assert.Equal("お気に入り追加", playing.Label);
         Assert.False(playing.IsEnabled);
     }
 

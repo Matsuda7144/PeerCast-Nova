@@ -3,12 +3,11 @@ namespace PeerCast.Nova.App.Tests;
 public sealed class GenesisGuiNextRecordingStyleTests
 {
     [Fact]
-    public void RecordingStyleIsRestrictedToModernRecordingTab()
+    public void RecordingStyleIsRestrictedToRecordingTab()
     {
         foreach (var tab in Enum.GetValues<GenesisGuiNextTab>())
         {
-            Assert.False(GenesisGuiNextRecordingLayout.Applies(false, tab));
-            Assert.Equal(tab == GenesisGuiNextTab.Recording, GenesisGuiNextRecordingLayout.Applies(true, tab));
+            Assert.Equal(tab == GenesisGuiNextTab.Recording, GenesisGuiNextRecordingLayout.Applies(tab));
         }
     }
 

@@ -33,7 +33,7 @@ public sealed class GenesisShellControllerDecouplingTests
     {
         var tabs = new GenesisGuiNextTabsViewModel(new GenesisFavoriteChannelCollection());
         var viewModel = new GenesisMainViewModel(new FakePlaybackSessionController());
-        var host = new FakeShellHost(tabs, viewModel) { IsModern = true };
+        var host = new FakeShellHost(tabs, viewModel);
 
         var relayTree = new GenesisRelayTreeTabController(host);
         var settings = new GenesisIntegratedSettingsController(host);
@@ -158,7 +158,6 @@ public sealed class GenesisShellControllerDecouplingTests
         public nint PublishingFinishButton => 0;
         public GenesisGuiNextTabsViewModel Tabs { get; } = tabs;
         public GenesisMainViewModel ViewModel { get; } = viewModel;
-        public bool IsModern { get; set; }
         public bool IsDetached { get; set; }
         public bool IsSettingsPageOpen { get; set; }
         public uint LayoutDpi => 96;

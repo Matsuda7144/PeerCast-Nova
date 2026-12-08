@@ -41,7 +41,7 @@ public sealed class GenesisGuiNextPublicChannelStartupTests
         var surface = new SystemGenesisInteractiveMainWindowSurfaceTarget(new Surface(), bridge,
             EmptyGenesisChannelCatalog.Instance, TimeSpan.FromDays(1),
             _ => NoopLifetime.Instance, _ => hasState ? fixture.State : null,
-            static (_, _) => GenesisChannelNotificationRuntime.Empty, _ => null,
+            static (_, _) => GenesisChannelNotificationRuntime.Empty,
             GenesisUnavailableNetworkSettingsController.Instance);
         var host = new Host(() =>
         {
@@ -85,7 +85,7 @@ public sealed class GenesisGuiNextPublicChannelStartupTests
         var surface = new SystemGenesisInteractiveMainWindowSurfaceTarget(new Surface(), new Bridge(_ => { }, rejectBridge),
             EmptyGenesisChannelCatalog.Instance, TimeSpan.FromDays(1),
             _ => NoopLifetime.Instance, _ => fixture.State,
-            static (_, _) => GenesisChannelNotificationRuntime.Empty, _ => null,
+            static (_, _) => GenesisChannelNotificationRuntime.Empty,
             GenesisUnavailableNetworkSettingsController.Instance, ownsGuiNextState: false);
         var lifetime = await surface.OpenAsync(123, model, CancellationToken.None);
         if (lifetime is not null) await lifetime.DisposeAsync();
@@ -109,7 +109,7 @@ public sealed class GenesisGuiNextPublicChannelStartupTests
         var surface = new SystemGenesisInteractiveMainWindowSurfaceTarget(new Surface(), new Bridge(_ => { }, false),
             EmptyGenesisChannelCatalog.Instance, TimeSpan.FromDays(1),
             _ => NoopLifetime.Instance, _ => fixture.State,
-            static (_, _) => GenesisChannelNotificationRuntime.Empty, _ => null,
+            static (_, _) => GenesisChannelNotificationRuntime.Empty,
             GenesisUnavailableNetworkSettingsController.Instance);
         var lifetime = await surface.OpenAsync(42, model, timeout.Token);
         Assert.NotNull(lifetime);

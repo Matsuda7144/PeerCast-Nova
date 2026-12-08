@@ -99,8 +99,6 @@ internal sealed partial class GenesisGuiNextAppShellBridge
     private sealed partial class AppShellState
     {
         private nint _mainBrush, _sidebarBrush, _topBrush, _inputBrush, _listBrush, _headerBrush, _listHeader;
-        private readonly bool _modernAppearance;
-        internal bool IsModern => _modernAppearance;
         internal nint ListWindow => _listView;
         internal nint ListHeaderWindow => _listHeader;
         internal nint MainBrush => _mainBrush;
@@ -129,12 +127,12 @@ internal sealed partial class GenesisGuiNextAppShellBridge
 
         private void RefreshScrollBarThemes()
         {
-            if (!IsModern || Volatile.Read(ref _detached) != 0 || _refreshingScrollBarThemes) return;
+            if (Volatile.Read(ref _detached) != 0 || _refreshingScrollBarThemes) return;
             _refreshingScrollBarThemes = true;
             try
             {
                 if (_listView != 0 && IsWindow(_listView))
-                    ApplyListViewColors(_listView, modernAppearance: true);
+                    ApplyListViewColors(_listView);
                 if (_listHeader != 0 && IsWindow(_listHeader))
                     _ = SetWindowTheme(_listHeader, GenesisWin32ScrollBarTheme.DisabledThemeValue, GenesisWin32ScrollBarTheme.DisabledThemeValue);
                 foreach (var control in DarkScrollBarControls)
@@ -155,7 +153,6 @@ internal sealed partial class GenesisGuiNextAppShellBridge
 
         internal void AttachVisuals()
         {
-            if (!IsModern) return;
             _mainBrush = CreateSolidBrush(GenesisGuiNextDesign.Background);
             _sidebarBrush = CreateSolidBrush(GenesisGuiNextDesign.Sidebar);
             _topBrush = CreateSolidBrush(GenesisGuiNextDesign.Panel);
@@ -170,12 +167,12 @@ internal sealed partial class GenesisGuiNextAppShellBridge
                 _ = SetWindowTheme(_listHeader, " ", " ");
                 _ = SetWindowSubclass(_listHeader, VisualProcedure, VisualSubclassId, (nuint)_owner);
             }
-            _windowChrome = GenesisGuiNextWindowChrome.TryCreate(_owner, IsModern);
+            _windowChrome = GenesisGuiNextWindowChrome.TryCreate(_owner);
         }
 
         internal void DetachVisuals()
         {
-            if (!IsModern || Interlocked.Exchange(ref _visualsDetached, 1) != 0) return;
+            if (Interlocked.Exchange(ref _visualsDetached, 1) != 0) return;
             HideHoverTooltip();
             _windowChrome?.Dispose(); _windowChrome = null;
             if (_listHeader != 0 && IsWindow(_listHeader)) _ = RemoveWindowSubclass(_listHeader, VisualProcedure, VisualSubclassId);
@@ -204,7 +201,7 @@ internal sealed partial class GenesisGuiNextAppShellBridge
 
         private void UpdateVisualDpi(uint dpi)
         {
-            if (!IsModern || _visualDpi == dpi) return;
+            if (_visualDpi == dpi) return;
             HideHoverTooltip();
             var font = GenesisUiFontLease.TryCreate(new SystemUiFontNativeApi(), dpi, GenesisGuiNextDesign.BodyFontHeight);
             if (font is not null)
@@ -238,7 +235,6 @@ internal sealed partial class GenesisGuiNextAppShellBridge
 
         internal bool PaintPaneBackground(nint pane, nint dc)
         {
-            if (!IsModern) return false;
             if (_settings.PaintBackground(pane, dc)) return true;
             if (_publishing.PaintPanel(pane, dc)) return true;
             if (PaintRecordingPanel(pane, dc)) return true;
@@ -339,7 +335,7 @@ internal sealed partial class GenesisGuiNextAppShellBridge
         internal bool DrawListHeader(nint pointer, out nint result)
         {
             result = 0;
-            if (!IsModern || pointer == 0 || Volatile.Read(ref _detached) != 0) return false;
+            if (pointer == 0 || Volatile.Read(ref _detached) != 0) return false;
             var notification = Marshal.PtrToStructure<Win32NotifyHeader>(pointer);
             var header = SendMessageW(_listView, 0x101F, 0, 0);
             if (notification.WindowFrom != header || notification.Code != NotifyCustomDraw) return false;

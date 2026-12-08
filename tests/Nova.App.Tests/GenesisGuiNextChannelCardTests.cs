@@ -3,29 +3,27 @@ namespace PeerCast.Nova.App.Tests;
 public sealed class GenesisGuiNextChannelCardTests
 {
     [Fact]
-    public void OnlyModernChannelPlayingAndLogDetailsUseTheCard()
+    public void OnlyChannelPlayingAndLogDetailsUseTheCard()
     {
         foreach (var tab in Enum.GetValues<GenesisGuiNextTab>())
         {
-            Assert.False(GenesisGuiNextChannelCardLayout.Applies(false, tab));
             Assert.Equal(tab is GenesisGuiNextTab.Channels or GenesisGuiNextTab.New or GenesisGuiNextTab.Favorites or
                 GenesisGuiNextTab.Ng or GenesisGuiNextTab.Playing or GenesisGuiNextTab.Logs,
-                GenesisGuiNextChannelCardLayout.Applies(true, tab));
+                GenesisGuiNextChannelCardLayout.Applies(tab));
             Assert.Equal(tab is GenesisGuiNextTab.Channels or GenesisGuiNextTab.New or GenesisGuiNextTab.Favorites or GenesisGuiNextTab.Ng,
                 GenesisGuiNextChannelCardLayout.StylesSidebarPlayback(tab));
         }
     }
 
     [Fact]
-    public void ListFrameIsSharedOnlyByTheModernChannelRecordingAndLogPages()
+    public void ListFrameIsSharedOnlyByTheChannelRecordingAndLogPages()
     {
         foreach (var tab in Enum.GetValues<GenesisGuiNextTab>())
         {
-            Assert.False(GenesisGuiNextChannelListStyle.FrameApplies(false, tab));
             Assert.Equal(tab is GenesisGuiNextTab.Channels or GenesisGuiNextTab.New or GenesisGuiNextTab.Favorites or
                 GenesisGuiNextTab.Ng or GenesisGuiNextTab.Filters or
                 GenesisGuiNextTab.Playing or GenesisGuiNextTab.Recording or GenesisGuiNextTab.Logs,
-                GenesisGuiNextChannelListStyle.FrameApplies(true, tab));
+                GenesisGuiNextChannelListStyle.FrameApplies(tab));
         }
     }
 
@@ -122,11 +120,10 @@ public sealed class GenesisGuiNextChannelCardTests
         }
         foreach (var tab in Enum.GetValues<GenesisGuiNextTab>())
         {
-            Assert.False(GenesisGuiNextChannelListStyle.Applies(false, tab));
             Assert.Equal(tab is GenesisGuiNextTab.Channels or GenesisGuiNextTab.New or GenesisGuiNextTab.Favorites or
                 GenesisGuiNextTab.Ng or GenesisGuiNextTab.Filters or
                 GenesisGuiNextTab.Playing or GenesisGuiNextTab.Recording or GenesisGuiNextTab.Logs,
-                GenesisGuiNextChannelListStyle.Applies(true, tab));
+                GenesisGuiNextChannelListStyle.Applies(tab));
         }
     }
 
@@ -149,24 +146,23 @@ public sealed class GenesisGuiNextChannelCardTests
     }
 
     [Fact]
-    public void ModernHidesIdleRelayButKeepsStopAndFailureEvidenceAcrossChannelAndRecordingTabs()
+    public void RelayControlsHideIdleRelayButKeepStopAndFailureEvidenceAcrossChannelAndRecordingTabs()
     {
         foreach (var tab in new[] { GenesisGuiNextTab.Channels, GenesisGuiNextTab.New, GenesisGuiNextTab.Favorites,
             GenesisGuiNextTab.Playing, GenesisGuiNextTab.Recording, GenesisGuiNextTab.Logs })
         {
-            Assert.Equal(new(false, false, false), GenesisGuiNextRelayControlsPresentation.Resolve(true, tab, new(), false));
-            Assert.Equal(new(true, true, true), GenesisGuiNextRelayControlsPresentation.Resolve(false, tab, new(), false));
+            Assert.Equal(new(false, false, false), GenesisGuiNextRelayControlsPresentation.Resolve(tab, new(), false));
             foreach (var state in Enum.GetValues<GenesisRelayActivationState>())
             {
                 var owned = new GenesisRelayActivationSnapshot(State: state, CleanupConfirmed: false);
-                Assert.Equal(new(false, true, true), GenesisGuiNextRelayControlsPresentation.Resolve(true, tab, owned, true));
+                Assert.Equal(new(false, true, true), GenesisGuiNextRelayControlsPresentation.Resolve(tab, owned, true));
             }
-            Assert.Equal(new(false, false, true), GenesisGuiNextRelayControlsPresentation.Resolve(true, tab,
+            Assert.Equal(new(false, false, true), GenesisGuiNextRelayControlsPresentation.Resolve(tab,
                 new(State: GenesisRelayActivationState.Failed, Error: GenesisRelayActivationError.ShutdownFailed, CleanupConfirmed: false), false));
-            Assert.True(GenesisGuiNextRelayControlsPresentation.Resolve(true, tab,
+            Assert.True(GenesisGuiNextRelayControlsPresentation.Resolve(tab,
                 new(Error: GenesisRelayActivationError.BindFailed), false).Status);
         }
-        Assert.Equal(new(false, false, false), GenesisGuiNextRelayControlsPresentation.Resolve(false, GenesisGuiNextTab.Publishing, new(), true));
+        Assert.Equal(new(false, false, false), GenesisGuiNextRelayControlsPresentation.Resolve(GenesisGuiNextTab.Publishing, new(), true));
     }
 
     [Fact]

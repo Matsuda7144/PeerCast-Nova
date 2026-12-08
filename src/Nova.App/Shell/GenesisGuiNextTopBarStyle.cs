@@ -16,7 +16,7 @@ internal sealed partial class GenesisGuiNextAppShellBridge
         private readonly GenesisGuiNextTrafficSampler _trafficSampler = new(TimeProvider.System);
         internal void RefreshTopStatus()
         {
-            if (!IsModern || Volatile.Read(ref _detached) != 0) return;
+            if (Volatile.Read(ref _detached) != 0) return;
             // Existing GUI-thread refreshes are serialized; identical captures do not repaint.
             NovaApplicationNetworkSnapshot? network = null;
             try { network = _viewModel.NetworkSettingsAdapter?.ReadSnapshot(); }
@@ -39,12 +39,12 @@ internal sealed partial class GenesisGuiNextAppShellBridge
         private nint TopStatusWindow => _statusLabel;
         private nint[] TopVisualControls => [TopStatusWindow, _searchBox.LabelWindow, _searchBox.EditWindow, _searchBox.FilterWindow];
         internal bool IsTopFilter(nint window) => window == _searchBox.FilterWindow;
-        internal bool IsTopInput(nint window) => IsModern && Volatile.Read(ref _detached) == 0 &&
+        internal bool IsTopInput(nint window) => Volatile.Read(ref _detached) == 0 &&
             (window == _searchBox.EditWindow || IsTopFilter(window) || window == _relayTree.ChannelsComboWindow && window != 0);
 
         internal bool PaintTopStatus(nint control, uint message)
         {
-            if (!IsModern || Volatile.Read(ref _detached) != 0 ||
+            if (Volatile.Read(ref _detached) != 0 ||
                 (control != TopStatusWindow && control != _searchBox.LabelWindow)) return false;
             if (message == 0x0014) return true;
             if (message != WindowMessagePaint) return false;
@@ -103,7 +103,7 @@ internal sealed partial class GenesisGuiNextAppShellBridge
 
         internal bool HandleTopStatusClick(nint control, nint lParam)
         {
-            if (!IsModern || Volatile.Read(ref _detached) != 0 || control != TopStatusWindow ||
+            if (Volatile.Read(ref _detached) != 0 || control != TopStatusWindow ||
                 !GetClientRect(control, out var bounds))
             {
                 return false;

@@ -243,7 +243,7 @@ internal sealed partial class GenesisGuiNextAppShellBridge
                     return;
                 }
 
-                var background = IsModern ? GenesisGuiNextDesign.Background : (uint)BackgroundColor;
+                const uint background = GenesisGuiNextDesign.Background;
                 var bgBrush = CreateSolidBrush(background);
                 if (bgBrush != 0)
                 {
@@ -262,9 +262,9 @@ internal sealed partial class GenesisGuiNextAppShellBridge
                     Right = gripLeft + gripWidth,
                     Bottom = gripTop + gripHeight,
                 };
-                var gripColor = _splitterDragging || _splitterHover
-                    ? (IsModern ? GenesisGuiNextDesign.Accent : 0x00A0A0A0u)
-                    : (IsModern ? GenesisGuiNextDesign.Border : 0x00505050u);
+                var gripColor = (uint)(_splitterDragging || _splitterHover
+                    ? GenesisGuiNextDesign.Accent
+                    : GenesisGuiNextDesign.Border);
                 var gripBrush = CreateSolidBrush(gripColor);
                 if (gripBrush != 0)
                 {
@@ -284,11 +284,8 @@ internal sealed partial class GenesisGuiNextAppShellBridge
             var footer = SystemGenesisMainWindowInteractionBridgeFactory.GetStatusWindow(GetParent(_listView));
             var top = LogicalWidth(client.Bottom) - 28;
             var width = LogicalWidth(client.Right) - GenesisMainWindowLayout.ContentLeft - 12;
-            // These control the optional internal playback window, not external-player playback.
-            // Keep the existing bridge available, but do not reserve footer space in Modern.
-            var showModes = !IsModern;
             if (!GenesisPlaybackModeButtonBridge.TryResize(_owner, footer,
-                GenesisMainWindowLayout.ContentLeft, top, width, 24, _layoutDpi, showModes))
+                GenesisMainWindowLayout.ContentLeft, top, width, 24, _layoutDpi, showButtons: false))
                 _ = MoveWindow(footer, Scale(GenesisMainWindowLayout.ContentLeft), Scale(top), Scale(width), Scale(24), true);
         }
 
@@ -301,7 +298,7 @@ internal sealed partial class GenesisGuiNextAppShellBridge
             if (!GenesisMainWindowLayout.TryResolve(client.Right, client.Bottom, dpi,
                 out var sidebar, out var status, out var list, out var details, _detailsHeight) ||
                 !TryResolveControlLayout(status.Width, out var statusWidth, out var searchLeft,
-                    out var searchWidth, out var refreshLeft, out var favoriteLeft, IsModern) ||
+                    out var searchWidth, out var refreshLeft, out var favoriteLeft) ||
                 !TryResolvePlaybackButtonLayout(sidebar.Width, sidebar.Height, out var playLeft,
                     out var stopLeft, out var playbackTop, out var playbackWidth, out var playbackHeight)) return;
             LayoutInProgress = true;
@@ -334,17 +331,17 @@ internal sealed partial class GenesisGuiNextAppShellBridge
                     Pane(_settings.PaneWindow, new(list.Left, list.Top, list.Right, details.Bottom));
                     _settings.Place(list.Width, details.Bottom - list.Top);
                 }
-                var entries = GenesisGuiNextNavigationPresentation.NavigationEntriesFor(IsModern);
+                var entries = GenesisGuiNextNavigationPresentation.Entries;
                 for (var i = 0; i < _navigationButtons.Length; i++)
-                    Place(_navigationButtons[i], 0, NavigationItemTop + GenesisGuiNextNavigationPresentation.Row(entries[i].TabIndex, IsModern) * GenesisGuiNextNavigationPresentation.RowHeight(IsModern),
-                        sidebar.Width, GenesisGuiNextNavigationPresentation.RowHeight(IsModern) - 2);
+                    Place(_navigationButtons[i], 0, NavigationItemTop + GenesisGuiNextNavigationPresentation.Row(entries[i].TabIndex) * GenesisGuiNextNavigationPresentation.RowHeight,
+                        sidebar.Width, GenesisGuiNextNavigationPresentation.RowHeight - 2);
                 Place(_playButton, playLeft, playbackTop, playbackWidth, playbackHeight);
                 Place(_stopButton, stopLeft, playbackTop, playbackWidth, playbackHeight);
                 Place(_statusLabel, 8, 0, statusWidth, status.Height);
                 _searchBox.ApplyLayout(searchLeft, searchWidth, status.Height, dpi);
-                var topControlHeight = IsModern ? GenesisGuiNextTopBarLayout.Height : status.Height - 4;
+                const int topControlHeight = GenesisGuiNextTopBarLayout.Height;
                 Place(_refreshButton, refreshLeft, 2, RefreshButtonWidth, topControlHeight);
-                Place(_favoriteButton, favoriteLeft, 2, IsModern ? GenesisGuiNextTopBarLayout.FavoriteWidth : FavoriteButtonWidth, topControlHeight);
+                Place(_favoriteButton, favoriteLeft, 2, GenesisGuiNextTopBarLayout.FavoriteWidth, topControlHeight);
 
                 var actions = ResolveDetailsActions(details.Width);
                 _detailsTextWidth = actions.TextWidth;
