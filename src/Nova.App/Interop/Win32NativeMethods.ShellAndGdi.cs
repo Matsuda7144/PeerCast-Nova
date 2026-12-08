@@ -244,6 +244,14 @@ internal static partial class Win32NativeMethods
     [return: MarshalAs(UnmanagedType.Bool)]
     internal static extern bool Shell_NotifyIconW(uint message, ref Win32NotifyIconData data);
 
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    internal static extern uint ExtractIconExW(
+        string file,
+        int iconIndex,
+        out nint largeIcon,
+        out nint smallIcon,
+        uint iconCount);
+
     [DllImport("shell32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
     internal static extern nint SHBrowseForFolderW(ref Win32BrowseInfo info);
 

@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- **タスクトレイ収納時および Windows 通知に PeerCast Nova のアプリアイコンを表示するよう修正**:
+  - タスクトレイ常駐・最小化トレイ収納（`GenesisSystemTrayBridge`）およびチャンネル開始の Windows 通知（`SystemGenesisChannelNotificationPresenter`）において、Windows 標準の汎用アイコン（`IDI_APPLICATION`）ではなく `Nova.App` に埋め込まれたアプリアイコン（`Nova.ico`）を抽出・表示するようにしました。
+
 ## [0.5.1] - 2026-12-08
 
 - **配信タブに配信プリセット機能を追加**:
