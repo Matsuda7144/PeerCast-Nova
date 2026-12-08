@@ -81,6 +81,7 @@ public sealed class GenesisGuiNextPublishingStyleTests
                             cards[i].Top < cards[j].Bottom && cards[j].Top < cards[i].Bottom);
                 Assert.True(layout.ServerCopy.Width >= 64 && layout.Reveal.Width >= 56);
                 Assert.True(layout.Key.Width > 0 && layout.Instructions.Height >= 20);
+                Assert.True(layout.BasicTitle.Right < layout.BasicPreset.Left);
                 Assert.True(layout.OptionsTitle.Right < layout.AdvancedToggle.Left);
             }
         }

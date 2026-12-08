@@ -91,6 +91,7 @@ internal sealed partial class GenesisGuiNextAppShellBridge
     internal const int AdvancedInputId = 1254;
     internal const int AdvancedFillNatId = 1265;
     internal const int AdvancedPickYpId = 1266;
+    internal const int PublishingPresetId = 1267;
     internal const uint PublishingExternalProbeCompleted = 0x8733;
 
     internal static bool TryMovePublishingInlineTab(nint owner, nint focus, bool reverse) =>
