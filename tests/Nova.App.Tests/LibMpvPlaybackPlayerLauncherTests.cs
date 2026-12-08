@@ -1454,4 +1454,130 @@ public sealed class LibMpvPlaybackPlayerLauncherTests
         Assert.True(toggledOn.Left < currentOuter.Left);
         Assert.Equal(960 + 344 + 16, toggledOn.Right - toggledOn.Left);
     }
+
+    [Fact]
+    public void MiniPlayerWindowStatePersistsClampsComputesBoundsAndDefaultsForLegacyJson()
+    {
+        var tempDir = Directory.CreateTempSubdirectory("nova-miniplayer-");
+        try
+        {
+            var path = Path.Combine(tempDir.FullName, "embedded-player-window.json");
+            var store = new LibMpvPlaybackWindowStateStore(path);
+            store.Update(new LibMpvPlaybackWindowState(
+                MiniPlayerLeft: 1400,
+                MiniPlayerTop: 720,
+                MiniPlayerWidth: 480,
+                MiniPlayerHeight: 270));
+
+            var reloaded = new LibMpvPlaybackWindowStateStore(path);
+            Assert.Equal(1400, reloaded.Current.MiniPlayerLeft);
+            Assert.Equal(720, reloaded.Current.MiniPlayerTop);
+            Assert.Equal(480, reloaded.Current.MiniPlayerWidth);
+            Assert.Equal(270, reloaded.Current.MiniPlayerHeight);
+
+            // 範囲外のサイズは最小・最大値へクランプされる。
+            store.Update(s => s with { MiniPlayerWidth = 100, MiniPlayerHeight = 50 });
+            Assert.Equal(LibMpvPlaybackWindowState.MinMiniPlayerWidth, store.Current.MiniPlayerWidth);
+            Assert.Equal(LibMpvPlaybackWindowState.MinMiniPlayerHeight, store.Current.MiniPlayerHeight);
+            store.Update(s => s with { MiniPlayerWidth = 4000, MiniPlayerHeight = 2000 });
+            Assert.Equal(LibMpvPlaybackWindowState.MaxMiniPlayerWidth, store.Current.MiniPlayerWidth);
+            Assert.Equal(LibMpvPlaybackWindowState.MaxMiniPlayerHeight, store.Current.MiniPlayerHeight);
+
+            // Equals / GetHashCode がミニプレイヤー設定の差異を検出する。
+            var stateA = LibMpvPlaybackWindowState.Default with { MiniPlayerLeft = 100, MiniPlayerTop = 200, MiniPlayerWidth = 400, MiniPlayerHeight = 225 };
+            var stateB = LibMpvPlaybackWindowState.Default with { MiniPlayerLeft = 150, MiniPlayerTop = 200, MiniPlayerWidth = 400, MiniPlayerHeight = 225 };
+            var stateC = LibMpvPlaybackWindowState.Default with { MiniPlayerLeft = 100, MiniPlayerTop = 200, MiniPlayerWidth = 480, MiniPlayerHeight = 270 };
+            Assert.NotEqual(stateA, stateB);
+            Assert.NotEqual(stateA, stateC);
+            Assert.NotEqual(stateA.GetHashCode(), stateB.GetHashCode());
+
+            // 既存 JSON に新フィールドがない場合は既定サイズ（400×225 / 位置未指定）になる。
+            File.WriteAllText(path, """{"VideoWidth":960,"VideoHeight":540}""");
+            var legacyReloaded = new LibMpvPlaybackWindowStateStore(path);
+            Assert.Null(legacyReloaded.Current.MiniPlayerLeft);
+            Assert.Null(legacyReloaded.Current.MiniPlayerTop);
+            Assert.Equal(LibMpvPlaybackWindowState.DefaultMiniPlayerWidth, legacyReloaded.Current.MiniPlayerWidth);
+            Assert.Equal(LibMpvPlaybackWindowState.DefaultMiniPlayerHeight, legacyReloaded.Current.MiniPlayerHeight);
+
+            // 初回（位置未保存）は作業領域の右下隅へ配置される。
+            var defaultBounds = LibMpvPlaybackWindowState.ComputeMiniPlayerBounds(
+                savedLeft: null,
+                savedTop: null,
+                savedWidth: 400,
+                savedHeight: 225,
+                workLeft: 0,
+                workTop: 0,
+                workRight: 1920,
+                workBottom: 1040);
+            Assert.Equal((1920 - 400 - LibMpvPlaybackWindowState.MiniPlayerEdgeMargin, 1040 - 225 - LibMpvPlaybackWindowState.MiniPlayerEdgeMargin, 400, 225), defaultBounds);
+
+            // 作業領域内の保存位置はそのまま復元され、はみ出しはクランプされる。
+            var restoredBounds = LibMpvPlaybackWindowState.ComputeMiniPlayerBounds(
+                savedLeft: 1600,
+                savedTop: 900,
+                savedWidth: 400,
+                savedHeight: 225,
+                workLeft: 0,
+                workTop: 0,
+                workRight: 1920,
+                workBottom: 1040);
+            Assert.Equal((1520, 815, 400, 225), restoredBounds);
+
+            // 完全に画面外の保存位置は既定の右下隅へフォールバックする。
+            var offscreenFallback = LibMpvPlaybackWindowState.ComputeMiniPlayerBounds(
+                savedLeft: 4000,
+                savedTop: 3000,
+                savedWidth: 400,
+                savedHeight: 225,
+                workLeft: 0,
+                workTop: 0,
+                workRight: 1920,
+                workBottom: 1040);
+            Assert.Equal(defaultBounds, offscreenFallback);
+
+            // マルチモニタ環境で他モニタ上に可視な保存位置はそのまま維持される。
+            var multiMonitor = LibMpvPlaybackWindowState.ComputeMiniPlayerBounds(
+                savedLeft: 2100,
+                savedTop: 120,
+                savedWidth: 480,
+                savedHeight: 270,
+                workLeft: 0,
+                workTop: 0,
+                workRight: 1920,
+                workBottom: 1040,
+                savedPositionVisibleOnAnyMonitor: true);
+            Assert.Equal((2100, 120, 480, 270), multiMonitor);
+        }
+        finally
+        {
+            tempDir.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public void MiniPlayerLayoutUsesFullVideoAreaAndExposesMouseGestureAction()
+    {
+        var miniLayout = LibMpvPlaybackWindowHost.ComputeClientLayout(
+            clientWidth: 400,
+            clientHeight: 225,
+            hasBbs: true,
+            bbsSidePanelActive: false,
+            preferredSidePanelWidth: 340,
+            isTimeshift: true,
+            fullscreen: false,
+            miniPlayer: true);
+
+        Assert.Equal(0, miniLayout.VideoRect.Left);
+        Assert.Equal(0, miniLayout.VideoRect.Top);
+        Assert.Equal(400, miniLayout.VideoRect.Right);
+        Assert.Equal(225, miniLayout.VideoRect.Bottom);
+        Assert.Equal(0, miniLayout.BbsSidePanelRect.Right);
+        Assert.Equal(0, miniLayout.BbsThreadBarRect.Bottom);
+        Assert.Equal(0, miniLayout.TimeshiftBarRect.Bottom);
+        Assert.Equal(225, miniLayout.StatusBarTop);
+        Assert.True(LibMpvPlaybackWindowHost.IsClientPointInVideoAreaRect(miniLayout, 200, 220));
+
+        Assert.Contains(LibMpvMouseGestureAction.ToggleMiniPlayer, LibMpvMouseGestureCatalog.MiddleClickOptions);
+        Assert.Equal("ミニプレイヤー切替", LibMpvMouseGestureCatalog.GetActionLabel(LibMpvMouseGestureAction.ToggleMiniPlayer));
+    }
 }

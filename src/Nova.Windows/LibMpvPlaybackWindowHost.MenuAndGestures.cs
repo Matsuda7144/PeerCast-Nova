@@ -115,6 +115,7 @@ internal sealed partial class LibMpvPlaybackWindowHost
             _ = AppendMenuW(menu, MenuFlagSeparator, 0, string.Empty);
             _ = AppendMenuW(menu, MenuFlagString | (_alwaysOnTop ? MenuFlagChecked : 0), MenuCmdToggleAlwaysOnTop, "最前面に固定 (T)");
             _ = AppendMenuW(menu, MenuFlagString | (_borderless ? MenuFlagChecked : 0), MenuCmdToggleBorderless, "枠なし表示 (B)");
+            _ = AppendMenuW(menu, MenuFlagString | (_miniPlayer ? MenuFlagChecked : 0), MenuCmdToggleMiniPlayer, "ミニプレイヤー (P)");
             _ = AppendMenuW(menu, MenuFlagString | (_fullscreen ? MenuFlagChecked : 0), MenuCmdToggleFullscreen, "フルスクリーン (F)");
             if (HasBbs)
             {
@@ -432,6 +433,9 @@ internal sealed partial class LibMpvPlaybackWindowHost
                 case MenuCmdToggleBorderless:
                     ToggleBorderless(window);
                     break;
+                case MenuCmdToggleMiniPlayer:
+                    ToggleMiniPlayer(window);
+                    break;
                 case MenuCmdToggleFullscreen:
                     ToggleFullscreen(window);
                     break;
@@ -608,6 +612,10 @@ internal sealed partial class LibMpvPlaybackWindowHost
                 OsdMessageRequested?.Invoke(_borderless ? "枠なし表示: ON" : "枠なし表示: OFF", 1200);
                 break;
 
+            case LibMpvMouseGestureAction.ToggleMiniPlayer:
+                ToggleMiniPlayer(window);
+                break;
+
             case LibMpvMouseGestureAction.ToggleAlwaysOnTop:
                 ToggleAlwaysOnTop(window);
                 OsdMessageRequested?.Invoke(_alwaysOnTop ? "最前面に固定: ON" : "最前面に固定: OFF", 1200);
@@ -687,7 +695,7 @@ internal sealed partial class LibMpvPlaybackWindowHost
 
     private void TryApplyInitialAutoScale(nint window)
     {
-        if (!_autoResizeTo100PercentOnStart || _appliedInitialAutoResize || _userResized || _fullscreen || _borderlessMaximized)
+        if (!_autoResizeTo100PercentOnStart || _appliedInitialAutoResize || _userResized || _fullscreen || _miniPlayer || _borderlessMaximized)
         {
             return;
         }

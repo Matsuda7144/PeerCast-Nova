@@ -20,7 +20,11 @@ internal sealed record LibMpvPlaybackWindowState(
     LibMpvLoudnessNormalizationMode LoudnessNormalization = LibMpvLoudnessNormalizationMode.Off,
     Dictionary<string, int>? ChannelVolumes = null,
     bool BbsSidePanelEnabled = false,
-    int BbsSidePanelWidth = LibMpvPlaybackWindowState.DefaultBbsSidePanelWidth)
+    int BbsSidePanelWidth = LibMpvPlaybackWindowState.DefaultBbsSidePanelWidth,
+    int? MiniPlayerLeft = null,
+    int? MiniPlayerTop = null,
+    int MiniPlayerWidth = LibMpvPlaybackWindowState.DefaultMiniPlayerWidth,
+    int MiniPlayerHeight = LibMpvPlaybackWindowState.DefaultMiniPlayerHeight)
 {
     public const int MinVideoWidth = 160;
     public const int MinVideoHeight = 90;
@@ -32,6 +36,13 @@ internal sealed record LibMpvPlaybackWindowState(
     public const int MinBbsSidePanelWidth = 240;
     public const int MaxBbsSidePanelWidth = 640;
     public const int DefaultBbsSidePanelWidth = 340;
+    public const int MinMiniPlayerWidth = 240;
+    public const int MinMiniPlayerHeight = 135;
+    public const int MaxMiniPlayerWidth = 1280;
+    public const int MaxMiniPlayerHeight = 720;
+    public const int DefaultMiniPlayerWidth = 400;
+    public const int DefaultMiniPlayerHeight = 225;
+    public const int MiniPlayerEdgeMargin = 16;
 
     public static int[] ScalePresets { get; } = [25, 50, 75, 100, 125, 150, 200];
 
@@ -207,6 +218,8 @@ internal sealed record LibMpvPlaybackWindowState(
             : LibMpvLoudnessNormalizationMode.Off,
         ChannelVolumes = NormalizeChannelVolumes(ChannelVolumes),
         BbsSidePanelWidth = Math.Clamp(BbsSidePanelWidth, MinBbsSidePanelWidth, MaxBbsSidePanelWidth),
+        MiniPlayerWidth = Math.Clamp(MiniPlayerWidth, MinMiniPlayerWidth, MaxMiniPlayerWidth),
+        MiniPlayerHeight = Math.Clamp(MiniPlayerHeight, MinMiniPlayerHeight, MaxMiniPlayerHeight),
     };
 
     public bool Equals(LibMpvPlaybackWindowState? other)
@@ -240,7 +253,11 @@ internal sealed record LibMpvPlaybackWindowState(
                LoudnessNormalization == other.LoudnessNormalization &&
                AreChannelVolumesEqual(ChannelVolumes, other.ChannelVolumes) &&
                BbsSidePanelEnabled == other.BbsSidePanelEnabled &&
-               BbsSidePanelWidth == other.BbsSidePanelWidth;
+               BbsSidePanelWidth == other.BbsSidePanelWidth &&
+               MiniPlayerLeft == other.MiniPlayerLeft &&
+               MiniPlayerTop == other.MiniPlayerTop &&
+               MiniPlayerWidth == other.MiniPlayerWidth &&
+               MiniPlayerHeight == other.MiniPlayerHeight;
     }
 
     public override int GetHashCode()
@@ -264,6 +281,10 @@ internal sealed record LibMpvPlaybackWindowState(
         hash.Add(LoudnessNormalization);
         hash.Add(BbsSidePanelEnabled);
         hash.Add(BbsSidePanelWidth);
+        hash.Add(MiniPlayerLeft);
+        hash.Add(MiniPlayerTop);
+        hash.Add(MiniPlayerWidth);
+        hash.Add(MiniPlayerHeight);
         if (MouseGestureBindings is not null)
         {
             foreach (var pair in MouseGestureBindings.OrderBy(static entry => entry.Key, StringComparer.Ordinal))
@@ -403,5 +424,41 @@ internal sealed record LibMpvPlaybackWindowState(
         }
 
         return (snappedLeft, snappedTop);
+    }
+
+    public static (int Left, int Top, int Width, int Height) ComputeMiniPlayerBounds(
+        int? savedLeft,
+        int? savedTop,
+        int savedWidth,
+        int savedHeight,
+        int workLeft,
+        int workTop,
+        int workRight,
+        int workBottom,
+        bool savedPositionVisibleOnAnyMonitor = false)
+    {
+        var workWidth = Math.Max(MinMiniPlayerWidth, workRight - workLeft);
+        var workHeight = Math.Max(MinMiniPlayerHeight, workBottom - workTop);
+        var width = Math.Min(workWidth, Math.Clamp(savedWidth > 0 ? savedWidth : DefaultMiniPlayerWidth, MinMiniPlayerWidth, MaxMiniPlayerWidth));
+        var height = Math.Min(workHeight, Math.Clamp(savedHeight > 0 ? savedHeight : DefaultMiniPlayerHeight, MinMiniPlayerHeight, MaxMiniPlayerHeight));
+
+        if (savedLeft is { } left && savedTop is { } top)
+        {
+            if (savedPositionVisibleOnAnyMonitor)
+            {
+                return (left, top, width, height);
+            }
+
+            if (left + width > workLeft && left < workRight && top + height > workTop && top < workBottom)
+            {
+                var clampedLeft = Math.Clamp(left, workLeft, Math.Max(workLeft, workRight - width));
+                var clampedTop = Math.Clamp(top, workTop, Math.Max(workTop, workBottom - height));
+                return (clampedLeft, clampedTop, width, height);
+            }
+        }
+
+        var defaultLeft = Math.Max(workLeft, workRight - width - MiniPlayerEdgeMargin);
+        var defaultTop = Math.Max(workTop, workBottom - height - MiniPlayerEdgeMargin);
+        return (defaultLeft, defaultTop, width, height);
     }
 }

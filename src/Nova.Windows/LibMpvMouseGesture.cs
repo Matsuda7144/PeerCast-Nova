@@ -30,6 +30,7 @@ internal enum LibMpvMouseGestureAction
     Minimize = 13,
     Close = 14,
     FocusBbsInput = 15,
+    ToggleMiniPlayer = 16,
 }
 
 internal enum LibMpvRightWheelAction
@@ -81,6 +82,7 @@ internal static class LibMpvMouseGestureCatalog
         LibMpvMouseGestureAction.Scale100,
         LibMpvMouseGestureAction.ToggleFullscreen,
         LibMpvMouseGestureAction.ToggleBorderless,
+        LibMpvMouseGestureAction.ToggleMiniPlayer,
         LibMpvMouseGestureAction.ToggleAlwaysOnTop,
         LibMpvMouseGestureAction.FocusBbsInput,
         LibMpvMouseGestureAction.None,
@@ -225,6 +227,7 @@ internal static class LibMpvMouseGestureCatalog
         LibMpvMouseGestureAction.Reload => "再読込",
         LibMpvMouseGestureAction.ToggleFullscreen => "フルスクリーン切替",
         LibMpvMouseGestureAction.ToggleBorderless => "枠なし表示切替",
+        LibMpvMouseGestureAction.ToggleMiniPlayer => "ミニプレイヤー切替",
         LibMpvMouseGestureAction.ToggleAlwaysOnTop => "最前面に固定切替",
         LibMpvMouseGestureAction.Screenshot => "スナップショット保存",
         LibMpvMouseGestureAction.Scale100 => "倍率 100%",

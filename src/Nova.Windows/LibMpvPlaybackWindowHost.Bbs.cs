@@ -574,7 +574,7 @@ internal sealed partial class LibMpvPlaybackWindowHost
 
         if (window != 0 && IsWindow(window))
         {
-            if (!_fullscreen && !_borderlessMaximized && !IsZoomed(window) && GetWindowRect(window, out var currentOuter))
+            if (!_fullscreen && !_miniPlayer && !_borderlessMaximized && !IsZoomed(window) && GetWindowRect(window, out var currentOuter))
             {
                 var targetClientWidth = Math.Max(LibMpvPlaybackWindowState.MinVideoWidth, currentVideoWidth) + EffectiveSidePanelTotalWidth;
                 var targetClientHeight = Math.Max(LibMpvPlaybackWindowState.MinVideoHeight, currentVideoHeight) + BottomBarsHeight;
