@@ -5,12 +5,11 @@ namespace PeerCast.Nova.App.Tests;
 public sealed class GenesisGuiNextPublishingStyleTests
 {
     [Fact]
-    public void OnlyModernPublishingUsesThePanel()
+    public void OnlyPublishingUsesThePanel()
     {
         foreach (var tab in Enum.GetValues<GenesisGuiNextTab>())
         {
-            Assert.False(GenesisGuiNextPublishingModernLayout.Applies(false, tab));
-            Assert.Equal(tab == GenesisGuiNextTab.Publishing, GenesisGuiNextPublishingModernLayout.Applies(true, tab));
+            Assert.Equal(tab == GenesisGuiNextTab.Publishing, GenesisGuiNextPublishingModernLayout.Applies(tab));
         }
     }
 

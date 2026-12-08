@@ -60,9 +60,8 @@ public sealed class GenesisGuiNextWindowChromeTests
     }
 
     [Fact]
-    public void ClassicAndMissingWindowsNeverCreateChrome()
+    public void MissingWindowNeverCreatesChrome()
     {
-        Assert.Null(GenesisGuiNextWindowChrome.TryCreate((nint)123, false));
-        Assert.Null(GenesisGuiNextWindowChrome.TryCreate(0, true));
+        Assert.Null(GenesisGuiNextWindowChrome.TryCreate(0));
     }
 }

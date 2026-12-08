@@ -172,17 +172,13 @@ public sealed class GenesisRelayTreeTests
     private static ChannelId ChannelIdFromNumber(int value) => new(new Guid(value, 0, 0, new byte[8]));
 
     [Fact]
-    public void DedicatedModernPageKeepsClassicNavigationAndFitsMinimumContent()
+    public void DedicatedRelayTreePageKeepsNavigationAndFitsMinimumContent()
     {
-        Assert.True(GenesisGuiNextRelayTreeLayout.Applies(true, GenesisGuiNextTab.RelayTree));
-        Assert.False(GenesisGuiNextRelayTreeLayout.Applies(true, GenesisGuiNextTab.Channels));
-        Assert.False(GenesisGuiNextRelayTreeLayout.Applies(false, GenesisGuiNextTab.Channels));
-        Assert.False(GenesisGuiNextRelayTreeLayout.Applies(false, GenesisGuiNextTab.RelayTree));
-        Assert.False(GenesisGuiNextRelayTreeLayout.Applies(true, GenesisGuiNextTab.Publishing));
-        Assert.Equal(12, GenesisGuiNextNavigationPresentation.ItemsFor(false).Count);
-        Assert.DoesNotContain("リレーツリー", GenesisGuiNextNavigationPresentation.ItemsFor(false));
-        Assert.Equal("リレーツリー", GenesisGuiNextNavigationPresentation.ItemsFor(true)[6]);
-        Assert.Equal(6, GenesisGuiNextNavigationPresentation.Row(10, true));
+        Assert.True(GenesisGuiNextRelayTreeLayout.Applies(GenesisGuiNextTab.RelayTree));
+        Assert.False(GenesisGuiNextRelayTreeLayout.Applies(GenesisGuiNextTab.Channels));
+        Assert.False(GenesisGuiNextRelayTreeLayout.Applies(GenesisGuiNextTab.Publishing));
+        Assert.Equal("リレーツリー", GenesisGuiNextNavigationPresentation.Items[6]);
+        Assert.Equal(6, GenesisGuiNextNavigationPresentation.Row(10));
         Assert.True(GenesisGuiNextNavigationPresentation.TryResolveExistingView(10, out var tab));
         Assert.Equal(GenesisGuiNextTab.RelayTree, tab);
         var treeControl = GenesisGuiNextAppShellBridge.NavigationControlIdFor(10);

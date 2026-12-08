@@ -119,7 +119,7 @@ internal sealed partial class GenesisGuiNextAppShellBridge
                 selectedRow);
             var presentation = GenesisGuiNextFavoriteButtonPresentationResolver.Resolve(
                 _tabs,
-                renderedRow, IsModern);
+                renderedRow);
             var favoriteEnabled = presentation.IsEnabled && !_settings.IsOpen;
             using (var update = _favoriteUpdates.Begin(0, _ => { }))
             {
@@ -163,7 +163,7 @@ internal sealed partial class GenesisGuiNextAppShellBridge
                 control =>
                 {
                     if (!IsWindow(control)) return;
-                    if (control == _detailsPane && IsModern)
+                    if (control == _detailsPane)
                     {
                         _ = RedrawWindow(control, 0, 0, 0x0001 | 0x0004 | 0x0080);
                     }
@@ -172,7 +172,7 @@ internal sealed partial class GenesisGuiNextAppShellBridge
                         _ = InvalidateRect(control, 0, true);
                     }
                 });
-            var relayControls = GenesisGuiNextRelayControlsPresentation.Resolve(IsModern, _tabs.SelectedTab,
+            var relayControls = GenesisGuiNextRelayControlsPresentation.Resolve(_tabs.SelectedTab,
                 _viewModel.RelaySnapshot, _viewModel.RelayActivation?.CanStop == true);
             _ = PresentVisible(_relayStart, relayControls.Start ? ShowWindowShowNoActivate : ShowWindowHide);
             _ = PresentVisible(_relayStop, relayControls.Stop ? ShowWindowShowNoActivate : ShowWindowHide);
@@ -281,7 +281,7 @@ internal sealed partial class GenesisGuiNextAppShellBridge
                 hideRecordingActions || _allowAutomaticShown ? ShowWindowHide : ShowWindowShowNoActivate);
             _ = PresentVisible(
                 _detailsCopyButton,
-                hideRecordingActions || IsModern ? ShowWindowHide : ShowWindowShowNoActivate);
+                ShowWindowHide);
             _ = PresentVisible(
                 _detailsRecordingStatus,
                 !isLogPage && !isPublishingPage && !isFiltersPage && IsRecordingStatusVisible(isRulesPage) ? ShowWindowShowNoActivate : ShowWindowHide);
@@ -487,7 +487,7 @@ internal sealed partial class GenesisGuiNextAppShellBridge
                 PlaceChannelCard();
                 return;
             }
-            if (IsModern && GetClientRect(_detailsPane, out var resetClient))
+            if (GetClientRect(_detailsPane, out var resetClient))
             {
                 var actions = ResolveDetailsActions(LogicalWidth(resetClient.Right));
                 _ = PresentBounds(_detailsStopRecordingButton, actions.StopLeft, 8, DetailsStopRecordingButtonWidth, DetailsCopyButtonHeight, true);

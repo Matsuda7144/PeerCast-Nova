@@ -13,12 +13,12 @@ public sealed class GenesisChannelSearchBoxPlacementTests
             out var yellowPageFilterLeft));
 
         Assert.Equal(
-            totalWidth - GenesisChannelSearchBoxBridge.YellowPageFilterWidth,
+            totalWidth - GenesisGuiNextTopBarLayout.FilterWidth,
             yellowPageFilterLeft);
         Assert.Equal(
             yellowPageFilterLeft -
-                GenesisChannelSearchBoxBridge.YellowPageFilterGap -
-                52,
+                GenesisGuiNextTopBarLayout.FilterGap -
+                GenesisGuiNextTopBarLayout.SearchLabelWidth,
             editWidth);
         Assert.True(editWidth >= GenesisChannelSearchBoxBridge.MinimumSearchEditWidth);
     }
@@ -27,10 +27,10 @@ public sealed class GenesisChannelSearchBoxPlacementTests
     public void SearchControlsRejectWidthThatWouldCollapseSearchEdit()
     {
         var totalWidth =
-            52 +
+            GenesisGuiNextTopBarLayout.SearchLabelWidth +
             GenesisChannelSearchBoxBridge.MinimumSearchEditWidth +
-            GenesisChannelSearchBoxBridge.YellowPageFilterGap +
-            GenesisChannelSearchBoxBridge.YellowPageFilterWidth - 1;
+            GenesisGuiNextTopBarLayout.FilterGap +
+            GenesisGuiNextTopBarLayout.FilterWidth - 1;
 
         Assert.False(GenesisChannelSearchBoxBridge.TryResolveControlLayout(
             totalWidth,

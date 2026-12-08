@@ -265,19 +265,19 @@ internal sealed partial class GenesisGuiNextAppShellBridge : IAsyncDisposable
         return true;
     }
 
-    internal static void ApplyListViewColors(nint listView, bool modernAppearance = false)
+    internal static void ApplyListViewColors(nint listView)
     {
-        GenesisWin32ScrollBarTheme.ApplyListViewTheme(listView, modernAppearance);
+        GenesisWin32ScrollBarTheme.ApplyListViewTheme(listView);
         _ = SendMessageW(
             listView,
             ListViewMessageSetBackgroundColor,
             0,
-            (nint)(modernAppearance ? GenesisGuiNextDesign.List : BackgroundColor));
+            (nint)GenesisGuiNextDesign.List);
         _ = SendMessageW(
             listView,
             ListViewMessageSetTextBackgroundColor,
             0,
-            (nint)(modernAppearance ? GenesisGuiNextDesign.List : UnselectedColor));
+            (nint)GenesisGuiNextDesign.List);
         _ = SendMessageW(
             listView,
             ListViewMessageSetTextColor,
@@ -321,7 +321,7 @@ internal sealed partial class GenesisGuiNextAppShellBridge : IAsyncDisposable
                 out var searchLeft,
                 out var searchWidth,
                 out var refreshButtonLeft,
-                out var favoriteButtonLeft, viewModel.UsesModernAppearance))
+                out var favoriteButtonLeft))
         {
             return null;
         }
@@ -396,8 +396,8 @@ internal sealed partial class GenesisGuiNextAppShellBridge : IAsyncDisposable
             return null;
         }
 
-        var navigationEntries = GenesisGuiNextNavigationPresentation.NavigationEntriesFor(viewModel.UsesModernAppearance);
-        var navigationRowHeight = GenesisGuiNextNavigationPresentation.RowHeight(viewModel.UsesModernAppearance);
+        var navigationEntries = GenesisGuiNextNavigationPresentation.Entries;
+        const int navigationRowHeight = GenesisGuiNextNavigationPresentation.RowHeight;
         var navigationButtons = new nint[navigationEntries.Count];
         for (var index = 0; index < navigationButtons.Length; index++)
         {
@@ -411,7 +411,7 @@ internal sealed partial class GenesisGuiNextAppShellBridge : IAsyncDisposable
                     WindowStyleTabStop |
                     ButtonStyleOwnerDraw,
                 0,
-                NavigationItemTop + GenesisGuiNextNavigationPresentation.Row(entry.TabIndex, viewModel.UsesModernAppearance) * navigationRowHeight,
+                NavigationItemTop + GenesisGuiNextNavigationPresentation.Row(entry.TabIndex) * navigationRowHeight,
                 sidebarRectangle.Width,
                 navigationRowHeight - 2,
                 sidebar,
@@ -482,13 +482,12 @@ internal sealed partial class GenesisGuiNextAppShellBridge : IAsyncDisposable
                 searchLeft,
                 searchWidth,
                 statusRectangle.Height,
-                tabs, viewModel.UsesModernAppearance);
+                tabs);
         var favoriteButton = CreateWindowExW(
             0,
             "BUTTON",
             "Add Favorite",
-            WindowStyleChild | WindowStyleVisible | WindowStyleTabStop |
-                (viewModel.UsesModernAppearance ? ButtonStyleOwnerDraw : 0u),
+            WindowStyleChild | WindowStyleVisible | WindowStyleTabStop | ButtonStyleOwnerDraw,
             favoriteButtonLeft,
             2,
             FavoriteButtonWidth,
@@ -739,7 +738,7 @@ internal sealed partial class GenesisGuiNextAppShellBridge : IAsyncDisposable
 
         state.Attach();
         StatesByOwner[owner] = state;
-        if (viewModel.UsesModernAppearance) state.AttachVisuals();
+        state.AttachVisuals();
         state.ApplyClientLayout();
         state.SynchronizeNativeSelection();
         return new(
@@ -833,35 +832,9 @@ internal sealed partial class GenesisGuiNextAppShellBridge : IAsyncDisposable
         out int searchLeft,
         out int searchWidth,
         out int refreshButtonLeft,
-        out int favoriteButtonLeft,
-        bool modernAppearance = false)
-    {
-        if (modernAppearance)
-            return GenesisGuiNextTopBarLayout.TryResolve(totalWidth, out statusTextWidth, out searchLeft,
-                out searchWidth, out refreshButtonLeft, out favoriteButtonLeft);
-        const int statusTextLeft = 8;
-        const int statusSearchGap = 8;
-        favoriteButtonLeft = totalWidth - FavoriteButtonWidth;
-        statusTextWidth = MinimumStatusTextWidth;
-        searchLeft = statusTextLeft + statusTextWidth + statusSearchGap;
-        refreshButtonLeft = favoriteButtonLeft - FavoriteButtonGap - RefreshButtonWidth;
-        searchWidth = refreshButtonLeft - RefreshButtonGap - searchLeft;
-        if (totalWidth <= 0 ||
-            !GenesisChannelSearchBoxBridge.TryResolveControlLayout(
-                searchWidth,
-                out _,
-                out _))
-        {
-            statusTextWidth = 0;
-            searchLeft = 0;
-            searchWidth = 0;
-            refreshButtonLeft = 0;
-            favoriteButtonLeft = 0;
-            return false;
-        }
-
-        return true;
-    }
+        out int favoriteButtonLeft) =>
+        GenesisGuiNextTopBarLayout.TryResolve(totalWidth, out statusTextWidth, out searchLeft,
+            out searchWidth, out refreshButtonLeft, out favoriteButtonLeft);
 
     internal static void SynchronizeRenderedList(nint listView,
         IReadOnlyList<GenesisNativeListColumnPresentation>? columns, IReadOnlyList<string[]> values)
@@ -1141,7 +1114,7 @@ internal sealed partial class GenesisGuiNextAppShellBridge : IAsyncDisposable
         var result = DefSubclassProc(window, message, wParam, lParam);
         if (StatesByListView.TryGetValue(window, out var state))
         {
-            if (state.IsModern && message is (0x0200 or 0x02A3)) state.TrackListHover(message, lParam);
+            if (message is (0x0200 or 0x02A3)) state.TrackListHover(message, lParam);
             if (message is (0x0200 or 0x02A3)) state.TrackListCellTooltip(message, lParam);
             else if (message is (0x0201 or 0x0204 or 0x0207 or 0x020A or 0x020E or 0x0114 or 0x0115 or 0x0100 or 0x0008)) state.HideHoverTooltip();
             if (message == WindowMessagePaint)

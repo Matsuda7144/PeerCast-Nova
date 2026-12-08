@@ -3,7 +3,7 @@ using PeerCast.Nova.Core.Recording;
 
 namespace PeerCast.Nova.App;
 
-internal enum GenesisIntegratedSettingsCategory { General, Playback, Recording, Notifications, Connection, YellowPages, Backup }
+internal enum GenesisIntegratedSettingsCategory { Playback, Recording, Notifications, Connection, YellowPages, Backup, Update }
 
 // Draft state for the integrated playback and recording settings.
 internal sealed class GenesisPathSettingsPage(GenesisGuiNextPlaybackSettings? playback, GenesisRecordingOutputDirectorySettings? recording)
@@ -409,7 +409,7 @@ internal sealed class GenesisPathSettingsPage(GenesisGuiNextPlaybackSettings? pl
         }
         else
         {
-            Message = GenesisGuiNextPlaybackSettingsWindow.GetPlayerPathSaveFeedback(
+            Message = GenesisWin32FileDialog.GetPlayerPathSaveFeedback(
                 result, Draft, library: invalidPathMode == GenesisPlaybackPlayerMode.Internal);
             if (invalidPathMode is { } mode && mode != PlayerMode)
             {

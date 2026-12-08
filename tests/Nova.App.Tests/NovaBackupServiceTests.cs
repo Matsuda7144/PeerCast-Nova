@@ -19,7 +19,6 @@ public sealed class NovaBackupServiceTests
         public JsonPublishingPreferencesStore PublishingStore { get; }
         public PublishingSettingsController PublishingSettings { get; }
         public GenesisRecordingOutputDirectorySettings RecordingOutputSettings { get; }
-        public GenesisAppearanceSettings AppearanceSettings { get; }
         public string AutoBackupDirectory { get; }
         public string BcidFilePath { get; }
         public string HistoryFilePath { get; }
@@ -33,7 +32,6 @@ public sealed class NovaBackupServiceTests
             JsonPublishingPreferencesStore publishingStore,
             PublishingSettingsController publishingSettings,
             GenesisRecordingOutputDirectorySettings recordingOutputSettings,
-            GenesisAppearanceSettings appearanceSettings,
             string autoBackupDirectory,
             string bcidFilePath,
             string historyFilePath)
@@ -45,7 +43,6 @@ public sealed class NovaBackupServiceTests
             PublishingStore = publishingStore;
             PublishingSettings = publishingSettings;
             RecordingOutputSettings = recordingOutputSettings;
-            AppearanceSettings = appearanceSettings;
             AutoBackupDirectory = autoBackupDirectory;
             BcidFilePath = bcidFilePath;
             HistoryFilePath = historyFilePath;
@@ -56,7 +53,6 @@ public sealed class NovaBackupServiceTests
                 publishingSettings,
                 publishingStore,
                 recordingOutputSettings,
-                appearanceSettings,
                 autoBackupDirectory);
         }
 
@@ -70,7 +66,6 @@ public sealed class NovaBackupServiceTests
 
             var settingsStore = new NovaSettingsStore(settingsPath);
             var recordingOutputSettings = new GenesisRecordingOutputDirectorySettings(settingsStore, defaultRecordingsDir);
-            var appearanceSettings = new GenesisAppearanceSettings(settingsStore);
             var windowStateStore = new LibMpvPlaybackWindowStateStore(Path.Combine(root, "embedded-player-window.json"));
             var publishingStore = new JsonPublishingPreferencesStore(Path.Combine(root, "publishing-preferences.json"));
             var publishingSettings = new PublishingSettingsController(publishingStore);
@@ -102,7 +97,6 @@ public sealed class NovaBackupServiceTests
                 publishingStore,
                 publishingSettings,
                 recordingOutputSettings,
-                appearanceSettings,
                 Path.Combine(root, "backups"),
                 bcidPath,
                 historyPath);
@@ -173,10 +167,8 @@ public sealed class NovaBackupServiceTests
             TimeshiftMaxTotalGigabytes = 20,
             AutoRemuxRecordingToMp4 = true,
             DeleteFlvAfterAutoRemux = true,
-            GuiMode = NovaGuiMode.Classic,
         });
         fixture.RecordingOutputSettings.ReloadFromStore();
-        fixture.AppearanceSettings.ReloadConfiguredModeFromStore();
 
         var yp = new GenesisYellowPageDefinition(
             "yp-custom",
@@ -262,9 +254,8 @@ public sealed class NovaBackupServiceTests
         }
 
         // 別の状態へ変更する
-        await fixture.SettingsStore.SaveAsync(new NovaOptions { NodeName = "ChangedNode", ListenPort = 8144, GuiMode = NovaGuiMode.Modern });
+        await fixture.SettingsStore.SaveAsync(new NovaOptions { NodeName = "ChangedNode", ListenPort = 8144 });
         fixture.RecordingOutputSettings.ReloadFromStore();
-        fixture.AppearanceSettings.ReloadConfiguredModeFromStore();
         Assert.True(fixture.ApplicationState.YellowPages.ReplaceAll([GenesisYellowPageDefaults.Sp]));
         Assert.True(fixture.ApplicationState.Favorites.ReplaceAll([]));
         Assert.True(fixture.ApplicationState.NgChannels.ReplaceAll([]));
@@ -282,7 +273,6 @@ public sealed class NovaBackupServiceTests
         Assert.NotNull(restoreResult.DetailPath);
         Assert.True(File.Exists(restoreResult.DetailPath));
         Assert.NotNull(restoreResult.RestartRequiredItems);
-        Assert.Contains("外観モード (Classic / Modern)", restoreResult.RestartRequiredItems);
         Assert.Contains("ネットワーク基本設定", restoreResult.RestartRequiredItems);
         Assert.Contains("接続 / 帯域 / リレー数", restoreResult.RestartRequiredItems);
 
@@ -292,7 +282,6 @@ public sealed class NovaBackupServiceTests
         Assert.Equal(7155, restoredOptions.ListenPort);
         Assert.True(restoredOptions.AutoRemuxRecordingToMp4);
         Assert.Equal(existingRecordingsDir, fixture.RecordingOutputSettings.CurrentRuntimeDirectory);
-        Assert.Equal(NovaGuiMode.Classic, fixture.AppearanceSettings.ConfiguredMode);
 
         Assert.Equal(2, fixture.ApplicationState.YellowPages.Definitions.Count);
         Assert.Single(fixture.ApplicationState.Favorites.Snapshot);
@@ -470,7 +459,6 @@ public sealed class NovaBackupServiceTests
             fixture.PublishingSettings,
             failingPublishingStore,
             fixture.RecordingOutputSettings,
-            fixture.AppearanceSettings,
             fixture.AutoBackupDirectory);
 
         var result = await failingService.RestoreAsync(zipPath);
@@ -483,6 +471,77 @@ public sealed class NovaBackupServiceTests
         Assert.Single(fixture.ApplicationState.Favorites.Snapshot);
         Assert.Equal("OriginalFav", fixture.ApplicationState.Favorites.Snapshot[0].Name);
         Assert.NotEqual("ShouldRollback", fixture.SettingsStore.Load().NodeName);
+    }
+
+    [Fact]
+    public void SettingsStoreLoad_IgnoresLegacyClassicGuiModeProperty()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"nova-legacy-settings-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(root);
+        try
+        {
+            var settingsPath = Path.Combine(root, "settings.json");
+            File.WriteAllText(
+                settingsPath,
+                """
+                {
+                  "NodeName": "LegacyClassicNode",
+                  "ListenPort": 7148,
+                  "AutoPortMapping": true,
+                  "GuiMode": "Classic"
+                }
+                """,
+                Encoding.UTF8);
+
+            var loaded = new NovaSettingsStore(settingsPath).Load();
+            Assert.Equal("LegacyClassicNode", loaded.NodeName);
+            Assert.Equal(7148, loaded.ListenPort);
+            Assert.True(loaded.AutoPortMapping);
+        }
+        finally
+        {
+            if (Directory.Exists(root))
+            {
+                Directory.Delete(root, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task RestoreAsync_IgnoresLegacyClassicGuiModeInBackupZip()
+    {
+        await using var fixture = await TestFixture.CreateAsync();
+        var legacyZipPath = Path.Combine(fixture.Root, "legacy-classic-backup.zip");
+        using (var archive = ZipFile.Open(legacyZipPath, ZipArchiveMode.Create))
+        {
+            WriteZipJson(archive, NovaBackupArchive.ManifestEntryName, new NovaBackupManifest(
+                NovaBackupArchive.CurrentFormatVersion,
+                "v0.4.2",
+                DateTimeOffset.UtcNow,
+                [NovaBackupArchive.SettingsEntryName]));
+            WriteZipText(
+                archive,
+                NovaBackupArchive.SettingsEntryName,
+                """
+                {
+                  "NodeName": "RestoredLegacyNode",
+                  "ListenPort": 7159,
+                  "GuiMode": "Classic"
+                }
+                """);
+        }
+
+        var inspected = await NovaBackupService.InspectAsync(legacyZipPath);
+        Assert.True(inspected.Succeeded, inspected.Message);
+
+        var restored = await fixture.Service.RestoreAsync(legacyZipPath);
+        Assert.True(restored.Succeeded, restored.Message);
+        Assert.NotNull(restored.RestartRequiredItems);
+        Assert.DoesNotContain(restored.RestartRequiredItems, item => item.Contains("外観", StringComparison.Ordinal));
+
+        var loaded = fixture.SettingsStore.Load();
+        Assert.Equal("RestoredLegacyNode", loaded.NodeName);
+        Assert.Equal(7159, loaded.ListenPort);
     }
 
     private sealed class FailingOnFirstSavePublishingStore : IPublishingPreferencesStore

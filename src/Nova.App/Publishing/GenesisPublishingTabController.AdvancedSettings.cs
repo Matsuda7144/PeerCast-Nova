@@ -22,13 +22,13 @@ internal sealed partial class GenesisPublishingTabController
     private nuint _publishingProbeGeneration;
     private string? _pendingExternalProbeAddress, _pendingExternalProbeMessage;
 
-    private nint[] PublishingAdvancedButtons => _host.IsModern ? [_publishingAdvancedToggle, _publishingAdvancedEdit, _publishingAdvancedSave, _publishingAdvancedCancel, _publishingAdvancedFillNat, _publishingAdvancedPickYp] : [];
-    private nint[] PublishingAdvancedControls => _host.IsModern ? [_publishingAdvancedPane, _publishingAdvancedHint, .. _publishingAdvancedLabels, .. _publishingAdvancedFields] : [];
+    private nint[] PublishingAdvancedButtons => [_publishingAdvancedToggle, _publishingAdvancedEdit, _publishingAdvancedSave, _publishingAdvancedCancel, _publishingAdvancedFillNat, _publishingAdvancedPickYp];
+    private nint[] PublishingAdvancedControls => [_publishingAdvancedPane, _publishingAdvancedHint, .. _publishingAdvancedLabels, .. _publishingAdvancedFields];
 
-    internal bool IsAdvancedCombo(nint window) => _host.IsModern && _publishingAdvancedFields.Length == 9 &&
+    internal bool IsAdvancedCombo(nint window) => _publishingAdvancedFields.Length == 9 &&
         (window == _publishingAdvancedFields[0] || window == _publishingAdvancedFields[1] || window == _publishingAdvancedFields[6]);
 
-    internal bool IsAdvancedPane(nint pane) => _host.IsModern && pane == _publishingAdvancedPane;
+    internal bool IsAdvancedPane(nint pane) => pane == _publishingAdvancedPane;
 
     private void InitializeBasicInputs()
     {
@@ -126,7 +126,7 @@ internal sealed partial class GenesisPublishingTabController
     private bool ProcessAdvancedInput(int id, int notification, nint control)
     {
         var index = id - AdvancedInputId;
-        if (!_host.IsModern || index is < 0 or > 8 || _publishingAdvancedFields[index] != control) return false;
+        if (index is < 0 or > 8 || _publishingAdvancedFields[index] != control) return false;
         if (_publishingWritingAdvanced || _publishingEditor is not { Editing: true, Saving: false } editor || !_publishingEditAdvanced || editor.Input is not { } input) return true;
         if (notification == 1 && index is 0 or 1 or 6)
         {
@@ -169,7 +169,7 @@ internal sealed partial class GenesisPublishingTabController
 
     private bool ProcessAdvancedCommand(int id, nint control)
     {
-        if (!_host.IsModern || _publishingEditor is not { Saving: false } editor) return false;
+        if (_publishingEditor is not { Saving: false } editor) return false;
         if (id == AdvancedToggleId && control == _publishingAdvancedToggle)
         {
             _publishingAdvancedExpanded = !_publishingAdvancedExpanded;

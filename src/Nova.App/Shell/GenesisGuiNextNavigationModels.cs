@@ -6,41 +6,7 @@ internal static class GenesisGuiNextNavigationPresentation
 
     internal readonly record struct NavigationEntry(int TabIndex, string Label);
 
-    private static readonly string[] Labels =
-    [
-        "チャンネル一覧",
-        "新着",
-        "お気に入り",
-        "視聴中",
-        "録画",
-        "検索",
-        "配信",
-        "設定",
-        "ログ",
-        "について",
-    ];
-
-    public static IReadOnlyList<string> Items { get; } =
-        Array.AsReadOnly(Labels);
-
-    private static readonly IReadOnlyList<NavigationEntry> ClassicEntries = Array.AsReadOnly(
-        new NavigationEntry[]
-        {
-            new((int)GenesisGuiNextTab.Channels, "チャンネル一覧"),
-            new((int)GenesisGuiNextTab.New, "新着"),
-            new((int)GenesisGuiNextTab.Favorites, "お気に入り"),
-            new((int)GenesisGuiNextTab.Ng, "NG"),
-            new((int)GenesisGuiNextTab.Filters, "フィルタ"),
-            new((int)GenesisGuiNextTab.Playing, "視聴中"),
-            new((int)GenesisGuiNextTab.Recording, "録画"),
-            new(SearchNavigationItemIndex, "検索"),
-            new((int)GenesisGuiNextTab.Publishing, "配信"),
-            new(7, "設定"),
-            new((int)GenesisGuiNextTab.Logs, "ログ"),
-            new(9, "について"),
-        });
-
-    private static readonly IReadOnlyList<NavigationEntry> ModernEntries = Array.AsReadOnly(
+    internal static IReadOnlyList<NavigationEntry> Entries { get; } = Array.AsReadOnly(
         new NavigationEntry[]
         {
             new((int)GenesisGuiNextTab.Channels, "チャンネル一覧"),
@@ -58,23 +24,14 @@ internal static class GenesisGuiNextNavigationPresentation
             new(9, "について"),
         });
 
-    internal static IReadOnlyList<NavigationEntry> NavigationEntriesFor(bool modern) =>
-        modern ? ModernEntries : ClassicEntries;
+    public static IReadOnlyList<string> Items { get; } =
+        Array.AsReadOnly(Entries.Select(static entry => entry.Label).ToArray());
 
-    private static readonly IReadOnlyList<string> ClassicItems =
-        Array.AsReadOnly(ClassicEntries.Select(static entry => entry.Label).ToArray());
-
-    private static readonly IReadOnlyList<string> ModernItems =
-        Array.AsReadOnly(ModernEntries.Select(static entry => entry.Label).ToArray());
-
-    internal static IReadOnlyList<string> ItemsFor(bool modern) => modern ? ModernItems : ClassicItems;
-
-    internal static int Row(int tabIndex, bool modern)
+    internal static int Row(int tabIndex)
     {
-        var entries = NavigationEntriesFor(modern);
-        for (var i = 0; i < entries.Count; i++)
+        for (var i = 0; i < Entries.Count; i++)
         {
-            if (entries[i].TabIndex == tabIndex)
+            if (Entries[i].TabIndex == tabIndex)
             {
                 return i;
             }
@@ -83,7 +40,7 @@ internal static class GenesisGuiNextNavigationPresentation
         return tabIndex;
     }
 
-    internal static int RowHeight(bool modern) => modern ? 27 : 30;
+    internal const int RowHeight = 27;
 
     public static bool IsImplemented(int itemIndex) =>
         (itemIndex >= (int)GenesisGuiNextTab.Channels &&
@@ -180,16 +137,13 @@ internal sealed record GenesisGuiNextFavoriteButtonPresentation(
 
 internal static class GenesisGuiNextFavoriteButtonPresentationResolver
 {
-    private const string AddLabel = "Add Favorite";
-    private const string RemoveLabel = "Remove Favorite";
-
     public static GenesisGuiNextFavoriteButtonPresentation Resolve(
         GenesisGuiNextTabsViewModel tabs,
-        GenesisGuiNextNativeTabRow? row, bool modern = false)
+        GenesisGuiNextNativeTabRow? row)
     {
         ArgumentNullException.ThrowIfNull(tabs);
-        var add = modern ? "お気に入り追加" : AddLabel;
-        var remove = modern ? "お気に入り削除" : RemoveLabel;
+        const string add = "お気に入り追加";
+        const string remove = "お気に入り削除";
         if (row is null || tabs.SelectedTab is GenesisGuiNextTab.Playing or
             GenesisGuiNextTab.Recording or GenesisGuiNextTab.Logs or GenesisGuiNextTab.Publishing or
             GenesisGuiNextTab.Filters)

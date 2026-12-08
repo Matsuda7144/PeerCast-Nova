@@ -18,8 +18,7 @@ internal sealed partial class GenesisGuiNextAppShellBridge
         private void InitializeHoverTooltip() =>
             _hoverTooltip = new GenesisTextHoverTooltip(
                 _owner,
-                IsModern,
-                () => IsModern ? _visualFont?.Handle ?? 0 : 0);
+                () => _visualFont?.Handle ?? 0);
 
         private void DisposeHoverTooltip()
         {
@@ -96,9 +95,7 @@ internal sealed partial class GenesisGuiNextAppShellBridge
             var clippedAtStart = textLeft < client.Left;
             var availableWidth = Math.Max(0, Math.Min(textRight, client.Right) - Math.Max(textLeft, client.Left));
 
-            var fontHandle = IsModern
-                ? (hit.SubItem == 0 ? _channelNameFont?.Handle ?? 0 : _visualFont?.Handle ?? 0)
-                : 0;
+            var fontHandle = hit.SubItem == 0 ? _channelNameFont?.Handle ?? 0 : _visualFont?.Handle ?? 0;
             var measuredWidth = MeasureSingleLineWidth(_listView, fontHandle, text);
             if (!GenesisTextHoverTooltipPolicy.IsSingleLineTruncated(measuredWidth, availableWidth, clippedAtStart))
             {

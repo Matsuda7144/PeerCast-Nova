@@ -23,8 +23,8 @@ internal sealed partial class GenesisPublishingTabController
     private bool _publishingWritingInputs, _publishingPlacingInputs;
     private int _publishingEditScroll;
 
-    private nint[] PublishingEditorButtons => _host.IsModern ? [_publishingEdit, _publishingSave, _publishingCancel, .. PublishingAdvancedButtons] : [];
-    private nint[] PublishingEditorControls => _host.IsModern ? [_publishingEditPane, _publishingEditNote, .. _publishingInputLabels, .. _publishingInputs, .. PublishingEditorButtons, .. PublishingAdvancedControls] : [];
+    private nint[] PublishingEditorButtons => [_publishingEdit, _publishingSave, _publishingCancel, .. PublishingAdvancedButtons];
+    private nint[] PublishingEditorControls => [_publishingEditPane, _publishingEditNote, .. _publishingInputLabels, .. _publishingInputs, .. PublishingEditorButtons, .. PublishingAdvancedControls];
 
     private static nint ProcessPublishingEditor(nint window, uint message, nuint wParam, nint lParam, nuint id, nuint owner)
     {
@@ -75,7 +75,7 @@ internal sealed partial class GenesisPublishingTabController
 
     private bool ProcessInlineInput(int id, int code, nint control)
     {
-        if (!_host.IsModern || id < PublishingInputId || id >= PublishingInputId + 6 || _publishingInputs[id - PublishingInputId] != control) return false;
+        if (id < PublishingInputId || id >= PublishingInputId + 6 || _publishingInputs[id - PublishingInputId] != control) return false;
         if (code == 0x0300 && !_publishingWritingInputs && _publishingEditor is { Editing: true, Saving: false })
         {
             var values = new string[6];
@@ -94,7 +94,7 @@ internal sealed partial class GenesisPublishingTabController
 
     private bool ProcessInlineCommand(int id, nint control)
     {
-        if (!_host.IsModern || _publishingEditor is not { } editor) return false;
+        if (_publishingEditor is not { } editor) return false;
         if (id == PublishingEditId && control == _publishingEdit)
         {
             if (editor.Editing || editor.Begin())
@@ -160,7 +160,7 @@ internal sealed partial class GenesisPublishingTabController
     // ナビゲーション、レガシー設定ウィンドウを開く前、またはメインウィンドウ終了前に呼び出す。
     internal bool CanLeaveEditor()
     {
-        if (!_host.IsModern || _publishingEditor is not { Editing: true } editor) return true;
+        if (_publishingEditor is not { Editing: true } editor) return true;
         if (editor.Saving)
         {
             _ = MessageBoxW(_host.Owner, "設定を保存しています。完了してから操作してください。", "配信設定", 0x40);
@@ -266,9 +266,9 @@ internal sealed partial class GenesisPublishingTabController
         return true;
     }
 
-    internal bool IsInlineInput(nint window) => _host.IsModern && (_publishingInputs.Contains(window) || _publishingAdvancedFields.Contains(window));
+    internal bool IsInlineInput(nint window) => _publishingInputs.Contains(window) || _publishingAdvancedFields.Contains(window);
 
-    internal bool IsEditorPane(nint pane) => _host.IsModern && (pane == _publishingEditPane || pane == _publishingAdvancedPane);
+    internal bool IsEditorPane(nint pane) => pane == _publishingEditPane || pane == _publishingAdvancedPane;
 
     internal void PaintInlineInput(nint window)
     {

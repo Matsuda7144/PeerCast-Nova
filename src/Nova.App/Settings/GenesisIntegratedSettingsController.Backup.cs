@@ -298,7 +298,6 @@ internal sealed partial class GenesisIntegratedSettingsController
                                 _host.Tabs.PublishRestoredRecordingRulesSnapshot(snapshot);
                             }
 
-                            _generalSettings?.Refresh();
                             _pathSettings?.Refresh();
                             _connectionPage?.Reload();
                             _host.RequestCatalogRefresh();
@@ -326,7 +325,6 @@ internal sealed partial class GenesisIntegratedSettingsController
         if (PeCaRecorderImportDialog.ShowModal(_host.Owner, backupService, out var result))
         {
             _host.Tabs.RefreshAfterBackupRestore();
-            _generalSettings?.Refresh();
             _pathSettings?.Refresh();
             _connectionPage?.Reload();
             _host.RequestCatalogRefresh();

@@ -8,7 +8,7 @@ public sealed class GenesisGuiNextLogTests
     [Fact]
     public void NavigationKeepsBaselineOrderAndPreservesLogsAlongsidePublishing()
     {
-        Assert.Equal("ログ", GenesisGuiNextNavigationPresentation.Items[8]);
+        Assert.Equal("ログ", GenesisGuiNextNavigationPresentation.Items[11]);
         Assert.True(GenesisGuiNextNavigationPresentation.IsImplemented(8));
         Assert.True(GenesisGuiNextNavigationPresentation.TryResolveExistingView(8, out var tab));
         Assert.Equal(GenesisGuiNextTab.Logs, tab);

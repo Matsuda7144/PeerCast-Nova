@@ -19,10 +19,7 @@ public sealed partial class GenesisMainViewModel : INotifyPropertyChanged
     internal GenesisChannelNotificationSettings? NotificationSettings { get; set; }
     internal GenesisGuiNextConnectionSettings? ConnectionSettings { get; set; }
     internal GenesisYellowPageSettingsModel? YellowPageSettings { get; set; }
-    internal GenesisAppearanceSettings? AppearanceSettings { get; set; }
     internal NovaBackupService? BackupService { get; set; }
-    internal bool UsesModernAppearance => AppearanceSettings?.CurrentRuntimeMode ==
-        Foundation.Configuration.NovaGuiMode.Modern;
     private readonly IPlaybackSessionController _controller;
     private readonly IGenesisManualRecordingSessionController? _recordingController;
     private readonly IGenesisTimeshiftPlaybackController? _timeshiftController;

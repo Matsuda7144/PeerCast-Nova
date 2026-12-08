@@ -234,10 +234,10 @@ public sealed class GenesisCustomNotificationSoundTests : IDisposable
     {
         var chosen = Path.Combine(_root, "custom.mp3");
         string? observedFilter = null;
-        var okResult = GenesisGuiNextPlaybackSettingsWindow.BrowseForNotificationSoundFile(
+        var okResult = GenesisWin32FileDialog.BrowseForNotificationSoundFile(
             0,
             null,
-            (ref GenesisGuiNextPlaybackSettingsWindow.OpenFileName dialog) =>
+            (ref GenesisWin32FileDialog.OpenFileName dialog) =>
             {
                 observedFilter = dialog.Filter;
                 var chars = (chosen + '\0').ToCharArray();
@@ -253,10 +253,10 @@ public sealed class GenesisCustomNotificationSoundTests : IDisposable
         Assert.Contains("*.m4a", observedFilter, StringComparison.Ordinal);
         Assert.Contains("*.flac", observedFilter, StringComparison.Ordinal);
 
-        var cancelResult = GenesisGuiNextPlaybackSettingsWindow.BrowseForNotificationSoundFile(
+        var cancelResult = GenesisWin32FileDialog.BrowseForNotificationSoundFile(
             0,
             null,
-            (ref GenesisGuiNextPlaybackSettingsWindow.OpenFileName dialog) => false,
+            (ref GenesisWin32FileDialog.OpenFileName dialog) => false,
             () => 0,
             Marshal.FreeHGlobal,
             _ => { });
@@ -264,10 +264,10 @@ public sealed class GenesisCustomNotificationSoundTests : IDisposable
         Assert.Null(cancelResult.SelectedPath);
 
         string? logged = null;
-        var errorResult = GenesisGuiNextPlaybackSettingsWindow.BrowseForNotificationSoundFile(
+        var errorResult = GenesisWin32FileDialog.BrowseForNotificationSoundFile(
             0,
             null,
-            (ref GenesisGuiNextPlaybackSettingsWindow.OpenFileName dialog) => false,
+            (ref GenesisWin32FileDialog.OpenFileName dialog) => false,
             () => 0x3002,
             Marshal.FreeHGlobal,
             msg => logged = msg);

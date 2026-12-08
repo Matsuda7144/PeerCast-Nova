@@ -53,7 +53,6 @@ internal sealed class GenesisChannelSearchBoxBridge : IAsyncDisposable
     private const uint WindowStyleVisible = 0x10000000;
     private const uint WindowStyleTabStop = 0x00010000;
     private const uint WindowStyleVerticalScroll = 0x00200000;
-    private const uint WindowExtendedStyleClientEdge = 0x00000200;
     private const uint EditStyleAutoHorizontalScroll = 0x0080;
     private const uint ComboBoxStyleDropDownList = 0x0003;
     private const uint EditMessageSetLimitText = 0x00C5;
@@ -72,7 +71,6 @@ internal sealed class GenesisChannelSearchBoxBridge : IAsyncDisposable
     private readonly nint _yellowPageFilter;
     private readonly SearchState _state;
     internal bool IsYellowPageFilter(nint window) => window == _yellowPageFilter;
-    private readonly bool _modernAppearance;
     internal nint LabelWindow => _label;
     internal nint EditWindow => _edit;
     internal nint FilterWindow => _yellowPageFilter;
@@ -82,10 +80,8 @@ internal sealed class GenesisChannelSearchBoxBridge : IAsyncDisposable
         nint label,
         nint edit,
         nint yellowPageFilter,
-        SearchState state,
-        bool modernAppearance)
+        SearchState state)
     {
-        _modernAppearance = modernAppearance;
         _label = label;
         _edit = edit;
         _yellowPageFilter = yellowPageFilter;
@@ -97,17 +93,16 @@ internal sealed class GenesisChannelSearchBoxBridge : IAsyncDisposable
         int left,
         int width,
         int height,
-        GenesisGuiNextTabsViewModel tabs,
-        bool modernAppearance = false)
+        GenesisGuiNextTabsViewModel tabs)
     {
         ArgumentNullException.ThrowIfNull(tabs);
         if (statusBar == 0 ||
-            !TryResolveControlLayout(width, out var editWidth, out var yellowPageFilterLeft, modernAppearance))
+            !TryResolveControlLayout(width, out var editWidth, out var yellowPageFilterLeft))
         {
             return null;
         }
 
-        var labelWidth = modernAppearance ? GenesisGuiNextTopBarLayout.SearchLabelWidth : LabelWidth;
+        const int labelWidth = GenesisGuiNextTopBarLayout.SearchLabelWidth;
         var label = CreateWindowExW(
             0,
             "STATIC",
@@ -122,13 +117,13 @@ internal sealed class GenesisChannelSearchBoxBridge : IAsyncDisposable
             0,
             0);
         var edit = CreateWindowExW(
-            modernAppearance ? 0u : WindowExtendedStyleClientEdge,
+            0,
             "EDIT",
             tabs.SearchText,
             WindowStyleChild |
                 WindowStyleVisible |
                 WindowStyleTabStop |
-                EditStyleAutoHorizontalScroll | (modernAppearance ? 0x00800000u : 0u), // WS_BORDER
+                EditStyleAutoHorizontalScroll | 0x00800000u, // WS_BORDER
             left + labelWidth,
             2,
             editWidth,
@@ -145,10 +140,10 @@ internal sealed class GenesisChannelSearchBoxBridge : IAsyncDisposable
                 WindowStyleVisible |
                 WindowStyleTabStop |
                 WindowStyleVerticalScroll |
-                ComboBoxStyleDropDownList | (modernAppearance ? 0x0010u | 0x0200u : 0u), // CBS_OWNERDRAWFIXED | CBS_HASSTRINGS
+                ComboBoxStyleDropDownList | 0x0010u | 0x0200u, // CBS_OWNERDRAWFIXED | CBS_HASSTRINGS
             left + yellowPageFilterLeft,
             2,
-            modernAppearance ? GenesisGuiNextTopBarLayout.FilterWidth : YellowPageFilterWidth,
+            GenesisGuiNextTopBarLayout.FilterWidth,
             YellowPageDropDownHeight,
             statusBar,
             0,
@@ -179,7 +174,7 @@ internal sealed class GenesisChannelSearchBoxBridge : IAsyncDisposable
             yellowPageFilter,
             "Yellow Page 絞り込み",
             help: "表示する Yellow Page を選択します");
-        return new(label, edit, yellowPageFilter, state, modernAppearance);
+        return new(label, edit, yellowPageFilter, state);
     }
 
     public void Dispose()
@@ -210,23 +205,20 @@ internal sealed class GenesisChannelSearchBoxBridge : IAsyncDisposable
     internal void UpdateItemHeight(uint dpi)
     {
         _ = SendMessageW(_yellowPageFilter, 0x0153, nuint.MaxValue,
-            GenesisMainWindowLayout.Scale(_modernAppearance ? GenesisGuiNextTopBarLayout.Height - 6 : 20, dpi)); // selection field
+            GenesisMainWindowLayout.Scale(GenesisGuiNextTopBarLayout.Height - 6, dpi)); // selection field
         _ = SendMessageW(_yellowPageFilter, 0x0153, 0, GenesisMainWindowLayout.Scale(26, dpi));
-        if (_modernAppearance)
-        {
-            var margin = GenesisMainWindowLayout.Scale(8, dpi);
-            _ = SendMessageW(_edit, 0x00D3, 3, margin | (margin << 16)); // EM_SETMARGINS; keep native EDIT/IME.
-        }
+        var margin = GenesisMainWindowLayout.Scale(8, dpi);
+        _ = SendMessageW(_edit, 0x00D3, 3, margin | (margin << 16)); // EM_SETMARGINS; keep native EDIT/IME.
     }
 
     internal void ApplyLayout(int left, int width, int height, uint dpi)
     {
-        if (!TryResolveControlLayout(width, out var editWidth, out var filterLeft, _modernAppearance)) return;
+        if (!TryResolveControlLayout(width, out var editWidth, out var filterLeft)) return;
         int S(int value) => GenesisMainWindowLayout.Scale(value, dpi);
-        var labelWidth = _modernAppearance ? GenesisGuiNextTopBarLayout.SearchLabelWidth : LabelWidth;
+        const int labelWidth = GenesisGuiNextTopBarLayout.SearchLabelWidth;
         _ = MoveWindow(_label, S(left), 0, S(labelWidth - 4), S(height), true);
-        _ = MoveWindow(_edit, S(left + labelWidth), S(2), S(editWidth), S(_modernAppearance ? GenesisGuiNextTopBarLayout.Height : height - 4), true);
-        _ = MoveWindow(_yellowPageFilter, S(left + filterLeft), S(2), S(_modernAppearance ? GenesisGuiNextTopBarLayout.FilterWidth : YellowPageFilterWidth), S(YellowPageDropDownHeight), true);
+        _ = MoveWindow(_edit, S(left + labelWidth), S(2), S(editWidth), S(GenesisGuiNextTopBarLayout.Height), true);
+        _ = MoveWindow(_yellowPageFilter, S(left + filterLeft), S(2), S(GenesisGuiNextTopBarLayout.FilterWidth), S(YellowPageDropDownHeight), true);
     }
 
     public bool Focus()
@@ -245,22 +237,8 @@ internal sealed class GenesisChannelSearchBoxBridge : IAsyncDisposable
     internal static bool TryResolveControlLayout(
         int totalWidth,
         out int editWidth,
-        out int yellowPageFilterLeft,
-        bool modernAppearance = false)
-    {
-        if (modernAppearance)
-            return GenesisGuiNextTopBarLayout.TryResolveSearch(totalWidth, out editWidth, out yellowPageFilterLeft);
-        yellowPageFilterLeft = totalWidth - YellowPageFilterWidth;
-        editWidth = yellowPageFilterLeft - YellowPageFilterGap - LabelWidth;
-        if (editWidth < MinimumSearchEditWidth || yellowPageFilterLeft < 0)
-        {
-            editWidth = 0;
-            yellowPageFilterLeft = 0;
-            return false;
-        }
-
-        return true;
-    }
+        out int yellowPageFilterLeft) =>
+        GenesisGuiNextTopBarLayout.TryResolveSearch(totalWidth, out editWidth, out yellowPageFilterLeft);
 
     internal static int ResolveYellowPageSelectionIndex(
         IReadOnlyList<GenesisGuiNextYellowPageFilterOption> options,

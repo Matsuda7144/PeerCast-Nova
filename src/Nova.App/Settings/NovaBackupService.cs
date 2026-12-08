@@ -33,7 +33,6 @@ internal sealed class NovaBackupService
     private readonly PublishingSettingsController? _publishingSettings;
     private readonly IPublishingPreferencesStore? _publishingStore;
     private readonly GenesisRecordingOutputDirectorySettings? _recordingOutputSettings;
-    private readonly GenesisAppearanceSettings? _appearanceSettings;
     private readonly string _autoBackupDirectory;
     private readonly INovaLogger _logger;
 
@@ -44,7 +43,6 @@ internal sealed class NovaBackupService
         PublishingSettingsController? publishingSettings = null,
         IPublishingPreferencesStore? publishingStore = null,
         GenesisRecordingOutputDirectorySettings? recordingOutputSettings = null,
-        GenesisAppearanceSettings? appearanceSettings = null,
         string? autoBackupDirectory = null,
         INovaLogger? logger = null)
     {
@@ -57,7 +55,6 @@ internal sealed class NovaBackupService
         _publishingSettings = publishingSettings;
         _publishingStore = publishingStore;
         _recordingOutputSettings = recordingOutputSettings;
-        _appearanceSettings = appearanceSettings;
         _autoBackupDirectory = string.IsNullOrWhiteSpace(autoBackupDirectory)
             ? Path.Combine(NovaAppDataPaths.GetPrimaryDataDirectory(), "backups")
             : Path.GetFullPath(autoBackupDirectory);
@@ -388,7 +385,6 @@ internal sealed class NovaBackupService
 
         _windowStateStore.Update(_ => bundle.EmbeddedPlayerWindow);
         _recordingOutputSettings?.ReloadFromStore();
-        _appearanceSettings?.ReloadConfiguredModeFromStore();
 
         return ruleWrite.Snapshot;
     }
@@ -416,12 +412,6 @@ internal sealed class NovaBackupService
         NovaBackupBundle targetBundle)
     {
         var items = new List<string>();
-        if (_appearanceSettings is not null &&
-            _appearanceSettings.ConfiguredMode != _appearanceSettings.CurrentRuntimeMode)
-        {
-            items.Add("外観モード (Classic / Modern)");
-        }
-
         if (!string.Equals(previousBundle.Settings.NodeName, targetBundle.Settings.NodeName, StringComparison.Ordinal) ||
             previousBundle.Settings.ListenPort != targetBundle.Settings.ListenPort ||
             previousBundle.Settings.AutoPortMapping != targetBundle.Settings.AutoPortMapping)

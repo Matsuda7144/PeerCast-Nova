@@ -344,19 +344,6 @@ public sealed class GuiNextNetworkSettingsTests
         Assert.Equal(NovaApplicationNetworkPersistenceStatus.Saved, (await task).Status);
     }
 
-    [Theory]
-    [InlineData(0, false, true, 1)]
-    [InlineData(2, false, true, 0)]
-    [InlineData(0, true, true, 2)]
-    [InlineData(2, false, false, 1)]
-    [InlineData(1, true, false, 2)]
-    public void KeyboardFocusCyclesAndSkipsDisabledCheckbox(int current, bool reverse, bool editable, int expected) =>
-        Assert.Equal(expected, GenesisNetworkSettingsWindow.NextNatFocus(current, reverse, [editable, true, true]));
-
-    [Fact]
-    public void NoEnabledFocusTargetReturnsUnavailable() =>
-        Assert.Equal(-1, GenesisNetworkSettingsWindow.NextNatFocus(0, false, [false, false]));
-
     [Fact]
     public async Task RealAdapterPersistsOnlyNatFieldAndDoesNotAcquireOrDuplicateRuntime()
     {
@@ -464,19 +451,6 @@ public sealed class GuiNextNetworkSettingsTests
         {
             Directory.Delete(root, recursive: true);
         }
-    }
-
-    [Fact]
-    public async Task ExistingSettingsMenuDispatchesNetworkRouteOnly()
-    {
-        var settings = new GenesisChannelNotificationSettings(GenesisChannelNotificationPreferences.Default, new SilentSound());
-        var calls = 0;
-        await GenesisChannelNotificationSettingsMenuInteraction.ApplyAsync(settings,
-            GenesisChannelNotificationSettingsCommand.NetworkRelay,
-            _ => throw new InvalidOperationException("wrong YP route"),
-            _ => { calls++; return ValueTask.CompletedTask; },
-            _ => throw new InvalidOperationException("wrong playback route"));
-        Assert.Equal(1, calls);
     }
 
     private sealed class SilentSound : IGenesisSystemNotificationSoundPlayer

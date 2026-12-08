@@ -20,15 +20,14 @@ internal sealed partial class GenesisPublishingTabController(IGenesisGuiNextShel
     private nint _publishingSettingsButton;
     private GenesisGuiNextPublishingSettingsWindowHost? _publishingSettingsWindow;
 
-    private nint[] PublishingPageTitles => _host.IsModern ? [_publishingSubtitle, _publishingObsTitle, _publishingBasicTitle, _publishingOptionsTitle] : [];
-    private nint[] PublishingPageValues => _host.IsModern ? [_publishingBasic, _publishingOptions, _publishingDiagnostic] : [];
+    private nint[] PublishingPageTitles => [_publishingSubtitle, _publishingObsTitle, _publishingBasicTitle, _publishingOptionsTitle];
+    private nint[] PublishingPageValues => [_publishingBasic, _publishingOptions, _publishingDiagnostic];
     private nint[] PublishingPageControls => [.. PublishingPageTitles, .. PublishingPageValues, .. PublishingEditorControls];
 
     internal nint ConnectionStateWindow => _publishingConnectionState;
 
-    internal nint[] DarkScrollBarControls => _host.IsModern
-        ? [_publishingInstructions, _publishingBasic, _publishingOptions, _publishingDiagnostic, _publishingEditPane, _publishingAdvancedPane]
-        : [];
+    internal nint[] DarkScrollBarControls =>
+        [_publishingInstructions, _publishingBasic, _publishingOptions, _publishingDiagnostic, _publishingEditPane, _publishingAdvancedPane];
 
     internal bool IsGuideAvailable => new[] { _publishingServerLabel, _publishingServerValue,
         _publishingKeyLabel, _publishingKeyValue, _publishingServerCopy, _publishingKeyReveal,
@@ -61,9 +60,9 @@ internal sealed partial class GenesisPublishingTabController(IGenesisGuiNextShel
         // Keep wrapped instructions readable at narrow widths without growing
         // into lifecycle feedback. This read-only field never contains a key.
         _publishingInstructions = CreateWindowExW(0, "EDIT", NovaObsPublishingConnectionPresentation.Instructions,
-            WindowStyleChild | (_host.IsModern ? WindowStyleTabStop : 0) | 0x00200000 | 0x0800 | 0x0004 | 0x0040,
+            WindowStyleChild | WindowStyleTabStop | 0x00200000 | 0x0800 | 0x0004 | 0x0040,
             0, 0, 1, 1, _host.DetailsPane, 0, instance, 0);
-        GenesisWin32ScrollBarTheme.ApplyDarkScrollBarTheme(_publishingInstructions, _host.IsModern);
+        GenesisWin32ScrollBarTheme.ApplyDarkScrollBarTheme(_publishingInstructions);
         CreatePage(instance);
         foreach (var control in PublishingGuideControls())
         {
@@ -74,7 +73,7 @@ internal sealed partial class GenesisPublishingTabController(IGenesisGuiNextShel
 
     internal void AttachEditor()
     {
-        if (_host.IsModern && _host.Tabs.PublishingSettings is { } settings) _publishingEditor = new(settings);
+        if (_host.Tabs.PublishingSettings is { } settings) _publishingEditor = new(settings);
     }
 
     internal void Detach()
@@ -95,7 +94,6 @@ internal sealed partial class GenesisPublishingTabController(IGenesisGuiNextShel
 
     private void CreatePage(nint instance)
     {
-        if (!_host.IsModern) return;
         nint Text(string text) => CreateWindowExW(0, "STATIC", text, WindowStyleChild,
             0, 0, 1, 1, _host.DetailsPane, 0, instance, 0);
         nint Value() => CreateWindowExW(0, "EDIT", string.Empty,
@@ -115,7 +113,7 @@ internal sealed partial class GenesisPublishingTabController(IGenesisGuiNextShel
 
     internal void SynchronizePageBounds()
     {
-        if (!_host.IsModern || !GetClientRect(_host.Owner, out var client) ||
+        if (!GetClientRect(_host.Owner, out var client) ||
             !GenesisMainWindowLayout.TryResolve(client.Right, client.Bottom, _host.LayoutDpi, out _, out _, out var list, out var details, _host.DetailsHeight)) return;
         var expanded = UsesPanel;
         var bounds = GenesisMainWindowLayout.ResolveDetailsPaneBounds(expanded, list, details);
@@ -138,9 +136,9 @@ internal sealed partial class GenesisPublishingTabController(IGenesisGuiNextShel
     private void SynchronizePage(bool visible)
     {
         foreach (var h in PublishingPageTitles.Concat(PublishingPageValues.Where(h => h != _publishingBasic && h != _publishingOptions)))
-            _ = _host.PresentVisible(h, visible && _host.IsModern ? ShowWindowShowNoActivate : ShowWindowHide);
-        if (_host.IsModern) SynchronizeInline(visible);
-        if (!visible || !_host.IsModern) return;
+            _ = _host.PresentVisible(h, visible ? ShowWindowShowNoActivate : ShowWindowHide);
+        SynchronizeInline(visible);
+        if (!visible) return;
         var settings = _host.Tabs.PublishingSettings;
         var summary = GenesisGuiNextPublishingPageSummary.Create(settings?.Saved, settings?.Applied, settings?.LoadFailed == true,
             _host.Tabs.PublishingRows.Count > 0 ? _host.Tabs.PublishingRows[0] : null, _host.Tabs.PublishingCommands.DiagnosticText, _host.Tabs.PublishingConnectionFeedback);

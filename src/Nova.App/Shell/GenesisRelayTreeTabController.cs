@@ -61,15 +61,10 @@ internal sealed class GenesisRelayTreeTabController
     ];
 
     internal bool IsPageShown =>
-        GenesisGuiNextRelayTreeLayout.Applies(_host.IsModern, _host.Tabs.SelectedTab) && !_host.IsSettingsPageOpen;
+        GenesisGuiNextRelayTreeLayout.Applies(_host.Tabs.SelectedTab) && !_host.IsSettingsPageOpen;
 
     internal void Create()
     {
-        if (!_host.IsModern)
-        {
-            return;
-        }
-
         var init = new Win32InitCommonControlsEx { Size = 8, Classes = 2 };
         _ = InitCommonControlsEx(ref init);
         var instance = GetModuleHandleW(null);
@@ -111,7 +106,7 @@ internal sealed class GenesisRelayTreeTabController
 
     internal void RefreshScrollBarTheme()
     {
-        if (!_host.IsModern || _relayTreeBody == 0 || !IsWindow(_relayTreeBody))
+        if (_relayTreeBody == 0 || !IsWindow(_relayTreeBody))
         {
             return;
         }

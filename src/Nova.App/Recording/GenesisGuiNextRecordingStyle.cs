@@ -7,7 +7,7 @@ internal sealed partial class GenesisGuiNextAppShellBridge
     private sealed partial class AppShellState
     {
         private bool UsesRecordingPanel => Volatile.Read(ref _detached) == 0 &&
-            GenesisGuiNextRecordingLayout.Applies(IsModern, _tabs.SelectedTab);
+            GenesisGuiNextRecordingLayout.Applies(_tabs.SelectedTab);
         private nint[] RecordingToolbarControls => [_activeRecordingsModeButton, _recordingLibraryModeButton,
             _recordingRulesModeButton, _recordingHistoryModeButton, _recordingLibraryRefreshButton, _recordingHistoryRefreshButton,
             _createRuleButton, _editRuleButton, _toggleRuleButton, _deleteRuleButton, _moveRuleUpButton, _moveRuleDownButton];

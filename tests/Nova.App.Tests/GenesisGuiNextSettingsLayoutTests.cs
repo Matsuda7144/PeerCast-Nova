@@ -6,17 +6,17 @@ public sealed class GenesisGuiNextSettingsLayoutTests
     [InlineData(96u)]
     [InlineData(144u)]
     [InlineData(192u)]
-    public void GeneralControlsFitMinimumInitialAndExpandedShellsWithoutOverlap(uint dpi)
+    public void UpdateControlsFitMinimumInitialAndExpandedShellsWithoutOverlap(uint dpi)
     {
         foreach (var size in new[] { (GenesisMainWindowLayout.MinimumClientWidth, GenesisMainWindowLayout.MinimumClientHeight), (1120, 620), (1920, 1080) })
         {
             int S(int value) => GenesisMainWindowLayout.Scale(value, dpi);
             Assert.True(GenesisMainWindowLayout.TryResolve(S(size.Item1), S(size.Item2), dpi, out _, out _, out var list, out var details));
             var layout = new GenesisGuiNextSettingsLayout(list.Width, details.Bottom - list.Top);
-            GenesisGuiNextAppShellPlacement.WindowRectangle[] boxes = [layout.Title, GenesisGuiNextSettingsLayout.General,
+            GenesisGuiNextAppShellPlacement.WindowRectangle[] boxes = [layout.Title,
                 GenesisGuiNextSettingsLayout.PlaybackTab, GenesisGuiNextSettingsLayout.RecordingTab, GenesisGuiNextSettingsLayout.NotificationsTab,
-                GenesisGuiNextSettingsLayout.ConnectionTab, GenesisGuiNextSettingsLayout.YellowPagesTab, GenesisGuiNextSettingsLayout.BackupTab, layout.Legacy, layout.CardTitle, layout.Runtime, layout.Configured, layout.Notice,
-                GenesisGuiNextSettingsLayout.Classic, GenesisGuiNextSettingsLayout.Modern, layout.Status, layout.Back, layout.Cancel, layout.Save];
+                GenesisGuiNextSettingsLayout.ConnectionTab, GenesisGuiNextSettingsLayout.YellowPagesTab, GenesisGuiNextSettingsLayout.BackupTab, GenesisGuiNextSettingsLayout.UpdateTab,
+                layout.CardTitle, layout.UpdateNotice, layout.UpdateStatus, GenesisGuiNextSettingsLayout.CheckUpdates, GenesisGuiNextSettingsLayout.OpenReleasePage, layout.Back];
             foreach (var b in boxes)
             {
                 Assert.True(b.Width > 0 && b.Height > 0);
@@ -31,22 +31,21 @@ public sealed class GenesisGuiNextSettingsLayoutTests
                     var a = boxes[i]; var b = boxes[j];
                     Assert.False(S(a.Left) < S(b.Right) && S(b.Left) < S(a.Right) && S(a.Top) < S(b.Bottom) && S(b.Top) < S(a.Bottom));
                 }
-            Assert.True(layout.Card.Top < layout.CardTitle.Top && layout.Status.Bottom < layout.Card.Bottom);
-            Assert.True(layout.Card.Bottom < layout.Save.Top);
-            Assert.True(layout.Notice.Height >= 40);
+            Assert.True(layout.Card.Top < layout.CardTitle.Top && GenesisGuiNextSettingsLayout.CheckUpdates.Bottom < layout.Card.Bottom);
+            Assert.True(layout.Card.Bottom < layout.Back.Top);
         }
     }
 
     [Theory]
+    [InlineData(0, 96u)]
     [InlineData(1, 96u)]
     [InlineData(2, 96u)]
-    [InlineData(3, 96u)]
+    [InlineData(0, 144u)]
     [InlineData(1, 144u)]
     [InlineData(2, 144u)]
-    [InlineData(3, 144u)]
+    [InlineData(0, 192u)]
     [InlineData(1, 192u)]
     [InlineData(2, 192u)]
-    [InlineData(3, 192u)]
     public void AdditionalCategoriesFitWithoutScrollingOrControlOverlap(int category, uint dpi)
     {
         foreach (var size in new[] { (GenesisMainWindowLayout.MinimumClientWidth, GenesisMainWindowLayout.MinimumClientHeight), (1120, 620), (1920, 1080) })
@@ -55,9 +54,10 @@ public sealed class GenesisGuiNextSettingsLayoutTests
             Assert.True(GenesisMainWindowLayout.TryResolve(S(size.Item1), S(size.Item2), dpi, out _, out _, out var list, out var details));
             var layout = new GenesisGuiNextSettingsLayout(list.Width, details.Bottom - list.Top);
             var playback = category == (int)GenesisIntegratedSettingsCategory.Playback;
-            var boxes = new List<GenesisGuiNextAppShellPlacement.WindowRectangle> { layout.Title, GenesisGuiNextSettingsLayout.General,
+            var boxes = new List<GenesisGuiNextAppShellPlacement.WindowRectangle> { layout.Title,
                 GenesisGuiNextSettingsLayout.PlaybackTab, GenesisGuiNextSettingsLayout.RecordingTab, GenesisGuiNextSettingsLayout.NotificationsTab,
-                GenesisGuiNextSettingsLayout.ConnectionTab, GenesisGuiNextSettingsLayout.YellowPagesTab, GenesisGuiNextSettingsLayout.BackupTab, layout.Legacy, layout.CardTitle, layout.PathNotice(playback), layout.Back };
+                GenesisGuiNextSettingsLayout.ConnectionTab, GenesisGuiNextSettingsLayout.YellowPagesTab, GenesisGuiNextSettingsLayout.BackupTab, GenesisGuiNextSettingsLayout.UpdateTab,
+                layout.CardTitle, layout.PathNotice(playback), layout.Back };
             if (playback)
                 boxes.AddRange([GenesisGuiNextSettingsLayout.InternalPlayerChoice,
                     GenesisGuiNextSettingsLayout.ExternalPlayerChoice, layout.LowLatencyPlayback]);
@@ -119,9 +119,9 @@ public sealed class GenesisGuiNextSettingsLayoutTests
             Assert.True(GenesisMainWindowLayout.TryResolve(S(size.Item1), S(size.Item2), dpi, out _, out _, out var list, out var details));
             var layout = new GenesisGuiNextSettingsLayout(list.Width, details.Bottom - list.Top);
             var n = new GenesisGuiNextNetworkSettingsLayout(layout.Width);
-            var boxes = new List<GenesisGuiNextAppShellPlacement.WindowRectangle> { layout.Title, GenesisGuiNextSettingsLayout.General,
+            var boxes = new List<GenesisGuiNextAppShellPlacement.WindowRectangle> { layout.Title,
                 GenesisGuiNextSettingsLayout.PlaybackTab, GenesisGuiNextSettingsLayout.RecordingTab, GenesisGuiNextSettingsLayout.NotificationsTab,
-                GenesisGuiNextSettingsLayout.ConnectionTab, GenesisGuiNextSettingsLayout.YellowPagesTab, GenesisGuiNextSettingsLayout.BackupTab, layout.Legacy, layout.Back, layout.Save, layout.Cancel };
+                GenesisGuiNextSettingsLayout.ConnectionTab, GenesisGuiNextSettingsLayout.YellowPagesTab, GenesisGuiNextSettingsLayout.BackupTab, GenesisGuiNextSettingsLayout.UpdateTab, layout.Back, layout.Save, layout.Cancel };
             var fields = new List<GenesisGuiNextAppShellPlacement.WindowRectangle>();
             if (yp)
             {
@@ -161,9 +161,9 @@ public sealed class GenesisGuiNextSettingsLayoutTests
             var layout = new GenesisGuiNextSettingsLayout(list.Width, details.Bottom - list.Top);
             GenesisGuiNextAppShellPlacement.WindowRectangle[] boxes =
             [
-                layout.Title, GenesisGuiNextSettingsLayout.General,
+                layout.Title,
                 GenesisGuiNextSettingsLayout.PlaybackTab, GenesisGuiNextSettingsLayout.RecordingTab, GenesisGuiNextSettingsLayout.NotificationsTab,
-                GenesisGuiNextSettingsLayout.ConnectionTab, GenesisGuiNextSettingsLayout.YellowPagesTab, GenesisGuiNextSettingsLayout.BackupTab, layout.Legacy,
+                GenesisGuiNextSettingsLayout.ConnectionTab, GenesisGuiNextSettingsLayout.YellowPagesTab, GenesisGuiNextSettingsLayout.BackupTab, GenesisGuiNextSettingsLayout.UpdateTab,
                 layout.CardTitle, GenesisGuiNextSettingsLayout.InternalPlayerChoice, GenesisGuiNextSettingsLayout.ExternalPlayerChoice,
                 GenesisGuiNextSettingsLayout.ExternalPlayerArgsLabel, layout.ExternalPlayerArgsInput,
                 layout.PathNotice(true), layout.PathRuntime(true), layout.PathSaved(true), layout.PathInput(true),
@@ -197,9 +197,9 @@ public sealed class GenesisGuiNextSettingsLayoutTests
             var layout = new GenesisGuiNextSettingsLayout(list.Width, details.Bottom - list.Top);
             GenesisGuiNextAppShellPlacement.WindowRectangle[] boxes =
             [
-                layout.Title, GenesisGuiNextSettingsLayout.General,
+                layout.Title,
                 GenesisGuiNextSettingsLayout.PlaybackTab, GenesisGuiNextSettingsLayout.RecordingTab, GenesisGuiNextSettingsLayout.NotificationsTab,
-                GenesisGuiNextSettingsLayout.ConnectionTab, GenesisGuiNextSettingsLayout.YellowPagesTab, GenesisGuiNextSettingsLayout.BackupTab, layout.Legacy,
+                GenesisGuiNextSettingsLayout.ConnectionTab, GenesisGuiNextSettingsLayout.YellowPagesTab, GenesisGuiNextSettingsLayout.BackupTab, GenesisGuiNextSettingsLayout.UpdateTab,
                 layout.CardTitle, layout.BackupNotice, layout.BackupSummary,
                 GenesisGuiNextSettingsLayout.BackupExport, GenesisGuiNextSettingsLayout.BackupRestore,
                 GenesisGuiNextSettingsLayout.BackupImportPeCaRecorder, layout.BackupStatus,

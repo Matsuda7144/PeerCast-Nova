@@ -270,7 +270,6 @@ internal sealed class GenesisTextHoverTooltip
     private static readonly Win32SubclassProcedure OwnerSubclassDelegate = ProcessOwnerMessage;
 
     private readonly nint _owner;
-    private readonly bool _isModern;
     private readonly Func<nint> _getFontHandle;
     private readonly string _className;
     private readonly nint _instance;
@@ -282,11 +281,10 @@ internal sealed class GenesisTextHoverTooltip
     private bool _ownerSubclassed;
     private int _disposed;
 
-    internal GenesisTextHoverTooltip(nint owner, bool isModern, Func<nint> getFontHandle)
+    internal GenesisTextHoverTooltip(nint owner, Func<nint> getFontHandle)
     {
         ArgumentNullException.ThrowIfNull(getFontHandle);
         _owner = owner;
-        _isModern = isModern;
         _getFontHandle = getFontHandle;
         _instance = GetModuleHandleW(null);
         _className = $"PeerCastNovaHoverTooltip-{Guid.NewGuid():N}";
@@ -686,15 +684,9 @@ internal sealed class GenesisTextHoverTooltip
                 return;
             }
 
-            var bgColor = _isModern
-                ? (uint)GenesisGuiNextDesign.Header
-                : (uint)GenesisGuiNextAppShellBridge.BackgroundColor;
-            var borderColor = _isModern
-                ? GenesisGuiNextDesign.Border
-                : GenesisGuiNextAppShellBridge.SelectedColor;
-            var textColor = _isModern
-                ? GenesisGuiNextDesign.Text
-                : GenesisGuiNextAppShellBridge.TextColor;
+            var bgColor = (uint)GenesisGuiNextDesign.Header;
+            var borderColor = GenesisGuiNextDesign.Border;
+            var textColor = GenesisGuiNextDesign.Text;
 
             var bgBrush = CreateSolidBrush(bgColor);
             if (bgBrush != 0)

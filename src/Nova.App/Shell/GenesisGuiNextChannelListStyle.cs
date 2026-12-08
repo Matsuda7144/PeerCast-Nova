@@ -7,11 +7,11 @@ namespace PeerCast.Nova.App;
 // Presentation only: retained native rows and their captured identities remain authoritative.
 internal static class GenesisGuiNextChannelListStyle
 {
-    internal static bool Applies(bool modern, GenesisGuiNextTab tab) => modern &&
+    internal static bool Applies(GenesisGuiNextTab tab) =>
         tab is GenesisGuiNextTab.Channels or GenesisGuiNextTab.New or GenesisGuiNextTab.Favorites or
             GenesisGuiNextTab.Ng or GenesisGuiNextTab.Filters or
             GenesisGuiNextTab.Playing or GenesisGuiNextTab.Recording or GenesisGuiNextTab.Logs;
-    internal static bool FrameApplies(bool modern, GenesisGuiNextTab tab) => Applies(modern, tab);
+    internal static bool FrameApplies(GenesisGuiNextTab tab) => Applies(tab);
     internal const int RowHeight = 32;
     internal static int[] ColumnWidths(int width, bool fitNarrow = false)
     {
@@ -26,7 +26,7 @@ internal sealed partial class GenesisGuiNextAppShellBridge
 {
     private sealed partial class AppShellState
     {
-        private bool UsesChannelListStyle => GenesisGuiNextChannelListStyle.Applies(IsModern, _tabs.SelectedTab);
+        private bool UsesChannelListStyle => GenesisGuiNextChannelListStyle.Applies(_tabs.SelectedTab);
         private (int Width, uint Dpi, bool FitNarrow)? _channelListStyle;
         private IReadOnlyList<GenesisNativeListColumnPresentation>? _paintColumns;
         private IReadOnlyList<string[]> _paintValues = [];
@@ -44,13 +44,11 @@ internal sealed partial class GenesisGuiNextAppShellBridge
             _paintColumns = columns;
             _paintValues = values;
             _hoverTooltip?.ReconcileListData(columns, values);
-            if (!IsModern) return;
             SynchronizeChannelListStyle();
         }
 
         private void SynchronizeChannelListStyle()
         {
-            if (!IsModern) return;
             SetModernRowHeight(UsesChannelListStyle ? GenesisGuiNextChannelListStyle.RowHeight : GenesisGuiNextDesign.RowImageHeight, _layoutDpi);
             if (!UsesStyledChannelColumns || !ReferenceEquals(_paintColumns, SelectedListColumns) ||
                 !GetClientRect(_listView, out var client)) return;
@@ -65,7 +63,7 @@ internal sealed partial class GenesisGuiNextAppShellBridge
 
         internal void PaintModernListFrame()
         {
-            if (!GenesisGuiNextChannelListStyle.FrameApplies(IsModern, _tabs.SelectedTab) || !GetWindowRect(_listView, out var bounds)) return;
+            if (!GenesisGuiNextChannelListStyle.FrameApplies(_tabs.SelectedTab) || !GetWindowRect(_listView, out var bounds)) return;
             var dc = GetWindowDC(_listView);
             if (dc == 0) return;
             try

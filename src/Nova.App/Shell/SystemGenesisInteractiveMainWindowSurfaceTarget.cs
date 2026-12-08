@@ -17,46 +17,6 @@ internal interface IGenesisChannelRefreshInteractionBridgeFactory :
         GenesisChannelCatalogSession channelCatalogSession);
 }
 
-internal interface IGenesisChannelNotificationSettingsPlacement
-{
-    IAsyncDisposable? Open(
-        GenesisChannelNotificationSettings settings,
-        GenesisYellowPageConfiguration yellowPages,
-        GenesisGuiNextPlaybackSettings playbackSettings,
-        IGenesisNetworkSettingsController networkSettingsController,
-        GenesisRecordingOutputDirectorySettings? recordingSettings,
-        IGuiNextNetworkSettingsAdapter? networkAdapter,
-        GenesisGuiNextConnectionSettings connectionSettings,
-        bool showButton = true) =>
-        Open(settings, yellowPages, playbackSettings, networkSettingsController, recordingSettings, networkAdapter, showButton);
-
-    IAsyncDisposable? Open(
-        GenesisChannelNotificationSettings settings,
-        GenesisYellowPageConfiguration yellowPages,
-        GenesisGuiNextPlaybackSettings playbackSettings,
-        IGenesisNetworkSettingsController networkSettingsController,
-        bool showButton = true);
-
-    IAsyncDisposable? Open(
-        GenesisChannelNotificationSettings settings,
-        GenesisYellowPageConfiguration yellowPages,
-        GenesisGuiNextPlaybackSettings playbackSettings,
-        IGenesisNetworkSettingsController networkSettingsController,
-        GenesisRecordingOutputDirectorySettings? recordingSettings,
-        bool showButton = true) =>
-        Open(settings, yellowPages, playbackSettings, networkSettingsController, showButton);
-
-    IAsyncDisposable? Open(
-        GenesisChannelNotificationSettings settings,
-        GenesisYellowPageConfiguration yellowPages,
-        GenesisGuiNextPlaybackSettings playbackSettings,
-        IGenesisNetworkSettingsController networkSettingsController,
-        GenesisRecordingOutputDirectorySettings? recordingSettings,
-        IGuiNextNetworkSettingsAdapter? networkAdapter,
-        bool showButton = true) =>
-        Open(settings, yellowPages, playbackSettings, networkSettingsController, recordingSettings, showButton);
-}
-
 internal sealed class SystemGenesisInteractiveMainWindowSurfaceTarget :
     IGenesisMainWindowSurfaceTarget
 {
@@ -72,11 +32,7 @@ internal sealed class SystemGenesisInteractiveMainWindowSurfaceTarget :
         long,
         GenesisGuiNextApplicationState?,
         GenesisChannelNotificationRuntime> _notificationRuntimeFactory;
-    private readonly Func<long, IGenesisChannelNotificationSettingsPlacement?>
-        _notificationSettingsPlacementFactory;
-    private readonly IGenesisNetworkSettingsController _networkSettingsController;
     private readonly GenesisRecordingOutputDirectorySettings? _recordingSettings;
-    private readonly GenesisAppearanceSettings? _appearanceSettings;
     private readonly NovaBackupService? _backupService;
     private readonly bool _startInitialRefresh;
 
@@ -195,7 +151,6 @@ internal sealed class SystemGenesisInteractiveMainWindowSurfaceTarget :
             resizeGuardFactory,
             guiNextStateFactory,
             notificationRuntimeFactory,
-            CaptureSystemNotificationSettingsPlacement,
             GenesisUnavailableNetworkSettingsController.Instance)
     {
     }
@@ -211,11 +166,8 @@ internal sealed class SystemGenesisInteractiveMainWindowSurfaceTarget :
             long,
             GenesisGuiNextApplicationState?,
             GenesisChannelNotificationRuntime> notificationRuntimeFactory,
-        Func<long, IGenesisChannelNotificationSettingsPlacement?>
-            notificationSettingsPlacementFactory,
         IGenesisNetworkSettingsController networkSettingsController,
         GenesisRecordingOutputDirectorySettings? recordingSettings = null, bool ownsGuiNextState = true,
-        GenesisAppearanceSettings? appearanceSettings = null,
         NovaBackupService? backupService = null,
         bool startInitialRefresh = true)
     {
@@ -233,7 +185,6 @@ internal sealed class SystemGenesisInteractiveMainWindowSurfaceTarget :
         ArgumentNullException.ThrowIfNull(resizeGuardFactory);
         ArgumentNullException.ThrowIfNull(guiNextStateFactory);
         ArgumentNullException.ThrowIfNull(notificationRuntimeFactory);
-        ArgumentNullException.ThrowIfNull(notificationSettingsPlacementFactory);
         ArgumentNullException.ThrowIfNull(networkSettingsController);
         _surfaceTarget = surfaceTarget;
         _bridgeFactory = bridgeFactory is IGenesisChannelRefreshInteractionBridgeFactory
@@ -244,10 +195,7 @@ internal sealed class SystemGenesisInteractiveMainWindowSurfaceTarget :
         _resizeGuardFactory = resizeGuardFactory;
         _guiNextStateFactory = guiNextStateFactory;
         _notificationRuntimeFactory = notificationRuntimeFactory;
-        _notificationSettingsPlacementFactory = notificationSettingsPlacementFactory;
-        _networkSettingsController = networkSettingsController;
         _recordingSettings = recordingSettings;
-        _appearanceSettings = appearanceSettings;
         _backupService = backupService;
         _ownsGuiNextState = ownsGuiNextState;
         _startInitialRefresh = startInitialRefresh;
@@ -259,7 +207,6 @@ internal sealed class SystemGenesisInteractiveMainWindowSurfaceTarget :
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(viewModel);
-        viewModel.AppearanceSettings = _appearanceSettings;
         viewModel.BackupService = _backupService;
         var surfaceLifetime = await _surfaceTarget.OpenAsync(
             windowToken,
@@ -270,7 +217,6 @@ internal sealed class SystemGenesisInteractiveMainWindowSurfaceTarget :
             return null;
         }
 
-        SystemGenesisGuiNextSettingsWindowFeedback.ReportAppearanceLoadFailure((nint)windowToken, _appearanceSettings?.Error);
         IAsyncDisposable? resizeGuard;
         try
         {
@@ -343,22 +289,6 @@ internal sealed class SystemGenesisInteractiveMainWindowSurfaceTarget :
                 // Shared Yellow Page binding is auxiliary. The router retains its
                 // startup fallback so an otherwise valid GUI can still refresh.
                 FileNovaLogger.Default.Log(LogLevel.Warning, "Failed to bind Yellow Page router to GUI Next state.", exception);
-            }
-        }
-
-        IGenesisChannelNotificationSettingsPlacement? notificationSettingsPlacement = null;
-        if (guiNextState is not null)
-        {
-            try
-            {
-                notificationSettingsPlacement =
-                    _notificationSettingsPlacementFactory(windowToken);
-            }
-            catch (Exception exception)
-            {
-                // Settings presentation is auxiliary. Native capture failures must
-                // never reject an otherwise valid Genesis main-window surface.
-                FileNovaLogger.Default.Log(LogLevel.Warning, "Failed to capture notification settings placement.", exception);
             }
         }
 
@@ -449,35 +379,10 @@ internal sealed class SystemGenesisInteractiveMainWindowSurfaceTarget :
         }
         catalogSession.StartAutoRefresh(_autoRefreshInterval);
 
-        IAsyncDisposable? notificationSettingsLifetime = null;
-        if (guiNextState is not null && notificationSettingsPlacement is not null)
-        {
-            try
-            {
-                notificationSettingsLifetime =
-                    notificationSettingsPlacement.Open(
-                        guiNextState.Notifications,
-                        guiNextState.YellowPages,
-                        guiNextState.Playback,
-                        _networkSettingsController,
-                        _recordingSettings,
-                        viewModel.NetworkSettingsAdapter,
-                        guiNextState.Connection,
-                        showButton: false);
-            }
-            catch (Exception exception)
-            {
-                // Settings presentation is optional and cannot fault catalog refresh
-                // or reject the established main GUI lifetime.
-                FileNovaLogger.Default.Log(LogLevel.Warning, "Failed to open notification settings placement.", exception);
-            }
-        }
-
         return new CompositeLifetime(
             surfaceLifetime,
             bridgeLifetime,
             catalogSession,
-            notificationSettingsLifetime,
             notificationRuntime.Lifetime,
             guiNextState,
             resizeGuard,
@@ -514,20 +419,6 @@ internal sealed class SystemGenesisInteractiveMainWindowSurfaceTarget :
         guiNextState is null
             ? GenesisChannelNotificationRuntime.Empty
             : SystemGenesisGuiNextNotificationRuntime.Create(windowToken, guiNextState);
-
-    private static IGenesisChannelNotificationSettingsPlacement?
-        CaptureSystemNotificationSettingsPlacement(long windowToken)
-    {
-        if (!OperatingSystem.IsWindows())
-        {
-            return null;
-        }
-
-        var placement = GenesisChannelNotificationSettingsButtonPlacement.Capture(windowToken);
-        return placement is null
-            ? null
-            : new SystemNotificationSettingsPlacement(placement);
-    }
 
     private static async ValueTask DisposeRejectedSurfaceAsync(
         IAsyncDisposable surfaceLifetime)
@@ -634,7 +525,6 @@ internal sealed class SystemGenesisInteractiveMainWindowSurfaceTarget :
 
     private static async ValueTask DisposeCompositeAsync(
         IAsyncDisposable catalogLifetime,
-        IAsyncDisposable? notificationSettingsLifetime,
         IAsyncDisposable notificationLifetime,
         GenesisGuiNextApplicationState? guiNextState,
         IAsyncDisposable bridgeLifetime,
@@ -646,19 +536,6 @@ internal sealed class SystemGenesisInteractiveMainWindowSurfaceTarget :
         }
         finally
         {
-            if (notificationSettingsLifetime is not null)
-            {
-                try
-                {
-                    await notificationSettingsLifetime.DisposeAsync().ConfigureAwait(false);
-                }
-                catch (Exception exception)
-                {
-                    // Settings presentation is auxiliary and cannot block cleanup.
-                    FileNovaLogger.Default.Log(LogLevel.Warning, "Failed to dispose notification settings lifetime.", exception);
-                }
-            }
-
             try
             {
                 await notificationLifetime.DisposeAsync().ConfigureAwait(false);
@@ -698,7 +575,6 @@ internal sealed class SystemGenesisInteractiveMainWindowSurfaceTarget :
         private readonly IAsyncDisposable _surfaceLifetime;
         private readonly IAsyncDisposable _bridgeLifetime;
         private readonly GenesisChannelCatalogSession _catalogSession;
-        private readonly IAsyncDisposable? _notificationSettingsLifetime;
         private readonly IAsyncDisposable _notificationLifetime;
         private readonly GenesisGuiNextApplicationState? _guiNextState;
         private readonly bool _ownsGuiNextState;
@@ -711,7 +587,6 @@ internal sealed class SystemGenesisInteractiveMainWindowSurfaceTarget :
             IAsyncDisposable surfaceLifetime,
             IAsyncDisposable bridgeLifetime,
             GenesisChannelCatalogSession catalogSession,
-            IAsyncDisposable? notificationSettingsLifetime,
             IAsyncDisposable notificationLifetime,
             GenesisGuiNextApplicationState? guiNextState,
             IAsyncDisposable resizeGuard,
@@ -722,7 +597,6 @@ internal sealed class SystemGenesisInteractiveMainWindowSurfaceTarget :
             _surfaceLifetime = surfaceLifetime;
             _bridgeLifetime = bridgeLifetime;
             _catalogSession = catalogSession;
-            _notificationSettingsLifetime = notificationSettingsLifetime;
             _notificationLifetime = notificationLifetime;
             _guiNextState = guiNextState;
             _ownsGuiNextState = ownsGuiNextState;
@@ -763,7 +637,6 @@ internal sealed class SystemGenesisInteractiveMainWindowSurfaceTarget :
             {
                 await DisposeCompositeAsync(
                     _catalogSession,
-                    _notificationSettingsLifetime,
                     _notificationLifetime,
                     _ownsGuiNextState ? _guiNextState : null,
                     _bridgeLifetime,
@@ -782,60 +655,6 @@ internal sealed class SystemGenesisInteractiveMainWindowSurfaceTarget :
                 }
             }
         }
-    }
-
-    private sealed class SystemNotificationSettingsPlacement :
-        IGenesisChannelNotificationSettingsPlacement
-    {
-        public IAsyncDisposable? Open(GenesisChannelNotificationSettings settings,
-            GenesisYellowPageConfiguration yellowPages, GenesisGuiNextPlaybackSettings playbackSettings,
-            IGenesisNetworkSettingsController networkSettingsController,
-            GenesisRecordingOutputDirectorySettings? recordingSettings, IGuiNextNetworkSettingsAdapter? networkAdapter,
-            GenesisGuiNextConnectionSettings connectionSettings, bool showButton = true) =>
-            _placement.Open(settings, yellowPages, playbackSettings, networkSettingsController,
-                showButton, recordingSettings, networkAdapter, connectionSettings);
-
-        private readonly GenesisChannelNotificationSettingsButtonPlacement _placement;
-
-        public SystemNotificationSettingsPlacement(
-            GenesisChannelNotificationSettingsButtonPlacement placement)
-        {
-            _placement = placement;
-        }
-
-        public IAsyncDisposable? Open(
-            GenesisChannelNotificationSettings settings,
-            GenesisYellowPageConfiguration yellowPages,
-            GenesisGuiNextPlaybackSettings playbackSettings,
-            IGenesisNetworkSettingsController networkSettingsController,
-            bool showButton = true) =>
-            _placement.Open(
-                settings,
-                yellowPages,
-                playbackSettings,
-                networkSettingsController,
-                showButton);
-
-        public IAsyncDisposable? Open(
-            GenesisChannelNotificationSettings settings,
-            GenesisYellowPageConfiguration yellowPages,
-            GenesisGuiNextPlaybackSettings playbackSettings,
-            IGenesisNetworkSettingsController networkSettingsController,
-            GenesisRecordingOutputDirectorySettings? recordingSettings,
-            bool showButton = true) =>
-            _placement.Open(settings, yellowPages, playbackSettings, networkSettingsController,
-                showButton, recordingSettings);
-
-        public IAsyncDisposable? Open(
-            GenesisChannelNotificationSettings settings,
-            GenesisYellowPageConfiguration yellowPages,
-            GenesisGuiNextPlaybackSettings playbackSettings,
-            IGenesisNetworkSettingsController networkSettingsController,
-            GenesisRecordingOutputDirectorySettings? recordingSettings,
-            IGuiNextNetworkSettingsAdapter? networkAdapter,
-            bool showButton = true) =>
-            _placement.Open(settings, yellowPages, playbackSettings, networkSettingsController,
-                showButton, recordingSettings, networkAdapter);
     }
 
     private sealed class NoopResizeGuard : IAsyncDisposable

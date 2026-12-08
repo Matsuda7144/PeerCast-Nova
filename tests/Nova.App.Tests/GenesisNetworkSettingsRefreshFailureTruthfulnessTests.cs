@@ -38,22 +38,18 @@ public sealed class GenesisNetworkSettingsRefreshFailureTruthfulnessTests
         controller.FailSnapshotRead = true;
 
         viewModel.RefreshStatus();
-        var content = GenesisNetworkSettingsWindowContent.Create(viewModel);
+        var presentation = GenesisNetworkSettingsPresentation.Create(viewModel);
 
         Assert.False(viewModel.IsRuntimeStatusCurrent);
         Assert.Equal("Network status refresh failed.", viewModel.ErrorMessage);
-        Assert.Contains("Listener: Unknown (refresh failed)", content.StatusLines);
-        Assert.Contains("Bound endpoint: —", content.StatusLines);
-        Assert.Contains("Relay connections: Unknown", content.StatusLines);
-        Assert.Contains("Direct listeners: Unknown", content.StatusLines);
-        Assert.Contains("IPv4 reachability: Unknown", content.StatusLines);
-        Assert.Contains("IPv6 reachability: Unknown", content.StatusLines);
-        Assert.Contains("External IPv4: —", content.StatusLines);
-        Assert.Contains("External IPv6: —", content.StatusLines);
-        Assert.Equal(
-            "Network status refresh failed. Listener editing and port checks are unavailable until current backend status can be confirmed.",
-            content.AvailabilityNote);
-        Assert.DoesNotContain("active backend", content.AvailabilityNote);
+        Assert.Equal("Unknown (refresh failed)", presentation.ListenerStateText);
+        Assert.Equal("—", presentation.BoundEndpointText);
+        Assert.Equal("Unknown", presentation.RelayConnectionsText);
+        Assert.Equal("Unknown", presentation.DirectListenersText);
+        Assert.Equal("Unknown", presentation.Ipv4ReachabilityText);
+        Assert.Equal("Unknown", presentation.Ipv6ReachabilityText);
+        Assert.Equal("—", presentation.ExternalIpv4Text);
+        Assert.Equal("—", presentation.ExternalIpv6Text);
     }
 
     private sealed class FailingSnapshotController : IGenesisNetworkSettingsController

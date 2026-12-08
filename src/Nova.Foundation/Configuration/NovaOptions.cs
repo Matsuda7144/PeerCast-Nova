@@ -20,8 +20,6 @@ public sealed record NovaOptions
 
     public bool DeleteFlvAfterAutoRemux { get; init; }
 
-    public NovaGuiMode GuiMode { get; init; } = NovaGuiMode.Modern;
-
     public bool AutoRefreshAtStart { get; init; } = true;
 
     public int? AutoRefreshIntervalMinutes { get; init; }

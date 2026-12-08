@@ -144,7 +144,7 @@ public sealed partial class SmartRelayWanTests
             var surface = new SystemGenesisInteractiveMainWindowSurfaceTarget(new StartupSurface(), new StartupBridge(rejectBridge),
                 EmptyGenesisChannelCatalog.Instance, TimeSpan.FromDays(1),
                 _ => StartupLifetime.Instance, _ => test.Base.State,
-                static (_, _) => GenesisChannelNotificationRuntime.Empty, _ => null,
+                static (_, _) => GenesisChannelNotificationRuntime.Empty,
                 GenesisUnavailableNetworkSettingsController.Instance, ownsGuiNextState: false);
             var window = await surface.OpenAsync(42, model, test.Token);
             var snapshot = owner.ReadSnapshot();

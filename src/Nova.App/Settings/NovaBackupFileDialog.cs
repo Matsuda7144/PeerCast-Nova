@@ -23,7 +23,7 @@ internal static class NovaBackupFileDialog
 
     internal readonly record struct BrowseResult(string? SelectedPath, bool Failed);
 
-    internal delegate bool ShowFileDialog(ref GenesisGuiNextPlaybackSettingsWindow.OpenFileName dialog);
+    internal delegate bool ShowFileDialog(ref GenesisWin32FileDialog.OpenFileName dialog);
 
     internal static string CreateSuggestedBackupFileName() =>
         string.Create(
@@ -142,7 +142,7 @@ internal static class NovaBackupFileDialog
         nint fileBuffer = 0;
         try
         {
-            var capacity = GenesisGuiNextPlaybackSettingsWindow.BrowseFileCapacity;
+            var capacity = GenesisWin32FileDialog.BrowseFileCapacity;
             var characters = new char[capacity];
             if (!string.IsNullOrWhiteSpace(initialFileName))
             {
@@ -156,9 +156,9 @@ internal static class NovaBackupFileDialog
 
             fileBuffer = Marshal.AllocHGlobal(checked(characters.Length * sizeof(char)));
             Marshal.Copy(characters, 0, fileBuffer, characters.Length);
-            var dialog = new GenesisGuiNextPlaybackSettingsWindow.OpenFileName
+            var dialog = new GenesisWin32FileDialog.OpenFileName
             {
-                StructSize = (uint)Marshal.SizeOf<GenesisGuiNextPlaybackSettingsWindow.OpenFileName>(),
+                StructSize = (uint)Marshal.SizeOf<GenesisWin32FileDialog.OpenFileName>(),
                 Owner = owner,
                 Filter = ZipFilter,
                 File = fileBuffer,
@@ -182,7 +182,7 @@ internal static class NovaBackupFileDialog
             Marshal.Copy(fileBuffer, characters, 0, characters.Length);
             var terminator = Array.IndexOf(characters, '\0');
             if (terminator <= 0 ||
-                !GenesisGuiNextPlaybackSettingsWindow.TryResolveBrowsePath(
+                !GenesisWin32FileDialog.TryResolveBrowsePath(
                     new string(characters, 0, terminator),
                     out var selectedPath))
             {

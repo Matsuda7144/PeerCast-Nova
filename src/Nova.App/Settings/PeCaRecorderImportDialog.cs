@@ -544,13 +544,13 @@ internal static class PeCaRecorderImportDialog
             nint fileBuffer = 0;
             try
             {
-                var capacity = GenesisGuiNextPlaybackSettingsWindow.BrowseFileCapacity;
+                var capacity = GenesisWin32FileDialog.BrowseFileCapacity;
                 var characters = new char[capacity];
                 fileBuffer = Marshal.AllocHGlobal(checked(characters.Length * sizeof(char)));
                 Marshal.Copy(characters, 0, fileBuffer, characters.Length);
-                var dialog = new GenesisGuiNextPlaybackSettingsWindow.OpenFileName
+                var dialog = new GenesisWin32FileDialog.OpenFileName
                 {
-                    StructSize = (uint)Marshal.SizeOf<GenesisGuiNextPlaybackSettingsWindow.OpenFileName>(),
+                    StructSize = (uint)Marshal.SizeOf<GenesisWin32FileDialog.OpenFileName>(),
                     Owner = owner,
                     Filter = filter,
                     File = fileBuffer,
@@ -571,7 +571,7 @@ internal static class PeCaRecorderImportDialog
                     return null;
                 }
 
-                return GenesisGuiNextPlaybackSettingsWindow.TryResolveBrowsePath(
+                return GenesisWin32FileDialog.TryResolveBrowsePath(
                     new string(characters, 0, terminator),
                     out var selectedPath)
                     ? selectedPath

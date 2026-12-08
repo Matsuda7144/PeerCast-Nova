@@ -78,13 +78,11 @@ internal sealed partial class GenesisIntegratedSettingsController
     private bool PlaybackCategory => _settingsCategory == GenesisIntegratedSettingsCategory.Playback;
     private bool PathCategory => PlaybackCategory || _settingsCategory == GenesisIntegratedSettingsCategory.Recording;
 
-    private bool SettingsError => _settingsCategory == GenesisIntegratedSettingsCategory.General
-        ? _generalSettings?.IsError == true
-        : PathCategory
-            ? _pathSettings?.IsError == true
-            : NetworkCategory
-                ? NetworkSettingsError
-                : BackupCategory ? _backupError : _notificationError;
+    private bool SettingsError => PathCategory
+        ? _pathSettings?.IsError == true
+        : NetworkCategory
+            ? NetworkSettingsError
+            : BackupCategory ? _backupError : UpdateCategory ? false : _notificationError;
 
     private void CreateSettingsCategories(nint instance)
     {
@@ -126,7 +124,7 @@ internal sealed partial class GenesisIntegratedSettingsController
             (nint)SettingsPathId,
             instance,
             0);
-        _ = SendMessageW(_settingsPath, 0x00C5, GenesisGuiNextPlaybackSettingsWindow.BrowseFileCapacity - 1, 0); // EM_SETLIMITTEXT
+        _ = SendMessageW(_settingsPath, 0x00C5, GenesisWin32FileDialog.BrowseFileCapacity - 1, 0); // EM_SETLIMITTEXT
         _settingsBrowse = Button("参照…", SettingsBrowseId);
         _lowLatencyPlayback = Check("低遅延再生", LowLatencyPlaybackId);
         _externalPlayerArgsLabel = CreateWindowExW(0, "STATIC", "起動引数", WindowStyleChild | WindowStyleVisible, 0, 0, 1, 1, _settingsPane, 0, instance, 0);
@@ -210,42 +208,67 @@ internal sealed partial class GenesisIntegratedSettingsController
         CreateBackupSettingsCategory(instance);
     }
 
-    private void SelectSettingsCategory(GenesisIntegratedSettingsCategory category)
+    private GenesisIntegratedSettingsCategory ResolveInitialCategory()
     {
-        if (_settingsCategory == category)
+        if (_pathSettings?.Available(GenesisIntegratedSettingsCategory.Playback) == true)
         {
-            return;
+            return GenesisIntegratedSettingsCategory.Playback;
         }
 
+        if (_pathSettings?.Available(GenesisIntegratedSettingsCategory.Recording) == true)
+        {
+            return GenesisIntegratedSettingsCategory.Recording;
+        }
+
+        if (_host.ViewModel.NotificationSettings is not null)
+        {
+            return GenesisIntegratedSettingsCategory.Notifications;
+        }
+
+        if (_connectionPage is not null)
+        {
+            return GenesisIntegratedSettingsCategory.Connection;
+        }
+
+        if (_ypPage is not null)
+        {
+            return GenesisIntegratedSettingsCategory.YellowPages;
+        }
+
+        if (_host.ViewModel.BackupService is not null)
+        {
+            return GenesisIntegratedSettingsCategory.Backup;
+        }
+
+        return GenesisIntegratedSettingsCategory.Update;
+    }
+
+    private bool TryOpenCategory(GenesisIntegratedSettingsCategory category)
+    {
         if (category is GenesisIntegratedSettingsCategory.Playback or GenesisIntegratedSettingsCategory.Recording && _pathSettings?.Available(category) != true)
         {
-            return;
+            return false;
         }
 
         if (category == GenesisIntegratedSettingsCategory.Notifications && _host.ViewModel.NotificationSettings is null)
         {
-            return;
+            return false;
         }
 
         if ((category == GenesisIntegratedSettingsCategory.Connection && _connectionPage is null) ||
             (category == GenesisIntegratedSettingsCategory.YellowPages && _ypPage is null) ||
             (category == GenesisIntegratedSettingsCategory.Backup && _host.ViewModel.BackupService is null))
         {
-            return;
+            return false;
         }
 
         CloseNetworkSettingsPages();
-        _generalSettings!.Close();
-        _pathSettings!.Close();
+        _pathSettings?.Close();
         _settingsCategoryRevision++;
         _settingsCategory = category;
-        if (category == GenesisIntegratedSettingsCategory.General)
+        if (PathCategory)
         {
-            _ = _generalSettings.Open();
-        }
-        else if (PathCategory)
-        {
-            _ = _pathSettings.Open(category);
+            _ = _pathSettings!.Open(category);
         }
         else if (category == GenesisIntegratedSettingsCategory.Connection)
         {
@@ -260,40 +283,49 @@ internal sealed partial class GenesisIntegratedSettingsController
             _backupError = false;
             _backupMessage = "「ZIP にバックアップ…」または「ZIP から復元…」を選択してください。";
         }
-        else
+        else if (category == GenesisIntegratedSettingsCategory.Notifications)
         {
             _notificationError = false;
             _notificationMessage = "変更は即時に保存・反映されます。保存・キャンセル操作はありません。";
         }
 
         ShowSettingsCategory();
-        Refresh();
-        _ = SetFocus(category switch
+        return true;
+    }
+
+    private nint ResolveInitialFocus(GenesisIntegratedSettingsCategory category) => category switch
+    {
+        GenesisIntegratedSettingsCategory.Playback =>
+            _pathSettings!.PlayerMode == GenesisPlaybackPlayerMode.Internal ? _internalPlayerChoice : _externalPlayerChoice,
+        GenesisIntegratedSettingsCategory.Recording => _settingsPath,
+        GenesisIntegratedSettingsCategory.Notifications => _notifyNew,
+        GenesisIntegratedSettingsCategory.Connection or GenesisIntegratedSettingsCategory.YellowPages => NetworkInitialFocus,
+        GenesisIntegratedSettingsCategory.Backup => _backupExport,
+        _ => _checkUpdates,
+    };
+
+    private void SelectSettingsCategory(GenesisIntegratedSettingsCategory category)
+    {
+        if (_settingsCategory == category || !TryOpenCategory(category))
         {
-            GenesisIntegratedSettingsCategory.Playback =>
-                _pathSettings.PlayerMode == GenesisPlaybackPlayerMode.Internal ? _internalPlayerChoice : _externalPlayerChoice,
-            GenesisIntegratedSettingsCategory.Recording => _settingsPath,
-            GenesisIntegratedSettingsCategory.Notifications => _notifyNew,
-            GenesisIntegratedSettingsCategory.Connection or GenesisIntegratedSettingsCategory.YellowPages => NetworkInitialFocus,
-            GenesisIntegratedSettingsCategory.Backup => _backupExport,
-            _ => _modernChoice,
-        });
+            return;
+        }
+
+        Refresh();
+        _ = SetFocus(ResolveInitialFocus(category));
     }
 
     private void ShowSettingsCategory()
     {
-        var general = _settingsCategory == GenesisIntegratedSettingsCategory.General;
+        var update = UpdateCategory;
         var notification = _settingsCategory == GenesisIntegratedSettingsCategory.Notifications;
-        var hidePersistenceFooter = notification || BackupCategory;
+        var hidePersistenceFooter = notification || BackupCategory || update;
         void Show(nint control, bool visible) => _ = ShowWindow(control, visible ? ShowWindowShowNoActivate : ShowWindowHide);
-        Show(_classicChoice, general);
-        Show(_modernChoice, general);
-        Show(_updateTitle, general);
-        Show(_updateStatus, general);
-        Show(_checkUpdates, general);
-        Show(_openReleasePage, general);
+        Show(_updateStatus, update);
+        Show(_checkUpdates, update);
+        Show(_openReleasePage, update);
         Show(_generalNotice, true); // YP タブで非表示にする共通テキストを他カテゴリでは復元する。
-        Show(_generalStatus, true);
+        Show(_generalStatus, !update);
         Show(_generalRuntime, !hidePersistenceFooter);
         Show(_generalConfigured, !hidePersistenceFooter);
         Show(_generalSave, !hidePersistenceFooter);
@@ -361,7 +393,7 @@ internal sealed partial class GenesisIntegratedSettingsController
     }
 
     private bool ReadSettingsPath(out string text) =>
-        ReadSettingsTextBox(_settingsPath, GenesisGuiNextPlaybackSettingsWindow.BrowseFileCapacity, out text);
+        ReadSettingsTextBox(_settingsPath, GenesisWin32FileDialog.BrowseFileCapacity, out text);
 
     private bool ReadExternalPlayerArguments(out string text) =>
         ReadSettingsTextBox(_externalPlayerArgs, 1025, out text);
@@ -484,7 +516,7 @@ internal sealed partial class GenesisIntegratedSettingsController
             var revision = _settingsCategoryRevision;
             // 参照ダイアログによる変更は下書きのみを更新し、永続化は保存ボタン時に行う。
             var selectedPath = PlaybackCategory
-                ? GenesisGuiNextPlaybackSettingsWindow.BrowseForPlayerFile(
+                ? GenesisWin32FileDialog.BrowseForPlayerFile(
                     _host.Owner, text, library: _pathSettings!.PlayerMode == GenesisPlaybackPlayerMode.Internal)
                 : default;
             var folder = category == GenesisIntegratedSettingsCategory.Recording
@@ -534,7 +566,7 @@ internal sealed partial class GenesisIntegratedSettingsController
             else if (id == NotifySoundBrowseId && control == _notifySoundBrowse)
             {
                 var revision = _settingsCategoryRevision;
-                var selected = GenesisGuiNextPlaybackSettingsWindow.BrowseForNotificationSoundFile(
+                var selected = GenesisWin32FileDialog.BrowseForNotificationSoundFile(
                     _host.Owner,
                     notifications.Current.CustomSoundFilePath);
                 if (IsOpen &&
@@ -912,45 +944,12 @@ internal sealed partial class GenesisIntegratedSettingsController
                     return;
                 }
 
-                if (_settingsCategory == GenesisIntegratedSettingsCategory.General)
+                if (UpdateCategory)
                 {
                     Refresh();
                 }
             });
         }, "Settings.CheckUpdates");
-    }
-
-    private void ObserveGeneralSave(Task<bool> save)
-    {
-        BackgroundTaskRunner.Run(async () =>
-        {
-            try
-            {
-                _ = await save.ConfigureAwait(false);
-            }
-            catch (Exception exception)
-            {
-                FileNovaLogger.Default.Log(LogLevel.Warning, "General settings save background operation failed.", exception);
-            }
-
-            _host.EnqueueUiAction(() =>
-            {
-                if (_generalSettings is null)
-                {
-                    return;
-                }
-
-                var saved = _generalSettings.CompleteSave(save);
-                if (IsOpen && _settingsCategory == GenesisIntegratedSettingsCategory.General)
-                {
-                    Refresh();
-                    if (saved && !_generalSettings.IsDirty)
-                    {
-                        _ = SetFocus(_generalBack);
-                    }
-                }
-            });
-        }, "Settings.GeneralSave");
     }
 
     private void ObserveRecordingSave(Task<GenesisRecordingOutputDirectorySaveResult> save, bool focusBackOnSuccess)

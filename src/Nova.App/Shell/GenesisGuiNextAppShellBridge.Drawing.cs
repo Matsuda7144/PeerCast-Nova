@@ -23,7 +23,7 @@ internal sealed partial class GenesisGuiNextAppShellBridge
             if (_publishing.DrawPanelItem(drawItem)) return true;
             if (DrawRecordingPanelItem(drawItem)) return true;
             if (DrawChannelCardItem(drawItem)) return true;
-            if (IsModern && drawItem.ControlType == 3 && _searchBox.IsYellowPageFilter(drawItem.ControlWindow))
+            if (drawItem.ControlType == 3 && _searchBox.IsYellowPageFilter(drawItem.ControlWindow))
                 return DrawYellowPageItem(drawItem);
             if (IsOwnerDrawButton(drawItem.ControlType) &&
                 drawItem.ControlId is CreateRuleControlId or EditRuleControlId)
@@ -32,9 +32,9 @@ internal sealed partial class GenesisGuiNextAppShellBridge
                     drawItem.ControlId == CreateRuleControlId ? "新規" : "編集", false);
             }
             if (IsOwnerDrawButton(drawItem.ControlType) &&
-                (drawItem.ControlId == RefreshControlId || IsModern && drawItem.ControlId == FavoriteControlId))
+                (drawItem.ControlId == RefreshControlId || drawItem.ControlId == FavoriteControlId))
             {
-                return IsModern ? DrawTopButton(drawItem) : DrawClassicRefreshButton(drawItem);
+                return DrawTopButton(drawItem);
             }
 
             if (IsOwnerDrawButton(drawItem.ControlType) &&
@@ -159,7 +159,6 @@ internal sealed partial class GenesisGuiNextAppShellBridge
                 return false;
             }
 
-            if (!IsModern) return DrawClassicNavigation(drawItem, itemIndex);
             var selected = _utilityNavigationSelection.IsSelected(itemIndex, _tabs.SelectedTab);
             var disabled = (drawItem.ItemState & DrawItemDisabled) != 0;
             FillRectangle(
@@ -181,7 +180,7 @@ internal sealed partial class GenesisGuiNextAppShellBridge
             DrawNavigationIcon(drawItem.DeviceContext, itemIndex, drawItem.ItemRectangle, disabled);
             labelRectangle.Left += Scale(38);
             labelRectangle.Right -= Scale(6);
-            var navLabel = GenesisGuiNextNavigationPresentation.NavigationEntriesFor(IsModern)
+            var navLabel = GenesisGuiNextNavigationPresentation.Entries
                 .FirstOrDefault(e => e.TabIndex == itemIndex).Label ?? string.Empty;
             _ = DrawTextW(
                 drawItem.DeviceContext,
@@ -433,7 +432,6 @@ internal sealed partial class GenesisGuiNextAppShellBridge
             nint notificationPointer,
             out nint result)
         {
-            if (!IsModern) return HandleClassicListViewCustomDraw(notificationPointer, out result);
             result = 0;
             if (notificationPointer == 0 ||
                 Volatile.Read(ref _detached) != 0)
@@ -525,11 +523,6 @@ internal sealed partial class GenesisGuiNextAppShellBridge
             }
 
             _ = SetBkMode((nint)deviceContext, TransparentBackgroundMode);
-            if (!IsModern)
-            {
-                return _backgroundBrush;
-            }
-
             if (pane == _sidebar) return _sidebarBrush;
             if (pane == _statusBar) return _topBrush;
             if (pane == _detailsPane) return _mainBrush;
@@ -545,13 +538,13 @@ internal sealed partial class GenesisGuiNextAppShellBridge
                 _ = SetTextColor((nint)deviceContext, GenesisGuiNextDesign.Text);
                 return _topBrush;
             }
-            _ = SetTextColor((nint)deviceContext, IsModern && pane == _statusBar ? GenesisGuiNextDesign.SecondaryText : TextColor);
-            if (pane == _detailsPane && UsesModernDetailsStaticPanelBrush(IsModern, UsesChannelCard, UsesRecordingPanel, _publishing.UsesPanel))
+            _ = SetTextColor((nint)deviceContext, pane == _statusBar ? GenesisGuiNextDesign.SecondaryText : TextColor);
+            if (pane == _detailsPane && UsesModernDetailsStaticPanelBrush(true, UsesChannelCard, UsesRecordingPanel, _publishing.UsesPanel))
             {
                 _ = SetBkColor((nint)deviceContext, GenesisGuiNextDesign.Panel);
                 return _topBrush;
             }
-            return IsModern && pane == _statusBar ? _topBrush : _backgroundBrush;
+            return pane == _statusBar ? _topBrush : _backgroundBrush;
         }
 
         public nint PrepareDarkControl(nuint deviceContext, nint pane)
@@ -569,9 +562,9 @@ internal sealed partial class GenesisGuiNextAppShellBridge
                 _ = SetTextColor((nint)deviceContext, GenesisGuiNextDesign.Text);
                 return _inputBrush;
             }
-            _ = SetBkColor((nint)deviceContext, IsModern && pane == _statusBar ? GenesisGuiNextDesign.Input : BackgroundColor);
+            _ = SetBkColor((nint)deviceContext, pane == _statusBar ? GenesisGuiNextDesign.Input : BackgroundColor);
             _ = SetTextColor((nint)deviceContext, TextColor);
-            return IsModern && pane == _statusBar ? _inputBrush : _backgroundBrush;
+            return pane == _statusBar ? _inputBrush : _backgroundBrush;
         }
 
         public void PaintSelectedRowAccent()
@@ -631,7 +624,7 @@ internal sealed partial class GenesisGuiNextAppShellBridge
                                 Right = accent.Right,
                                 Bottom = accent.Bottom,
                             },
-                            IsModern ? GenesisGuiNextDesign.Accent : AccentColor);
+                            GenesisGuiNextDesign.Accent);
                     }
                     finally
                     {

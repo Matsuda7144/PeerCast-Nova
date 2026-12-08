@@ -6,7 +6,7 @@ namespace PeerCast.Nova.App;
 internal sealed partial class GenesisPublishingTabController
 {
     internal bool UsesPanel => !_host.IsDetached &&
-        GenesisGuiNextPublishingModernLayout.Applies(_host.IsModern, _host.Tabs.SelectedTab);
+        GenesisGuiNextPublishingModernLayout.Applies(_host.Tabs.SelectedTab);
 
     private nint[] PublishingButtons => [_host.PublishingStartButton, _host.PublishingFinishButton, _host.PublishingInterruptButton,
         _publishingSettingsButton, _publishingServerCopy, _publishingKeyReveal, _publishingKeyCopy, .. PublishingEditorButtons];

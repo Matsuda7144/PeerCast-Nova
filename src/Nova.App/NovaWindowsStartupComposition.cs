@@ -123,7 +123,6 @@ public sealed class NovaWindowsStartupComposition
         CancellationToken cancellationToken = default)
     {
         var settingsStore = _options.ValidationProfile?.Settings ?? NovaSettingsStore.CreateDefault();
-        var appearance = new GenesisAppearanceSettings(settingsStore);
         var loadedOptions = TryLoadOptions(settingsStore);
         var autoRefreshInterval = _options.ChannelAutoRefreshInterval == GenesisChannelCatalogSession.DefaultAutoRefreshInterval &&
             loadedOptions?.AutoRefreshIntervalMinutes is >= 1 and <= 60
@@ -148,9 +147,8 @@ public sealed class NovaWindowsStartupComposition
                         return state;
                     },
                     CreateSystemNotificationRuntime,
-                    token => CaptureSystemNotificationSettingsPlacement(token, appearance, backupService, rootState),
-                    _options.NetworkSettingsController, recordingSettings, ownsGuiNextState: false, appearanceSettings: appearance, backupService: backupService, startInitialRefresh: startInitialRefresh),
-            loadApplicationState: true, appearance: appearance, settingsStore: settingsStore, maxConcurrentRecordings: maxConcurrentRecordings, cancellationToken: cancellationToken);
+                    _options.NetworkSettingsController, recordingSettings, ownsGuiNextState: false, backupService: backupService, startInitialRefresh: startInitialRefresh),
+            loadApplicationState: true, settingsStore: settingsStore, maxConcurrentRecordings: maxConcurrentRecordings, cancellationToken: cancellationToken);
     }
 
     private static PeerCast.Nova.Foundation.Configuration.NovaOptions? TryLoadOptions(NovaSettingsStore settingsStore)
@@ -171,19 +169,11 @@ public sealed class NovaWindowsStartupComposition
         Func<GenesisGuiNextPlaybackPreferencesSource, GenesisRecordingOutputDirectorySettings,
             IGenesisMainWindowSurfaceTarget> createSurface,
         GenesisRecordingOutputDirectorySettings? recordingSettings = null,
-        CancellationToken cancellationToken = default) =>
-        RunOwnedGenesisAsync(createSurface, recordingSettings, appearance: null, cancellationToken);
-
-    internal ValueTask<NovaWindowsStartupResult> RunOwnedGenesisAsync(
-        Func<GenesisGuiNextPlaybackPreferencesSource, GenesisRecordingOutputDirectorySettings,
-            IGenesisMainWindowSurfaceTarget> createSurface,
-        GenesisRecordingOutputDirectorySettings? recordingSettings,
-        GenesisAppearanceSettings? appearance,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(createSurface);
         return RunOwnedGenesisCoreAsync((paths, settings, _, _, _, _) => createSurface(paths, settings),
-            recordingSettings, loadApplicationState: false, appearance: appearance, cancellationToken: cancellationToken);
+            recordingSettings, loadApplicationState: false, cancellationToken: cancellationToken);
     }
 
     private async ValueTask<NovaWindowsStartupResult> RunOwnedGenesisCoreAsync(
@@ -191,7 +181,6 @@ public sealed class NovaWindowsStartupComposition
             INovaObsPublishingReadOnlyStatus, INovaGuiNextPublishingCommands, GenesisGuiNextApplicationState?, NovaBackupService?, IGenesisMainWindowSurfaceTarget> createSurface,
         GenesisRecordingOutputDirectorySettings? recordingSettings = null,
         bool loadApplicationState = false,
-        GenesisAppearanceSettings? appearance = null,
         NovaSettingsStore? settingsStore = null,
         int? maxConcurrentRecordings = null,
         CancellationToken cancellationToken = default)
@@ -249,7 +238,6 @@ public sealed class NovaWindowsStartupComposition
                     publishingSettings,
                     _publishingPreferencesStore,
                     recordingSettings,
-                    appearance,
                     autoBackupDirectory);
             }
             var publishingFactory = ReferenceEquals(_publishingRuntimeFactory, SystemNovaObsPublishingRuntimeFactory.Instance) && applicationState is not null
@@ -269,55 +257,12 @@ public sealed class NovaWindowsStartupComposition
                     windowStateStore: windowStateStore,
                     maximumActiveRecordingSessions: maxConcurrentRecordings)
                 : _genesisPlaybackControllerFactory!(paths, recordingSettings, applicationState?.PublicChannels);
-            while (true)
-            {
-                var switchRequested = 0;
-                using var windowCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-                Action<PeerCast.Nova.Foundation.Configuration.NovaGuiMode>? switchHandler = null;
-                if (appearance is not null)
-                {
-                    switchHandler = _ =>
-                    {
-                        Interlocked.Exchange(ref switchRequested, 1);
-                        // Win32 UI スレッド上の保存ハンドラからの同期再入デッドロックを防ぐ。
-                        ThreadPool.QueueUserWorkItem(static state =>
-                        {
-                            var cts = (CancellationTokenSource)state!;
-                            try { cts.Cancel(); }
-                            catch (ObjectDisposedException) { }
-                        }, windowCts);
-                    };
-                    appearance.ModeSwitchRequested += switchHandler;
-                }
-
-                try
-                {
-                    result = await RunGenesisAsync(
-                        createSurface(paths, recordingSettings, publishing.Status, publishing.Commands, applicationState, backupService),
-                        playbackWindowSurfaceTarget: null,
-                        playbackController,
-                        networkOwner,
-                        windowCts.Token).ConfigureAwait(false);
-                }
-                finally
-                {
-                    if (appearance is not null && switchHandler is not null)
-                    {
-                        appearance.ModeSwitchRequested -= switchHandler;
-                    }
-                }
-
-                if (appearance is not null &&
-                    !cancellationToken.IsCancellationRequested &&
-                    Volatile.Read(ref switchRequested) != 0 &&
-                    result is NovaWindowsStartupResult.Cancelled or NovaWindowsStartupResult.Completed)
-                {
-                    appearance.ApplyPendingRuntimeMode();
-                    continue;
-                }
-
-                break;
-            }
+            result = await RunGenesisAsync(
+                createSurface(paths, recordingSettings, publishing.Status, publishing.Commands, applicationState, backupService),
+                playbackWindowSurfaceTarget: null,
+                playbackController,
+                networkOwner,
+                cancellationToken).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -728,35 +673,6 @@ public sealed class NovaWindowsStartupComposition
             ? GenesisChannelNotificationRuntime.Empty
             : SystemGenesisGuiNextNotificationRuntime.Create(windowToken, guiNextState);
 
-    private static StartupNotificationSettingsPlacement?
-        CaptureSystemNotificationSettingsPlacement(
-            long windowToken,
-            GenesisAppearanceSettings? appearance = null,
-            NovaBackupService? backupService = null,
-            GenesisGuiNextApplicationState? applicationState = null)
-    {
-        if (!OperatingSystem.IsWindows())
-        {
-            return null;
-        }
-
-        var placement = GenesisChannelNotificationSettingsButtonPlacement.Capture(
-            windowToken,
-            appearance,
-            backupService,
-            applicationState is null ? null : result =>
-            {
-                applicationState.Tabs.RefreshAfterBackupRestore();
-                if (result.RestoredRecordingRulesSnapshot is { } snapshot)
-                {
-                    applicationState.Tabs.PublishRestoredRecordingRulesSnapshot(snapshot);
-                }
-            });
-        return placement is null
-            ? null
-            : new StartupNotificationSettingsPlacement(placement);
-    }
-
     private static async ValueTask StopHostAsync(
         INovaWindowsStartupHost host,
         bool hostStarted)
@@ -779,60 +695,6 @@ public sealed class NovaWindowsStartupComposition
                 NovaWindowsStartupResult.Faulted,
             _ => NovaWindowsStartupResult.StartupRejected,
         };
-
-    private sealed class StartupNotificationSettingsPlacement :
-        IGenesisChannelNotificationSettingsPlacement
-    {
-        public IAsyncDisposable? Open(GenesisChannelNotificationSettings settings,
-            GenesisYellowPageConfiguration yellowPages, GenesisGuiNextPlaybackSettings playbackSettings,
-            IGenesisNetworkSettingsController networkSettingsController,
-            GenesisRecordingOutputDirectorySettings? recordingSettings, IGuiNextNetworkSettingsAdapter? networkAdapter,
-            GenesisGuiNextConnectionSettings connectionSettings, bool showButton = true) =>
-            _placement.Open(settings, yellowPages, playbackSettings, networkSettingsController,
-                showButton, recordingSettings, networkAdapter, connectionSettings);
-
-        private readonly GenesisChannelNotificationSettingsButtonPlacement _placement;
-
-        public StartupNotificationSettingsPlacement(
-            GenesisChannelNotificationSettingsButtonPlacement placement)
-        {
-            _placement = placement;
-        }
-
-        public IAsyncDisposable? Open(
-            GenesisChannelNotificationSettings settings,
-            GenesisYellowPageConfiguration yellowPages,
-            GenesisGuiNextPlaybackSettings playbackSettings,
-            IGenesisNetworkSettingsController networkSettingsController,
-            bool showButton = true) =>
-            _placement.Open(
-                settings,
-                yellowPages,
-                playbackSettings,
-                networkSettingsController,
-                showButton);
-
-        public IAsyncDisposable? Open(
-            GenesisChannelNotificationSettings settings,
-            GenesisYellowPageConfiguration yellowPages,
-            GenesisGuiNextPlaybackSettings playbackSettings,
-            IGenesisNetworkSettingsController networkSettingsController,
-            GenesisRecordingOutputDirectorySettings? recordingSettings,
-            bool showButton = true) =>
-            _placement.Open(settings, yellowPages, playbackSettings, networkSettingsController,
-                showButton, recordingSettings);
-
-        public IAsyncDisposable? Open(
-            GenesisChannelNotificationSettings settings,
-            GenesisYellowPageConfiguration yellowPages,
-            GenesisGuiNextPlaybackSettings playbackSettings,
-            IGenesisNetworkSettingsController networkSettingsController,
-            GenesisRecordingOutputDirectorySettings? recordingSettings,
-            IGuiNextNetworkSettingsAdapter? networkAdapter,
-            bool showButton = true) =>
-            _placement.Open(settings, yellowPages, playbackSettings, networkSettingsController,
-                showButton, recordingSettings, networkAdapter);
-    }
 }
 
 internal interface INovaWindowsStartupHostFactory

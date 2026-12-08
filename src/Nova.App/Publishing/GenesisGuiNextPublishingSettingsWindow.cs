@@ -6,6 +6,8 @@ using static PeerCast.Nova.App.Win32NativeMethods;
 
 namespace PeerCast.Nova.App;
 
+internal enum GenesisPublishingSettingsKeyAction { None, Next, Previous, Close, ActivateButton }
+
 /// <summary>Owned Win32 editor. Async saving never calls native controls from its worker.</summary>
 internal sealed class GenesisGuiNextPublishingSettingsWindow : IGenesisPublishingSettingsWindow
 {
@@ -71,7 +73,16 @@ internal sealed class GenesisGuiNextPublishingSettingsWindow : IGenesisPublishin
         };
         return RegisterClassExW(ref wc) != 0;
     }
-    internal static int Scale(int value, uint dpi) => GenesisGuiNextConnectionSettingsWindow.Scale(value, dpi);
+    internal static int Scale(int value, uint dpi) => checked((int)((value * (long)dpi + 48) / 96));
+
+    private static GenesisPublishingSettingsKeyAction ResolveKey(uint message, nuint key, bool shift, bool button) =>
+        message != 0x0100 ? GenesisPublishingSettingsKeyAction.None : key switch
+        {
+            9 => shift ? GenesisPublishingSettingsKeyAction.Previous : GenesisPublishingSettingsKeyAction.Next,
+            27 => GenesisPublishingSettingsKeyAction.Close,
+            13 when button => GenesisPublishingSettingsKeyAction.ActivateButton,
+            _ => GenesisPublishingSettingsKeyAction.None,
+        };
     public void Activate() { if (IsOpen) { _ = ShowWindow(_window, 1); _ = SetForegroundWindow(_window); } }
     public void Dispose()
     {
@@ -123,16 +134,16 @@ internal sealed class GenesisGuiNextPublishingSettingsWindow : IGenesisPublishin
         if (!States.TryGetValue(unchecked((nint)data), out var state) || state.Closed) return DefSubclassProc(control, message, wParam, lParam);
         if (message == 0x0007) state.EnsureVisible(control);
         if (message == 0x020A) { _ = PostMessageW(state.Window, message, wParam, lParam); return 0; }
-        var action = GenesisGuiNextConnectionSettingsWindow.ResolveKey(message, wParam, GetKeyState(0x10) < 0, GetDlgCtrlID(control) is SaveId or CancelId);
+        var action = ResolveKey(message, wParam, GetKeyState(0x10) < 0, GetDlgCtrlID(control) is SaveId or CancelId);
         switch (action)
         {
-            case GenesisConnectionSettingsKeyAction.Next:
-            case GenesisConnectionSettingsKeyAction.Previous:
-                var next = GetNextDlgTabItem(state.Window, control, action == GenesisConnectionSettingsKeyAction.Previous);
+            case GenesisPublishingSettingsKeyAction.Next:
+            case GenesisPublishingSettingsKeyAction.Previous:
+                var next = GetNextDlgTabItem(state.Window, control, action == GenesisPublishingSettingsKeyAction.Previous);
                 if (next != 0) _ = SetFocus(next);
                 return 0;
-            case GenesisConnectionSettingsKeyAction.Close: _ = PostMessageW(state.Window, Close, 0, 0); return 0;
-            case GenesisConnectionSettingsKeyAction.ActivateButton: _ = SendMessageW(control, 0x00F5, 0, 0); return 0;
+            case GenesisPublishingSettingsKeyAction.Close: _ = PostMessageW(state.Window, Close, 0, 0); return 0;
+            case GenesisPublishingSettingsKeyAction.ActivateButton: _ = SendMessageW(control, 0x00F5, 0, 0); return 0;
         }
         return DefSubclassProc(control, message, wParam, lParam);
     }

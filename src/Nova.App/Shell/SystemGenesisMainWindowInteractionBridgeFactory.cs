@@ -167,8 +167,7 @@ internal sealed class SystemGenesisMainWindowInteractionBridgeFactory :
     }
 
     internal static bool RequiresStatusClock(
-        GenesisChannelCatalogSession? channelCatalogSession, bool modern = false) =>
-        modern || channelCatalogSession?.GuiNextTabs is not null;
+        GenesisChannelCatalogSession? channelCatalogSession) => true;
 
     public IAsyncDisposable? Create(long windowToken, GenesisMainViewModel viewModel)
     {
@@ -436,7 +435,7 @@ internal sealed class SystemGenesisMainWindowInteractionBridgeFactory :
                 }
 
             }
-            if (RequiresStatusClock(_channelCatalogSession, _viewModel.UsesModernAppearance))
+            if (RequiresStatusClock(_channelCatalogSession))
             {
                 _statusRefreshTimer = new Timer(
                     static state => ((BridgeState)state!).ObserveStatusTick(),
@@ -702,7 +701,7 @@ internal sealed class SystemGenesisMainWindowInteractionBridgeFactory :
                         _renderedColumns = newColumns;
                     }
 
-                    var rowValues = GenesisGuiNextChannelListStyle.Applies(_viewModel.UsesModernAppearance, selectedTab)
+                    var rowValues = GenesisGuiNextChannelListStyle.Applies(selectedTab)
                         ? rows.Select(row => GenesisGuiNextRecordingListPresentation.ModernValues(row, selectedTab, newColumns)).ToArray()
                         : rows.Select(GenesisGuiNextRecordingListPresentation.Values).ToArray();
                     Interlocked.Exchange(ref _selectionChangesSuppressed, 1);

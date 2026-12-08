@@ -3,25 +3,21 @@ namespace PeerCast.Nova.App.Tests;
 public sealed class GenesisWin32ScrollBarThemeTests
 {
     [Theory]
-    [InlineData(false, false, " ", " ")]
-    [InlineData(false, true, " ", " ")]
-    [InlineData(false, null, " ", " ")]
-    [InlineData(true, false, GenesisWin32ScrollBarTheme.DarkModeExplorerAppName, null)]
-    [InlineData(true, true, null, null)]
-    [InlineData(true, null, null, null)]
-    public void ResolveListViewThemeMatchesAppearanceAndHighContrast(
-        bool modernAppearance,
+    [InlineData(false, GenesisWin32ScrollBarTheme.DarkModeExplorerAppName, null)]
+    [InlineData(true, null, null)]
+    [InlineData(null, null, null)]
+    public void ResolveListViewThemeMatchesHighContrast(
         bool? highContrast,
         string? expectedAppName,
         string? expectedSubIdList)
     {
-        var (appName, subIdList) = GenesisWin32ScrollBarTheme.ResolveListViewTheme(modernAppearance, highContrast);
+        var (appName, subIdList) = GenesisWin32ScrollBarTheme.ResolveListViewTheme(highContrast);
         Assert.Equal(expectedAppName, appName);
         Assert.Equal(expectedSubIdList, subIdList);
     }
 
     [Fact]
-    public void ApplyListViewThemeAppliesDarkModeExplorerThenResetsHeaderThemeInModernMode()
+    public void ApplyListViewThemeAppliesDarkModeExplorerThenResetsHeaderTheme()
     {
         var calls = new List<(nint Window, string? AppName, string? SubIdList)>();
         var listView = (nint)0x1001;
@@ -29,7 +25,6 @@ public sealed class GenesisWin32ScrollBarThemeTests
 
         var applied = GenesisWin32ScrollBarTheme.ApplyListViewTheme(
             listView,
-            modernAppearance: true,
             () => false,
             (window, appName, subIdList) =>
             {
@@ -52,41 +47,11 @@ public sealed class GenesisWin32ScrollBarThemeTests
     }
 
     [Fact]
-    public void ApplyListViewThemeKeepsClassicModeAndSkipsHeaderLookup()
-    {
-        var calls = new List<(nint Window, string? AppName, string? SubIdList)>();
-        var headerLookups = 0;
-        var listView = (nint)0x1001;
-
-        var applied = GenesisWin32ScrollBarTheme.ApplyListViewTheme(
-            listView,
-            modernAppearance: false,
-            () => false,
-            (window, appName, subIdList) =>
-            {
-                calls.Add((window, appName, subIdList));
-                return 0;
-            },
-            _ =>
-            {
-                headerLookups++;
-                return (nint)0x2002;
-            });
-
-        Assert.True(applied);
-        Assert.Equal(0, headerLookups);
-        Assert.Equal(
-            [(listView, GenesisWin32ScrollBarTheme.DisabledThemeValue, GenesisWin32ScrollBarTheme.DisabledThemeValue)],
-            calls);
-    }
-
-    [Fact]
     public void ApplyListViewThemeReturnsFalseForZeroHandle()
     {
         var calls = 0;
         var applied = GenesisWin32ScrollBarTheme.ApplyListViewTheme(
             0,
-            modernAppearance: true,
             () => false,
             (_, _, _) => { calls++; return 0; },
             _ => 0);
@@ -99,7 +64,7 @@ public sealed class GenesisWin32ScrollBarThemeTests
     [InlineData(false, null)]
     [InlineData(true, null)]
     [InlineData(null, null)]
-    public void ApplyDarkScrollBarThemeAppliesExpectedThemeAndIgnoresClassicOrZeroHandle(
+    public void ApplyDarkScrollBarThemeAppliesExpectedThemeAndIgnoresZeroHandle(
         bool? highContrast,
         string? _)
     {
@@ -108,19 +73,12 @@ public sealed class GenesisWin32ScrollBarThemeTests
 
         Assert.False(GenesisWin32ScrollBarTheme.ApplyDarkScrollBarTheme(
             0,
-            applyDarkTheme: true,
-            () => highContrast,
-            (window, appName, subIdList) => { calls.Add((window, appName, subIdList)); return 0; }));
-        Assert.False(GenesisWin32ScrollBarTheme.ApplyDarkScrollBarTheme(
-            control,
-            applyDarkTheme: false,
             () => highContrast,
             (window, appName, subIdList) => { calls.Add((window, appName, subIdList)); return 0; }));
         Assert.Empty(calls);
 
         Assert.True(GenesisWin32ScrollBarTheme.ApplyDarkScrollBarTheme(
             control,
-            applyDarkTheme: true,
             () => highContrast,
             (window, appName, subIdList) => { calls.Add((window, appName, subIdList)); return 0; }));
 
