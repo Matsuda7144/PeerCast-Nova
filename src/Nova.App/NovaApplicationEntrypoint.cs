@@ -1,3 +1,4 @@
+using PeerCast.Nova.Foundation.Logging;
 using PeerCast.Nova.Playback;
 using PeerCast.Nova.Windows;
 
@@ -49,7 +50,10 @@ internal static class NovaApplicationEntrypoint
                 if (result is NovaWindowsStartupResult.Completed or NovaWindowsStartupResult.Cancelled) return 0;
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { return 0; }
-            catch (Exception) { }
+            catch (Exception exception)
+            {
+                FileNovaLogger.Default.Log(LogLevel.Warning, "Validation profile startup failed.", exception);
+            }
             await error.WriteLineAsync("Validation profile startup rejected. No production fallback.").ConfigureAwait(false);
             return 1;
         }

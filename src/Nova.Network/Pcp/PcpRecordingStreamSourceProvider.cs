@@ -216,6 +216,7 @@ public sealed class PcpRecordingStreamSourceProvider :
                 try
                 {
                     inner.Dispose();
+                    // IDisposable.Dispose の同期破棄境界でキャンセル済みポンプ完了を回収する（ConfigureAwait(false) 完結）。
                     pumpTask.GetAwaiter().GetResult();
                 }
                 finally

@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Runtime.InteropServices;
+using PeerCast.Nova.Foundation.Logging;
 using PeerCast.Nova.Network.Publishing;
 
 using static PeerCast.Nova.App.Win32NativeMethods;
@@ -246,7 +247,11 @@ internal sealed class GenesisGuiNextPublishingSettingsWindow : IGenesisPublishin
                     }
                 }
             }
-            catch { } // Empty list fails closed at Save/Start; never substitute another NIC.
+            catch (Exception exception)
+            {
+                // Empty list fails closed at Save/Start; never substitute another NIC.
+                FileNovaLogger.Default.Log(LogLevel.Debug, "Failed to enumerate LAN interfaces for publishing settings.", exception);
+            }
             if (selectedAddress.Length != 0 && !_lanChoices.Any(nic => nic.Id == selectedId && nic.Address == selectedAddress))
                 _lanChoices.Add(new(selectedId, "保存済み（未確認）", false, selectedAddress, "", 0));
             var combo = GetDlgItem(window, 1007);
@@ -469,7 +474,10 @@ internal sealed class GenesisGuiNextPublishingSettingsWindow : IGenesisPublishin
         private async Task ReleaseAsync()
         {
             try { await _stop.CancelAsync().ConfigureAwait(false); await _save.ConfigureAwait(false); }
-            catch { }
+            catch (Exception exception)
+            {
+                FileNovaLogger.Default.Log(LogLevel.Debug, "Publishing settings window release observed save termination error.", exception);
+            }
             finally { _stop.Dispose(); }
         }
         private void SetText(int id, string text) => _ = SetWindowTextW(GetDlgItem(window, id), text);

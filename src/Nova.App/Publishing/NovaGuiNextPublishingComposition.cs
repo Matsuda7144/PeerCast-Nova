@@ -1,3 +1,5 @@
+using PeerCast.Nova.Foundation.Logging;
+
 namespace PeerCast.Nova.App;
 
 /// <summary>
@@ -52,7 +54,10 @@ internal sealed class NovaGuiNextPublishingComposition : INovaObsPublishingReadO
     private void OnSettingsSavedUpdated(PublishingSettingsSnapshot snapshot)
     {
         try { _ = TryApplyLiveMetadata(snapshot); }
-        catch { }
+        catch (Exception exception)
+        {
+            FileNovaLogger.Default.Log(LogLevel.Warning, "Failed to apply live publishing metadata update.", exception);
+        }
     }
 
     // Application/testing access only. GUI binding receives stable interfaces.
