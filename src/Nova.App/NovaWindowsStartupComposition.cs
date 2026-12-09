@@ -238,7 +238,8 @@ public sealed class NovaWindowsStartupComposition
                     publishingSettings,
                     _publishingPreferencesStore,
                     recordingSettings,
-                    autoBackupDirectory);
+                    autoBackupDirectory,
+                    publishingPresetStore: PublishingPresetStore.CreateDefault());
             }
             var publishingFactory = ReferenceEquals(_publishingRuntimeFactory, SystemNovaObsPublishingRuntimeFactory.Instance) && applicationState is not null
                 ? new SystemNovaObsPublishingRuntimeFactory(applicationState, allowLan: _options.ValidationProfile is null,

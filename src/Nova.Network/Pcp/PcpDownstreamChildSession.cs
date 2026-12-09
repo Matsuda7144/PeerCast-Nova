@@ -977,6 +977,9 @@ public sealed partial class PcpDownstreamChildSession :
             PcpRelayChildEndReason.SinkFailed
                 when Volatile.Read(ref _writeFailed) != 0 =>
                     PcpDownstreamChildEndReason.WriteFailed,
+            PcpRelayChildEndReason.SinkFailed
+                when _operationToken.IsCancellationRequested =>
+                    PcpDownstreamChildEndReason.Stopped,
             PcpRelayChildEndReason.SinkFailed =>
                 PcpDownstreamChildEndReason.WriteFailed,
             _ => PcpDownstreamChildEndReason.Stopped,

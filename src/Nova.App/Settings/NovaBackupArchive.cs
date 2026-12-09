@@ -20,7 +20,8 @@ internal sealed record NovaBackupSummary(
     int NgChannelCount,
     int ChannelFilterCount,
     int RecordingRuleCount,
-    int RememberedChannelVolumeCount);
+    int RememberedChannelVolumeCount,
+    int PublishingPresetCount = 0);
 
 internal sealed record NovaBackupInspection(
     NovaBackupManifest Manifest,
@@ -40,15 +41,20 @@ internal sealed record NovaBackupBundle(
     GenesisGuiNextConnectionPreferences Connection,
     PublishingSettingsSnapshot Publishing,
     LibMpvPlaybackWindowState EmbeddedPlayerWindow,
-    IReadOnlyList<string> Warnings)
+    IReadOnlyList<string> Warnings,
+    IReadOnlyList<PublishingPreset>? PublishingPresets = null)
 {
+    internal IReadOnlyList<PublishingPreset> ResolvedPublishingPresets =>
+        PublishingPresets ?? Array.Empty<PublishingPreset>();
+
     internal NovaBackupSummary CreateSummary() => new(
         YellowPages.Count,
         Favorites.Count,
         NgChannels.Count,
         ChannelFilters.Count,
         RecordingRules.Rules.Count,
-        EmbeddedPlayerWindow.RememberedChannelVolumeCount);
+        EmbeddedPlayerWindow.RememberedChannelVolumeCount,
+        ResolvedPublishingPresets.Count);
 }
 
 /// <summary>
@@ -72,6 +78,7 @@ internal static class NovaBackupArchive
     internal const string PlaybackEntryName = "playback-preferences.json";
     internal const string ConnectionEntryName = "connection-preferences.json";
     internal const string PublishingEntryName = "publishing-preferences.json";
+    internal const string PublishingPresetsEntryName = "publishing-presets.json";
     internal const string EmbeddedPlayerWindowEntryName = "embedded-player-window.json";
 
     internal static readonly string[] SupportedDataEntries =
@@ -86,6 +93,7 @@ internal static class NovaBackupArchive
         PlaybackEntryName,
         ConnectionEntryName,
         PublishingEntryName,
+        PublishingPresetsEntryName,
         EmbeddedPlayerWindowEntryName,
     ];
 
@@ -381,6 +389,10 @@ internal static class NovaBackupArchive
             Path.Combine(stagingDirectory, PublishingEntryName));
         await publishingStore.SaveAsync(bundle.Publishing, cancellationToken).ConfigureAwait(false);
 
+        var publishingPresetStore = new PublishingPresetStore(
+            Path.Combine(stagingDirectory, PublishingPresetsEntryName));
+        publishingPresetStore.SaveAll(bundle.ResolvedPublishingPresets);
+
         var windowStateBytes = JsonSerializer.SerializeToUtf8Bytes(
             bundle.EmbeddedPlayerWindow.Normalized(),
             JsonOptions);
@@ -497,6 +509,11 @@ internal static class NovaBackupArchive
                 Path.Combine(stagingDirectory, PublishingEntryName)).LoadAsync(cancellationToken).ConfigureAwait(false)
             : PublishingSettingsSnapshot.Default;
 
+        var publishingPresets = included.Contains(PublishingPresetsEntryName)
+            ? new PublishingPresetStore(
+                Path.Combine(stagingDirectory, PublishingPresetsEntryName)).LoadStrict()
+            : Array.Empty<PublishingPreset>();
+
         LibMpvPlaybackWindowState windowState;
         if (included.Contains(EmbeddedPlayerWindowEntryName))
         {
@@ -526,7 +543,8 @@ internal static class NovaBackupArchive
             connection,
             publishing,
             windowState,
-            warnings);
+            warnings,
+            publishingPresets);
     }
 
     private static System.Collections.ObjectModel.ReadOnlyCollection<string> CollectPathWarnings(
