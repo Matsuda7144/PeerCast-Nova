@@ -138,9 +138,17 @@ internal sealed class GenesisSharedPcpPlaybackRuntime :
                     {
                         cancellationToken.ThrowIfCancellationRequested();
                         consumer = consumerFactory(source.ChannelId, owner.SessionId);
-                        registration = await owner.Coordinator
-                            .AttachPlaybackConsumerAsync(consumer)
-                            .ConfigureAwait(false);
+                        try
+                        {
+                            registration = await owner.Coordinator
+                                .AttachPlaybackConsumerAsync(consumer)
+                                .ConfigureAwait(false);
+                        }
+                        catch (ObjectDisposedException) when (!created)
+                        {
+                            // RetireOwnerAsync may dispose the coordinator between CanAcceptConsumers and attach.
+                            registration = null;
+                        }
                         if (registration is null)
                         {
                             if (created)
@@ -346,6 +354,11 @@ internal sealed class GenesisSharedPcpPlaybackRuntime :
                                     "The shared PCP channel owner has not started."),
                                 ownerLease);
                             ownerLease = null;
+                        }
+                        catch (ObjectDisposedException) when (!created)
+                        {
+                            // RetireOwnerAsync may dispose the coordinator before WaitForReadinessAsync runs.
+                            staleOwner = owner;
                         }
                         catch (Exception exception)
                         {

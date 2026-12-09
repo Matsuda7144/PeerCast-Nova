@@ -329,6 +329,120 @@ public sealed class GenesisSharedPcpPlaybackRuntimeTests
     }
 
     [Fact]
+    public async Task ReattachRetriesWhenExistingCoordinatorDisposesBeforeAttach()
+    {
+        await using var listener = new TcpTransportListener(
+            new IPEndPoint(IPAddress.Loopback, 0));
+        listener.Start();
+        using var timeout = new CancellationTokenSource(TestTimeout);
+        var acceptedCount = 0;
+        var firstAccepted = new TaskCompletionSource(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseFirst = new TaskCompletionSource(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        var firstServerTask = RunOneUpstreamAsync(
+            listener,
+            firstAccepted,
+            () => Interlocked.Increment(ref acceptedCount),
+            releaseFirst.Task,
+            timeout.Token);
+        using var tempDirectory = new TemporaryTestDirectory("owner-disposed-before-attach");
+        var composition = new PcpRecordingRuntimeComposition(tempDirectory.Path);
+        var runtime = new GenesisSharedPcpPlaybackRuntime(composition);
+        GenesisSharedPcpPlaybackAttachment? first = null;
+        GenesisSharedPcpPlaybackAttachment? second = null;
+        Task? secondServerTask = null;
+        var releaseReplacement = new TaskCompletionSource(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+
+        try
+        {
+            var source = new DailyPcpPlaybackSource(
+                IPAddress.Loopback.ToString(),
+                listener.LocalEndPoint.Port,
+                new ChannelId(ChannelGuid));
+            first = await runtime.AttachPlaybackAsync(
+                source,
+                static (_, _) => new NoOpPlaybackConsumer(),
+                timeout.Token);
+            await firstAccepted.Task.WaitAsync(timeout.Token);
+
+            var secondAccepted = new TaskCompletionSource(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            secondServerTask = RunOneUpstreamAsync(
+                listener,
+                secondAccepted,
+                () => Interlocked.Increment(ref acceptedCount),
+                releaseReplacement.Task,
+                timeout.Token);
+
+            var factoryCalls = 0;
+            Task? firstReleaseTask = null;
+            second = await runtime.AttachPlaybackAsync(
+                source,
+                (_, _) =>
+                {
+                    if (Interlocked.Increment(ref factoryCalls) == 1)
+                    {
+                        firstReleaseTask = first.Registration.DisposeAsync().AsTask();
+                        Assert.True(
+                            SpinWait.SpinUntil(
+                                () => composition.RelayRuntime.OwnedCoordinatorCount == 0,
+                                TestTimeout),
+                            "The retiring coordinator did not dispose before attach.");
+                    }
+
+                    return new NoOpPlaybackConsumer();
+                },
+                timeout.Token).WaitAsync(timeout.Token);
+
+            Assert.Equal(2, Volatile.Read(ref factoryCalls));
+            Assert.NotNull(firstReleaseTask);
+            await firstReleaseTask!.WaitAsync(timeout.Token);
+            await secondAccepted.Task.WaitAsync(timeout.Token);
+            await first.OwnerCompletion.WaitAsync(timeout.Token);
+            await first.OwnerRetirement.WaitAsync(timeout.Token);
+            Assert.Equal(2, Volatile.Read(ref acceptedCount));
+            Assert.Equal(1, runtime.RetainedOwnerCount);
+            Assert.Equal(1, composition.RelayRuntime.OwnedCoordinatorCount);
+            Assert.False(second.OwnerCompletion.IsCompleted);
+
+            await second.Registration.DisposeAsync();
+            await second.OwnerCompletion.WaitAsync(timeout.Token);
+            await second.OwnerRetirement.WaitAsync(timeout.Token);
+            Assert.Equal(0, runtime.RetainedOwnerCount);
+            Assert.Equal(0, composition.RelayRuntime.OwnedCoordinatorCount);
+        }
+        finally
+        {
+            releaseFirst.TrySetResult();
+            releaseReplacement.TrySetResult();
+            if (first is not null)
+            {
+                await first.Registration.DisposeAsync();
+                await first.Consumer.DisposeAsync();
+                await first.OwnerRetirement.WaitAsync(timeout.Token);
+            }
+
+            if (second is not null)
+            {
+                await second.Registration.DisposeAsync();
+                await second.Consumer.DisposeAsync();
+                await second.OwnerRetirement.WaitAsync(timeout.Token);
+            }
+
+            if (secondServerTask is not null)
+            {
+                await secondServerTask.WaitAsync(timeout.Token);
+            }
+
+            await firstServerTask.WaitAsync(timeout.Token);
+            await runtime.DisposeAsync();
+            await composition.DisposeAsync();
+        }
+    }
+
+    [Fact]
     public async Task TerminalUpstreamFailureRetiresTheCompletedOwner()
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
