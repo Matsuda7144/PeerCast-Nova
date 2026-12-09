@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using PeerCast.Nova.Foundation.Configuration;
+using PeerCast.Nova.Foundation.Logging;
 using PeerCast.Nova.Foundation.Storage;
 using PeerCast.Nova.Network.Publishing;
 
@@ -356,7 +357,11 @@ internal sealed class PublishingSettingsController(IPublishingPreferencesStore s
                     lock (_gate) snapshot = new(checked(_saved.SettingsRevision + 1), next, _saved.Extensions);
                     await store.SaveAsync(snapshot, cancellationToken).ConfigureAwait(false);
                     lock (_gate) { _saved = snapshot; _trusted = true; }
-                    try { SavedUpdated?.Invoke(snapshot); } catch { }
+                    try { SavedUpdated?.Invoke(snapshot); }
+                    catch (Exception exception)
+                    {
+                        FileNovaLogger.Default.Log(LogLevel.Warning, "Publishing settings SavedUpdated listener threw an exception.", exception);
+                    }
                     return new PublishingSettingsSaveResult(true, "保存しました。次の配信開始から適用されます。");
                 }
                 catch (OperationCanceledException) { return new(false, "保存を中止しました。保存値は変更されていません。"); }

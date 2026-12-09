@@ -1,4 +1,5 @@
 using PeerCast.Nova.Core.Channels;
+using PeerCast.Nova.Foundation.Logging;
 using PeerCast.Nova.Network.Pcp;
 using PeerCast.Nova.Network.Policies;
 
@@ -224,7 +225,11 @@ internal sealed partial class GenesisGuiNextPublicChannelComposition
 
             if (route is not null)
             {
-                try { await route.DisposeAsync().ConfigureAwait(false); } catch { }
+                try { await route.DisposeAsync().ConfigureAwait(false); }
+                catch (Exception exception)
+                {
+                    FileNovaLogger.Default.Log(LogLevel.Debug, "WAN public relay route disposal failed during cleanup.", exception);
+                }
             }
 
             if (acquiring is not null)
@@ -234,14 +239,21 @@ internal sealed partial class GenesisGuiNextPublicChannelComposition
                     if (await acquiring.ConfigureAwait(false) is { } acquired && !ReferenceEquals(acquired, lease))
                         await acquired.DisposeAsync().ConfigureAwait(false);
                 }
-                catch { }
+                catch (Exception exception)
+                {
+                    FileNovaLogger.Default.Log(LogLevel.Debug, "Pending WAN public relay lease cleanup failed.", exception);
+                }
             }
 
             previousStop?.Dispose();
 
             if (lease is not null)
             {
-                try { await lease.DisposeAsync().ConfigureAwait(false); } catch { }
+                try { await lease.DisposeAsync().ConfigureAwait(false); }
+                catch (Exception exception)
+                {
+                    FileNovaLogger.Default.Log(LogLevel.Debug, "WAN public relay lease disposal failed during cleanup.", exception);
+                }
             }
         }
 

@@ -687,6 +687,7 @@ internal sealed class PlaybackWindowsPhysicalRunnerWorkItem<T>(
         {
             cancellationToken.ThrowIfCancellationRequested();
             var pending = operation(cancellationToken);
+            // 専用のオーナースレッド・ディスパッチャ上で同期的に結果回収する（UI SynchronizationContext 非依存）。
             var value = pending.IsCompletedSuccessfully
                 ? pending.Result
                 : pending.AsTask().GetAwaiter().GetResult();

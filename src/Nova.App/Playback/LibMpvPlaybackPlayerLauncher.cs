@@ -880,6 +880,7 @@ internal sealed class LibMpvPlaybackPlayerLauncher : IDailyPlaybackPlayerLaunche
                 statsStop.Cancel();
                 try
                 {
+                    // 専用プレイヤーウィンドウ終了時のバックグラウンド統計ループ回収（ConfigureAwait(false) 完結のためデッドロックしない）。
                     statsTask.GetAwaiter().GetResult();
                 }
                 catch (OperationCanceledException)

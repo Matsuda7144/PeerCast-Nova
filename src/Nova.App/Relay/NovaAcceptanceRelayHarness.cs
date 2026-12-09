@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using PeerCast.Nova.Foundation.Logging;
 using PeerCast.Nova.Network.PortMapping;
 
 namespace PeerCast.Nova.App;
@@ -126,7 +127,10 @@ internal static class NovaAcceptanceRelayHarness
             if (startup is not null)
             {
                 try { await startup.ConfigureAwait(false); }
-                catch (Exception) { }
+                catch (Exception exception)
+                {
+                    FileNovaLogger.Default.Log(LogLevel.Debug, "Acceptance relay harness startup task ended with exception during cleanup.", exception);
+                }
             }
             return outcome;
         }
