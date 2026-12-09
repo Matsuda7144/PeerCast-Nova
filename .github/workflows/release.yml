@@ -137,7 +137,7 @@ jobs:
           path: artifacts/release/*
           retention-days: 14
 
-      - name: Create GitHub Release
+      - name: Create or update GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -146,4 +146,13 @@ jobs:
         run: |
           $tag = $env:RELEASE_TAG
           $files = Get-ChildItem -Path "artifacts/release" -File | ForEach-Object { $_.FullName }
-          gh release create $tag @files --title "PeerCast Nova $tag" --generate-notes
+          $null = gh release view $tag 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag @files --clobber
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            gh release edit $tag --title "PeerCast Nova $tag"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } else {
+            gh release create $tag @files --title "PeerCast Nova $tag" --generate-notes
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }

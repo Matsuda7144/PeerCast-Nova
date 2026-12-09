@@ -1580,4 +1580,28 @@ public sealed class LibMpvPlaybackPlayerLauncherTests
         Assert.Contains(LibMpvMouseGestureAction.ToggleMiniPlayer, LibMpvMouseGestureCatalog.MiddleClickOptions);
         Assert.Equal("ミニプレイヤー切替", LibMpvMouseGestureCatalog.GetActionLabel(LibMpvMouseGestureAction.ToggleMiniPlayer));
     }
+
+    [Theory]
+    [InlineData(false, false, false, false, false, true)]
+    [InlineData(true, false, false, false, false, false)]
+    [InlineData(false, true, false, false, false, false)]
+    [InlineData(false, false, true, false, false, false)]
+    [InlineData(false, false, false, true, false, false)]
+    [InlineData(false, false, false, false, true, false)]
+    public void ShouldCaptureNormalWindowBoundsRejectsMaximizedAndNonNormalStates(
+        bool isFullscreen,
+        bool isMiniPlayer,
+        bool isBorderlessMaximized,
+        bool isZoomed,
+        bool isIconic,
+        bool expected)
+    {
+        var actual = LibMpvPlaybackWindowHost.ShouldCaptureNormalWindowBounds(
+            isFullscreen,
+            isMiniPlayer,
+            isBorderlessMaximized,
+            isZoomed,
+            isIconic);
+        Assert.Equal(expected, actual);
+    }
 }

@@ -27,6 +27,9 @@ internal static class GenesisPublishingPresetNameDialog
         }
 
         var instance = GetModuleHandleW(null);
+        var useDarkTheme = GenesisGuiNextWindowChrome.ReadHighContrast() == false;
+        var panelBrush = useDarkTheme ? CreateSolidBrush((uint)GenesisGuiNextDesign.Panel) : 0;
+        var inputBrush = useDarkTheme ? CreateSolidBrush((uint)GenesisGuiNextDesign.Input) : 0;
         var className = $"PeerCastNovaPresetName-{Guid.NewGuid():N}";
         var windowClass = new Win32WindowClassEx
         {
@@ -34,20 +37,23 @@ internal static class GenesisPublishingPresetNameDialog
             WindowProcedure = Marshal.GetFunctionPointerForDelegate(Procedure),
             Instance = instance,
             Cursor = LoadCursorW(0, (nint)32512),
-            BackgroundBrush = (nint)6,
+            BackgroundBrush = panelBrush != 0 ? panelBrush : (nint)6,
             ClassName = className,
         };
         if (RegisterClassExW(ref windowClass) == 0)
         {
+            if (panelBrush != 0) _ = DeleteObject(panelBrush);
+            if (inputBrush != 0) _ = DeleteObject(inputBrush);
             return false;
         }
 
         nint window = 0;
+        GenesisGuiNextWindowChrome? chrome = null;
         var wasEnabled = IsWindowEnabled(owner);
         var dpi = GenesisMainWindowResizeGuard.GetDpi(owner);
         int S(int logical) => GenesisMainWindowLayout.Scale(logical, dpi);
 
-        var state = new State(dpi);
+        var state = new State(dpi, useDarkTheme, panelBrush, inputBrush);
         try
         {
             var width = S(380);
@@ -79,6 +85,7 @@ internal static class GenesisPublishingPresetNameDialog
             }
 
             States[window] = state;
+            chrome = GenesisGuiNextWindowChrome.TryCreate(window);
 
             var label = CreateWindowExW(
                 0,
@@ -154,35 +161,40 @@ internal static class GenesisPublishingPresetNameDialog
                 }
             }
 
+            if (useDarkTheme)
+            {
+                GenesisWin32ScrollBarTheme.ApplyDarkScrollBarTheme(okButton);
+                GenesisWin32ScrollBarTheme.ApplyDarkScrollBarTheme(cancelButton);
+            }
+
             if (wasEnabled)
             {
                 _ = EnableWindow(owner, false);
             }
 
-            _ = ShowWindow(window, ShowWindowShowNoActivate);
+            _ = ShowWindow(window, 1);
+            _ = SetForegroundWindow(window);
             _ = SetFocus(state.Input);
             _ = SendMessageW(state.Input, 0x00B1, 0, -1); // EM_SETSEL all
 
-            while (!state.Closed && GetMessageW(out var msg, 0, 0, 0) > 0)
+            while (!state.Closed)
             {
-                if (msg.Message == 0x0100) // WM_KEYDOWN
+                var result = GetMessageW(out var msg, 0, 0, 0);
+                if (result <= 0)
                 {
-                    if (msg.WParam == 0x0D) // VK_RETURN
+                    if (result == 0)
                     {
-                        CommitAndClose(window, state);
-                        continue;
+                        PostQuitMessage((int)msg.WParam);
                     }
 
-                    if (msg.WParam == 0x1B) // VK_ESCAPE
-                    {
-                        state.Closed = true;
-                        _ = DestroyWindow(window);
-                        continue;
-                    }
+                    break;
                 }
 
-                _ = TranslateMessage(ref msg);
-                _ = DispatchMessageW(ref msg);
+                if (!IsDialogMessageW(window, ref msg))
+                {
+                    _ = TranslateMessage(ref msg);
+                    _ = DispatchMessageW(ref msg);
+                }
             }
 
             if (state.Confirmed && !string.IsNullOrWhiteSpace(state.ResultText))
@@ -195,10 +207,11 @@ internal static class GenesisPublishingPresetNameDialog
         }
         finally
         {
+            chrome?.Dispose();
             if (wasEnabled && IsWindow(owner))
             {
                 _ = EnableWindow(owner, true);
-                _ = SetFocus(owner);
+                _ = SetForegroundWindow(owner);
             }
 
             if (window != 0)
@@ -211,6 +224,8 @@ internal static class GenesisPublishingPresetNameDialog
             }
 
             _ = UnregisterClassW(className, instance);
+            if (panelBrush != 0) _ = DeleteObject(panelBrush);
+            if (inputBrush != 0) _ = DeleteObject(inputBrush);
         }
     }
 
@@ -255,18 +270,42 @@ internal static class GenesisPublishingPresetNameDialog
         {
             if (message == WindowMessageCommand)
             {
-                var id = (int)(wParam & 0xFFFF);
-                if (id == OkButtonId)
+                var notifyCode = (int)((wParam >> 16) & 0xFFFF);
+                if (notifyCode == 0)
                 {
-                    CommitAndClose(window, state);
-                    return 0;
-                }
+                    var id = (int)(wParam & 0xFFFF);
+                    if (id == OkButtonId)
+                    {
+                        CommitAndClose(window, state);
+                        return 0;
+                    }
 
-                if (id == CancelButtonId)
+                    if (id == CancelButtonId)
+                    {
+                        state.Closed = true;
+                        _ = DestroyWindow(window);
+                        return 0;
+                    }
+                }
+            }
+            else if (state.UseDarkTheme && message is 0x0138 or 0x0135 && wParam != 0) // WM_CTLCOLORSTATIC / WM_CTLCOLORBTN
+            {
+                var hdc = (nint)wParam;
+                _ = SetTextColor(hdc, GenesisGuiNextDesign.Text);
+                _ = SetBkColor(hdc, GenesisGuiNextDesign.Panel);
+                if (state.PanelBrush != 0)
                 {
-                    state.Closed = true;
-                    _ = DestroyWindow(window);
-                    return 0;
+                    return state.PanelBrush;
+                }
+            }
+            else if (state.UseDarkTheme && message == 0x0133 && wParam != 0) // WM_CTLCOLOREDIT
+            {
+                var hdc = (nint)wParam;
+                _ = SetTextColor(hdc, GenesisGuiNextDesign.Text);
+                _ = SetBkColor(hdc, GenesisGuiNextDesign.Input);
+                if (state.InputBrush != 0)
+                {
+                    return state.InputBrush;
                 }
             }
             else if (message == 0x0010) // WM_CLOSE
@@ -285,9 +324,12 @@ internal static class GenesisPublishingPresetNameDialog
         return DefWindowProcW(window, message, wParam, lParam);
     }
 
-    private sealed class State(uint dpi)
+    private sealed class State(uint dpi, bool useDarkTheme, nint panelBrush, nint inputBrush)
     {
         public uint Dpi { get; } = dpi;
+        public bool UseDarkTheme { get; } = useDarkTheme;
+        public nint PanelBrush { get; } = panelBrush;
+        public nint InputBrush { get; } = inputBrush;
         public nint Input { get; set; }
         public bool Confirmed { get; set; }
         public bool Closed { get; set; }
