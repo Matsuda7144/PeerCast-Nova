@@ -58,7 +58,9 @@ internal sealed partial class LibMpvPlaybackWindowHost : IAsyncDisposable
     private const uint ChildBbsInputEdit = 0x50811044; // WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_BORDER | ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN
     private const int ShowWindowHide = 0;
     private const int ShowWindowNormal = 1;
+    private const int ShowWindowMaximize = 3;
     private const int ShowWindowMinimize = 6;
+    private const int ShowWindowRestore = 9;
     private const int CursorArrow = 32512;
     private const int CursorSizeWe = 32644;
     private const int StockBlackBrush = 4;
@@ -274,6 +276,7 @@ internal sealed partial class LibMpvPlaybackWindowHost : IAsyncDisposable
     private bool _preMiniPlayerAlwaysOnTop;
     private bool _preMiniPlayerBorderless;
     private bool _preMiniPlayerBorderlessMaximized;
+    private bool _preMiniPlayerMaximized;
     private LibMpvPlaybackWindowState _windowState;
     private LibMpvVideoAdjustment _videoAdjustment = LibMpvVideoAdjustment.Default;
     private string? _statusStatsText;

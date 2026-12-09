@@ -1,6 +1,6 @@
 namespace PeerCast.Nova.App;
 
-// Logical coordinates for Modern only. The Classic calculators remain unchanged.
+// Modern UI 上部バーの論理座標レイアウト。
 internal static class GenesisGuiNextTopBarLayout
 {
     internal const int Height = 24;
