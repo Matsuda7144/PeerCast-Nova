@@ -731,9 +731,9 @@ public sealed class PcpRecordingSourceCompletionEvidenceTests
         var factory = Create(fanout, owner: () => owner);
         var lease = await Acquire(factory);
         await factory.CompleteAsync();
-        var completion = factory.CompleteWithEvidenceAsync(ShortLimit);
         var disposal = lease.DisposeAsync().AsTask();
         await owner.Entered.Task.WaitAsync(Limit);
+        var completion = factory.CompleteWithEvidenceAsync(ShortLimit);
         var result = await completion.WaitAsync(Limit);
         Assert.Equal(PcpRecordingSourceCompletionOutcome.CleanupIncomplete, result.Outcome);
         Assert.Equal(0, result.Evidence.OwnerCleanupFailedLeaseCount);

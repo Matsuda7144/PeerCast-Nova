@@ -79,7 +79,6 @@ internal sealed partial class LibMpvPlaybackWindowHost
                 return;
             }
 
-            CaptureNormalWindowBounds(window);
             var wasMaximized = !_borderless && IsZoomed(window);
             if (wasMaximized)
             {
@@ -87,6 +86,7 @@ internal sealed partial class LibMpvPlaybackWindowHost
                 _ = ShowWindow(window, ShowWindowRestore);
             }
 
+            CaptureNormalWindowBounds(window);
             if (GetWindowRect(window, out var currentRect))
             {
                 _preMiniPlayerRect = currentRect;
@@ -605,6 +605,14 @@ internal sealed partial class LibMpvPlaybackWindowHost
         return IsClientPointInVideoAreaRect(layout, x, y);
     }
 
+    internal static bool ShouldCaptureNormalWindowBounds(
+        bool isFullscreen,
+        bool isMiniPlayer,
+        bool isBorderlessMaximized,
+        bool isZoomed,
+        bool isIconic) =>
+        !isFullscreen && !isMiniPlayer && !isBorderlessMaximized && !isZoomed && !isIconic;
+
     private void CaptureNormalWindowBounds(nint window)
     {
         if (_miniPlayer)
@@ -613,7 +621,10 @@ internal sealed partial class LibMpvPlaybackWindowHost
             return;
         }
 
-        if (_fullscreen || window == 0 || !GetWindowRect(window, out var outer) || !GetClientRect(window, out var client))
+        if (window == 0 ||
+            !ShouldCaptureNormalWindowBounds(_fullscreen, _miniPlayer, _borderlessMaximized, IsZoomed(window), IsIconic(window)) ||
+            !GetWindowRect(window, out var outer) ||
+            !GetClientRect(window, out var client))
         {
             return;
         }
