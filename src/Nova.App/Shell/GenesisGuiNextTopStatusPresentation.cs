@@ -36,7 +36,6 @@ internal static class GenesisGuiNextTopStatusPresentation
         _ => throw new ArgumentOutOfRangeException(nameof(index)),
     };
 
-    // Classic's text and drawing route remain unchanged.
     public static string FormatUnavailable() =>
         $"接続 {UnknownValue} | P2Pノード数 {UnknownValue} | 上り {UnknownValue} | 下り {UnknownValue} | ポート開放 {UnknownValue}";
 

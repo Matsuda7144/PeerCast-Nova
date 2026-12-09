@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+- **内蔵プレイヤーのミニプレイヤー復帰時に最大化状態を復元するよう修正**:
+  - 通常表示で最大化（`IsZoomed`）している状態からミニプレイヤーへ切り替えて復帰した際に、最大化解除時の通常矩形を保持したうえで最大化状態へ戻るよう修正しました。
+
+- **設定の一括 ZIP バックアップ／復元で配信プリセット（`publishing-presets.json`）に対応し、PCP 停止キャンセル時の終了理由判定を修正**:
+  - 設定のバックアップ／復元 ZIP に `publishing-presets.json` を含め、エクスポート・厳格検証・復元・ロールバックおよびサマリー件数表示に対応しました（旧形式バックアップ ZIP の互換復元も維持）。
+  - `PcpDownstreamChildSession` で停止キャンセルとファンアウト終了が競合した際に、`WriteFailed` ではなく `Stopped` と判定するよう修正しました。
+
 - **タスクトレイ収納時および Windows 通知に PeerCast Nova のアプリアイコンを表示するよう修正**:
   - タスクトレイ常駐・最小化トレイ収納（`GenesisSystemTrayBridge`）およびチャンネル開始の Windows 通知（`SystemGenesisChannelNotificationPresenter`）において、Windows 標準の汎用アイコン（`IDI_APPLICATION`）ではなく `Nova.App` に埋め込まれたアプリアイコン（`Nova.ico`）を抽出・表示するようにしました。
 

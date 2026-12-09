@@ -287,7 +287,7 @@ internal sealed class GenesisRecordingOutputDirectorySettings
         }
     }
 
-    // 同期 API は既存呼び出し元（テスト・従来ウィンドウ）向けの互換ラッパー。
+    // 同期 API はテスト向けの互換ラッパー。
     // ストア側は ConfigureAwait(false) で完結するためデッドロックはしないが、
     // UI スレッドからは *Async を使い、完了処理を UI スレッドへ戻すこと。
     public GenesisRecordingOutputDirectorySaveResult Save(string? value) =>

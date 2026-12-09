@@ -72,7 +72,21 @@ internal sealed partial class LibMpvPlaybackWindowHost
 
         if (!_miniPlayer)
         {
+            var monitor = MonitorFromWindow(window, MonitorDefaultToNearest);
+            var monitorInfo = new MonitorInfo { Size = (uint)Marshal.SizeOf<MonitorInfo>() };
+            if (monitor == 0 || !GetMonitorInfoW(monitor, ref monitorInfo))
+            {
+                return;
+            }
+
             CaptureNormalWindowBounds(window);
+            var wasMaximized = !_borderless && IsZoomed(window);
+            if (wasMaximized)
+            {
+                // 最大化解除後の通常矩形を取得してからミニプレイヤーへ移行する。
+                _ = ShowWindow(window, ShowWindowRestore);
+            }
+
             if (GetWindowRect(window, out var currentRect))
             {
                 _preMiniPlayerRect = currentRect;
@@ -81,13 +95,7 @@ internal sealed partial class LibMpvPlaybackWindowHost
             _preMiniPlayerAlwaysOnTop = _alwaysOnTop;
             _preMiniPlayerBorderless = _borderless;
             _preMiniPlayerBorderlessMaximized = _borderlessMaximized;
-
-            var monitor = MonitorFromWindow(window, MonitorDefaultToNearest);
-            var monitorInfo = new MonitorInfo { Size = (uint)Marshal.SizeOf<MonitorInfo>() };
-            if (monitor == 0 || !GetMonitorInfoW(monitor, ref monitorInfo))
-            {
-                return;
-            }
+            _preMiniPlayerMaximized = wasMaximized;
 
             var saved = WindowState;
             var savedVisibleOnAnyMonitor = false;
@@ -136,6 +144,8 @@ internal sealed partial class LibMpvPlaybackWindowHost
             _alwaysOnTop = _preMiniPlayerAlwaysOnTop;
             _borderless = _preMiniPlayerBorderless;
             _borderlessMaximized = _preMiniPlayerBorderlessMaximized;
+            var restoreMaximized = _preMiniPlayerMaximized && !_borderless;
+            _preMiniPlayerMaximized = false;
 
             var style = _borderless ? WindowStyleBorderlessClipChildren : WindowStyleOverlappedClipChildren;
             SetVisibleWindowStyle(window, style);
@@ -158,6 +168,11 @@ internal sealed partial class LibMpvPlaybackWindowHost
             if (!_borderless)
             {
                 ApplyDarkTitleBar(window);
+            }
+
+            if (restoreMaximized)
+            {
+                _ = ShowWindow(window, ShowWindowMaximize);
             }
 
             if (GetClientRect(window, out var restoredClient))
