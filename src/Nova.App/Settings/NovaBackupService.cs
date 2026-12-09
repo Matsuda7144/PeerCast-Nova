@@ -32,6 +32,7 @@ internal sealed class NovaBackupService
     private readonly LibMpvPlaybackWindowStateStore _windowStateStore;
     private readonly PublishingSettingsController? _publishingSettings;
     private readonly IPublishingPreferencesStore? _publishingStore;
+    private readonly PublishingPresetStore? _publishingPresetStore;
     private readonly GenesisRecordingOutputDirectorySettings? _recordingOutputSettings;
     private readonly string _autoBackupDirectory;
     private readonly INovaLogger _logger;
@@ -44,7 +45,8 @@ internal sealed class NovaBackupService
         IPublishingPreferencesStore? publishingStore = null,
         GenesisRecordingOutputDirectorySettings? recordingOutputSettings = null,
         string? autoBackupDirectory = null,
-        INovaLogger? logger = null)
+        INovaLogger? logger = null,
+        PublishingPresetStore? publishingPresetStore = null)
     {
         ArgumentNullException.ThrowIfNull(settingsStore);
         ArgumentNullException.ThrowIfNull(applicationState);
@@ -54,6 +56,7 @@ internal sealed class NovaBackupService
         _windowStateStore = windowStateStore;
         _publishingSettings = publishingSettings;
         _publishingStore = publishingStore;
+        _publishingPresetStore = publishingPresetStore;
         _recordingOutputSettings = recordingOutputSettings;
         _autoBackupDirectory = string.IsNullOrWhiteSpace(autoBackupDirectory)
             ? Path.Combine(NovaAppDataPaths.GetPrimaryDataDirectory(), "backups")
@@ -64,13 +67,15 @@ internal sealed class NovaBackupService
     internal NovaBackupSummary GetCurrentSummary()
     {
         var rulesCount = _applicationState.Tabs.RecordingRulesSnapshot?.Rules?.Rules.Count ?? 0;
+        var presetCount = _publishingPresetStore?.Load().Count ?? 0;
         return new NovaBackupSummary(
             _applicationState.YellowPages.Definitions.Count,
             _applicationState.Favorites.Snapshot.Count,
             _applicationState.NgChannels.Snapshot.Count,
             _applicationState.ChannelFilters.Snapshot.Count,
             rulesCount,
-            _windowStateStore.Current.RememberedChannelVolumeCount);
+            _windowStateStore.Current.RememberedChannelVolumeCount,
+            presetCount);
     }
 
     internal async ValueTask<NovaBackupOperationResult> ExportAsync(
@@ -301,6 +306,8 @@ internal sealed class NovaBackupService
             publishing = PublishingSettingsSnapshot.Default;
         }
 
+        var publishingPresets = _publishingPresetStore?.Load() ?? Array.Empty<PublishingPreset>();
+
         var manifest = new NovaBackupManifest(
             NovaBackupArchive.CurrentFormatVersion,
             NovaReleaseUpdateChecker.GetCurrentVersion().ToTagString(),
@@ -320,7 +327,8 @@ internal sealed class NovaBackupService
             _applicationState.Connection.Saved,
             publishing,
             _windowStateStore.Current.Normalized(),
-            Array.Empty<string>());
+            Array.Empty<string>(),
+            publishingPresets);
     }
 
     private async ValueTask<GenesisRecordingRuleRepositorySnapshot?> ApplyBundleAsync(
@@ -383,6 +391,8 @@ internal sealed class NovaBackupService
             await _publishingSettings.LoadAsync(cancellationToken).ConfigureAwait(false);
         }
 
+        _publishingPresetStore?.SaveAll(bundle.ResolvedPublishingPresets);
+
         _windowStateStore.Update(_ => bundle.EmbeddedPlayerWindow);
         _recordingOutputSettings?.ReloadFromStore();
 
@@ -444,7 +454,7 @@ internal sealed class NovaBackupService
             CultureInfo.InvariantCulture,
             $"バックアップを保存しました: {fullPath}\r\n" +
             $"内容: YP {summary.YellowPageCount}件 / お気に入り {summary.FavoriteCount}件 / NG {summary.NgChannelCount}件 / " +
-            $"フィルタ {summary.ChannelFilterCount}件 / 録画ルール {summary.RecordingRuleCount}件 / チャンネル別音量 {summary.RememberedChannelVolumeCount}件");
+            $"フィルタ {summary.ChannelFilterCount}件 / 録画ルール {summary.RecordingRuleCount}件 / チャンネル別音量 {summary.RememberedChannelVolumeCount}件 / 配信プリセット {summary.PublishingPresetCount}件");
 
     private static string FormatRestoreSuccessMessage(
         string autoBackupPath,
@@ -453,7 +463,7 @@ internal sealed class NovaBackupService
         IReadOnlyList<string> warnings)
     {
         var builder = new StringBuilder();
-        builder.Append(CultureInfo.InvariantCulture, $"バックアップから復元しました（お気に入り {summary.FavoriteCount}件 / NG {summary.NgChannelCount}件 / フィルタ {summary.ChannelFilterCount}件 / YP {summary.YellowPageCount}件 / 録画ルール {summary.RecordingRuleCount}件 / チャンネル別音量 {summary.RememberedChannelVolumeCount}件）。");
+        builder.Append(CultureInfo.InvariantCulture, $"バックアップから復元しました（お気に入り {summary.FavoriteCount}件 / NG {summary.NgChannelCount}件 / フィルタ {summary.ChannelFilterCount}件 / YP {summary.YellowPageCount}件 / 録画ルール {summary.RecordingRuleCount}件 / チャンネル別音量 {summary.RememberedChannelVolumeCount}件 / 配信プリセット {summary.PublishingPresetCount}件）。");
         builder.Append(CultureInfo.InvariantCulture, $"\r\n直前の設定を自動退避しました: {autoBackupPath}");
         if (restartItems.Count > 0)
         {

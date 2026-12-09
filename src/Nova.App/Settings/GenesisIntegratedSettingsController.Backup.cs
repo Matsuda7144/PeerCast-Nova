@@ -125,7 +125,7 @@ internal sealed partial class GenesisIntegratedSettingsController
                 string.Create(
                     CultureInfo.InvariantCulture,
                     $"現在の登録数: YP {summary.YellowPageCount}件 / お気に入り {summary.FavoriteCount}件 / NG {summary.NgChannelCount}件 / " +
-                    $"フィルタ {summary.ChannelFilterCount}件 / 録画ルール {summary.RecordingRuleCount}件 / チャンネル別音量 {summary.RememberedChannelVolumeCount}件"));
+                    $"フィルタ {summary.ChannelFilterCount}件 / 録画ルール {summary.RecordingRuleCount}件 / チャンネル別音量 {summary.RememberedChannelVolumeCount}件 / 配信プリセット {summary.PublishingPresetCount}件"));
         }
         else
         {

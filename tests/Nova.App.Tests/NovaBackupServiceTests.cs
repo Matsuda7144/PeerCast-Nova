@@ -18,6 +18,7 @@ public sealed class NovaBackupServiceTests
         public LibMpvPlaybackWindowStateStore WindowStateStore { get; }
         public JsonPublishingPreferencesStore PublishingStore { get; }
         public PublishingSettingsController PublishingSettings { get; }
+        public PublishingPresetStore PublishingPresetStore { get; }
         public GenesisRecordingOutputDirectorySettings RecordingOutputSettings { get; }
         public string AutoBackupDirectory { get; }
         public string BcidFilePath { get; }
@@ -31,6 +32,7 @@ public sealed class NovaBackupServiceTests
             LibMpvPlaybackWindowStateStore windowStateStore,
             JsonPublishingPreferencesStore publishingStore,
             PublishingSettingsController publishingSettings,
+            PublishingPresetStore publishingPresetStore,
             GenesisRecordingOutputDirectorySettings recordingOutputSettings,
             string autoBackupDirectory,
             string bcidFilePath,
@@ -42,6 +44,7 @@ public sealed class NovaBackupServiceTests
             WindowStateStore = windowStateStore;
             PublishingStore = publishingStore;
             PublishingSettings = publishingSettings;
+            PublishingPresetStore = publishingPresetStore;
             RecordingOutputSettings = recordingOutputSettings;
             AutoBackupDirectory = autoBackupDirectory;
             BcidFilePath = bcidFilePath;
@@ -53,7 +56,8 @@ public sealed class NovaBackupServiceTests
                 publishingSettings,
                 publishingStore,
                 recordingOutputSettings,
-                autoBackupDirectory);
+                autoBackupDirectory,
+                publishingPresetStore: publishingPresetStore);
         }
 
         public static async Task<TestFixture> CreateAsync()
@@ -70,6 +74,7 @@ public sealed class NovaBackupServiceTests
             var publishingStore = new JsonPublishingPreferencesStore(Path.Combine(root, "publishing-preferences.json"));
             var publishingSettings = new PublishingSettingsController(publishingStore);
             await publishingSettings.LoadAsync();
+            var publishingPresetStore = new PublishingPresetStore(Path.Combine(root, "publishing-presets.json"));
 
             var appState = await GenesisGuiNextApplicationState.LoadWithRecordingRuleRepositoryAndAnnounceOwnerAsync(
                 new JsonGenesisFavoriteChannelStore(Path.Combine(root, "favorites.json")),
@@ -96,6 +101,7 @@ public sealed class NovaBackupServiceTests
                 windowStateStore,
                 publishingStore,
                 publishingSettings,
+                publishingPresetStore,
                 recordingOutputSettings,
                 Path.Combine(root, "backups"),
                 bcidPath,
@@ -225,6 +231,20 @@ public sealed class NovaBackupServiceTests
             "1500"));
         Assert.True(pubSave.Saved);
 
+        var presetSave = fixture.PublishingPresetStore.SavePreset(new PublishingPreset(
+            Name: "GamePreset",
+            ChannelName: "GameBroadcast",
+            Genre: "Game",
+            Description: "Playing RPG",
+            Comment: "Welcome",
+            ContactUrl: "http://example.com/game",
+            BitrateKbps: 2500,
+            AnnounceEnabled: true,
+            AnnounceName: "SP",
+            AnnounceEndpoint: "pcp://bayonet.ddo.jp:7146/",
+            AdditionalAnnounceTargets: [new PublishingAnnounceTarget("TP", "pcp://temp.orz.hm:7146/")]));
+        Assert.True(presetSave.Saved);
+
         fixture.WindowStateStore.Update(s => s with
         {
             PerChannelVolumeEnabled = true,
@@ -239,6 +259,7 @@ public sealed class NovaBackupServiceTests
         var backupZipPath = Path.Combine(fixture.Root, "export.zip");
         var exportResult = await fixture.Service.ExportAsync(backupZipPath);
         Assert.True(exportResult.Succeeded, exportResult.Message);
+        Assert.Contains("配信プリセット 1件", exportResult.Message, StringComparison.Ordinal);
         Assert.True(File.Exists(backupZipPath));
 
         using (var zip = ZipFile.OpenRead(backupZipPath))
@@ -265,11 +286,13 @@ public sealed class NovaBackupServiceTests
         _ = fixture.ApplicationState.Playback.Restore(GenesisGuiNextPlaybackPreferences.Default);
         await fixture.ApplicationState.Connection.RestoreFromBackupAsync(GenesisGuiNextConnectionPreferences.Default);
         _ = await fixture.PublishingSettings.SaveAsync(PublishingSettingsInput.From(PublishingChannelPreferences.Default));
+        fixture.PublishingPresetStore.SaveAll([]);
         fixture.WindowStateStore.Update(_ => LibMpvPlaybackWindowState.Default);
 
         // 復元を実行する
         var restoreResult = await fixture.Service.RestoreAsync(backupZipPath);
         Assert.True(restoreResult.Succeeded, restoreResult.Message);
+        Assert.Contains("配信プリセット 1件", restoreResult.Message, StringComparison.Ordinal);
         Assert.NotNull(restoreResult.DetailPath);
         Assert.True(File.Exists(restoreResult.DetailPath));
         Assert.NotNull(restoreResult.RestartRequiredItems);
@@ -299,6 +322,22 @@ public sealed class NovaBackupServiceTests
         Assert.Equal(existingPlayer, fixture.ApplicationState.Playback.Preferences.PcrPlayerExecutablePath);
         Assert.Equal(7156, fixture.ApplicationState.Connection.Saved.ListenPort);
         Assert.Equal("MyBroadcast", fixture.PublishingSettings.Saved.Values.ChannelName);
+        var restoredPresets = fixture.PublishingPresetStore.Load();
+        var restoredPreset = Assert.Single(restoredPresets);
+        Assert.Equal("GamePreset", restoredPreset.Name);
+        Assert.Equal("GameBroadcast", restoredPreset.ChannelName);
+        Assert.Equal("Game", restoredPreset.Genre);
+        Assert.Equal("Playing RPG", restoredPreset.Description);
+        Assert.Equal("Welcome", restoredPreset.Comment);
+        Assert.Equal("http://example.com/game", restoredPreset.ContactUrl);
+        Assert.Equal(2500, restoredPreset.BitrateKbps);
+        Assert.True(restoredPreset.AnnounceEnabled);
+        Assert.Equal("SP", restoredPreset.AnnounceName);
+        Assert.Equal("pcp://bayonet.ddo.jp:7146/", restoredPreset.AnnounceEndpoint);
+        Assert.NotNull(restoredPreset.AdditionalAnnounceTargets);
+        var restoredTarget = Assert.Single(restoredPreset.AdditionalAnnounceTargets);
+        Assert.Equal("TP", restoredTarget.Name);
+        Assert.Equal("pcp://temp.orz.hm:7146/", restoredTarget.Endpoint);
         Assert.Equal(LibMpvLoudnessNormalizationMode.Standard, fixture.WindowStateStore.Current.LoudnessNormalization);
         Assert.True(fixture.WindowStateStore.Current.TryGetChannelVolume("FavChannel", out var favVol));
         Assert.Equal(42, favVol);
@@ -307,6 +346,7 @@ public sealed class NovaBackupServiceTests
         var autoInspect = await NovaBackupService.InspectAsync(restoreResult.DetailPath);
         Assert.True(autoInspect.Succeeded);
         Assert.Equal(0, autoInspect.Inspection!.Summary.FavoriteCount);
+        Assert.Equal(0, autoInspect.Inspection!.Summary.PublishingPresetCount);
     }
 
     [Fact]
@@ -316,6 +356,8 @@ public sealed class NovaBackupServiceTests
 
         _ = fixture.ApplicationState.Favorites.AddOrUpdate(
             CreateSampleChannel("ExistingFav", "33333333333333333333333333333333"));
+        Assert.True(fixture.PublishingPresetStore.SavePreset(new PublishingPreset(
+            "ExistingPreset", "Chan", "Genre", "Desc", "Comment", "", 1000)).Saved);
 
         var partialZipPath = Path.Combine(fixture.Root, "partial.zip");
         var manifest = new NovaBackupManifest(
@@ -337,6 +379,7 @@ public sealed class NovaBackupServiceTests
         var result = await fixture.Service.RestoreAsync(partialZipPath);
         Assert.True(result.Succeeded, result.Message);
         Assert.Empty(fixture.ApplicationState.Favorites.Snapshot);
+        Assert.Empty(fixture.PublishingPresetStore.Load());
         Assert.NotNull(result.Warnings);
         Assert.Contains(result.Warnings, w => w.Contains("録画保存先フォルダーが見つかりません", StringComparison.Ordinal));
     }
@@ -347,6 +390,8 @@ public sealed class NovaBackupServiceTests
         await using var fixture = await TestFixture.CreateAsync();
         _ = fixture.ApplicationState.Favorites.AddOrUpdate(
             CreateSampleChannel("KeepMe", "44444444444444444444444444444444"));
+        Assert.True(fixture.PublishingPresetStore.SavePreset(new PublishingPreset(
+            "KeepPreset", "KeepChan", "Game", "", "", "", 1200)).Saved);
 
         // 1. 非 ZIP ファイル
         var invalidFile = Path.Combine(fixture.Root, "not-a-zip.zip");
@@ -408,9 +453,20 @@ public sealed class NovaBackupServiceTests
         }
         Assert.False((await fixture.Service.RestoreAsync(invalidConnectionZip)).Succeeded);
 
-        // お気に入りが一切汚れていないこと
+        // 8. 配信プリセットスキーマ不正
+        var invalidPresetsZip = Path.Combine(fixture.Root, "bad-presets.zip");
+        using (var archive = ZipFile.Open(invalidPresetsZip, ZipArchiveMode.Create))
+        {
+            WriteZipJson(archive, NovaBackupArchive.ManifestEntryName, new NovaBackupManifest(1, "v0.5.1", DateTimeOffset.UtcNow, [NovaBackupArchive.PublishingPresetsEntryName]));
+            WriteZipText(archive, NovaBackupArchive.PublishingPresetsEntryName, """{"SchemaVersion":99,"Presets":[]}""");
+        }
+        Assert.False((await fixture.Service.RestoreAsync(invalidPresetsZip)).Succeeded);
+
+        // お気に入り・配信プリセットが一切汚れていないこと
         Assert.Single(fixture.ApplicationState.Favorites.Snapshot);
         Assert.Equal("KeepMe", fixture.ApplicationState.Favorites.Snapshot[0].Name);
+        var keptPreset = Assert.Single(fixture.PublishingPresetStore.Load());
+        Assert.Equal("KeepPreset", keptPreset.Name);
     }
 
     [Fact]
@@ -440,6 +496,8 @@ public sealed class NovaBackupServiceTests
         await fixture.SettingsStore.SaveAsync(new NovaOptions { NodeName = "OriginalNode" });
         _ = fixture.ApplicationState.Favorites.AddOrUpdate(
             CreateSampleChannel("OriginalFav", "66666666666666666666666666666666"));
+        Assert.True(fixture.PublishingPresetStore.SavePreset(new PublishingPreset(
+            "OriginalPreset", "OriginalChan", "Talk", "", "", "", 1000)).Saved);
 
         var zipPath = Path.Combine(fixture.Root, "rollback-source.zip");
         await using (var otherFixture = await TestFixture.CreateAsync())
@@ -447,6 +505,8 @@ public sealed class NovaBackupServiceTests
             await otherFixture.SettingsStore.SaveAsync(new NovaOptions { NodeName = "ShouldRollback" });
             _ = otherFixture.ApplicationState.Favorites.AddOrUpdate(
                 CreateSampleChannel("NewFav", "77777777777777777777777777777777"));
+            Assert.True(otherFixture.PublishingPresetStore.SavePreset(new PublishingPreset(
+                "NewPreset", "NewChan", "Game", "", "", "", 2000)).Saved);
             var exported = await otherFixture.Service.ExportAsync(zipPath);
             Assert.True(exported.Succeeded, exported.Message);
         }
@@ -459,7 +519,8 @@ public sealed class NovaBackupServiceTests
             fixture.PublishingSettings,
             failingPublishingStore,
             fixture.RecordingOutputSettings,
-            fixture.AutoBackupDirectory);
+            fixture.AutoBackupDirectory,
+            publishingPresetStore: fixture.PublishingPresetStore);
 
         var result = await failingService.RestoreAsync(zipPath);
         Assert.False(result.Succeeded);
@@ -470,6 +531,8 @@ public sealed class NovaBackupServiceTests
         // 直前の状態へロールバックされていること
         Assert.Single(fixture.ApplicationState.Favorites.Snapshot);
         Assert.Equal("OriginalFav", fixture.ApplicationState.Favorites.Snapshot[0].Name);
+        var rolledBackPreset = Assert.Single(fixture.PublishingPresetStore.Load());
+        Assert.Equal("OriginalPreset", rolledBackPreset.Name);
         Assert.NotEqual("ShouldRollback", fixture.SettingsStore.Load().NodeName);
     }
 

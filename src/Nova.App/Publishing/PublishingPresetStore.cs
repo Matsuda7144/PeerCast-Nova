@@ -179,62 +179,98 @@ internal sealed class PublishingPresetStore
                 return [];
             }
 
-            var info = new FileInfo(_path);
-            if (info.Length is <= 0 or > MaxFileBytes)
-            {
-                return [];
-            }
-
-            var json = File.ReadAllText(_path);
-            var document = JsonSerializer.Deserialize<Document>(json, JsonOptions);
-            if (document is null || document.SchemaVersion != SchemaVersion || document.Presets is null)
-            {
-                return [];
-            }
-
-            var result = new List<PublishingPreset>(Math.Min(document.Presets.Count, MaxPresets));
-            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var item in document.Presets)
-            {
-                if (item is null || result.Count >= MaxPresets)
-                {
-                    continue;
-                }
-
-                var normalizedName = PublishingPreset.NormalizeName(item.Name);
-                if (normalizedName is null || !seen.Add(normalizedName))
-                {
-                    continue;
-                }
-
-                var additional = item.AdditionalAnnounceTargets is { Count: > 0 } targets
-                    ? targets
-                        .Where(static t => t is not null && !string.IsNullOrWhiteSpace(t.Endpoint))
-                        .Select(static t => new PublishingAnnounceTarget(t.Name ?? "", t.Endpoint ?? ""))
-                        .ToArray()
-                    : [];
-
-                result.Add(new PublishingPreset(
-                    normalizedName,
-                    item.ChannelName ?? "",
-                    item.Genre ?? "",
-                    GenesisPublishingBasicEditor.NormalizeSingleLineMetadataText(item.Description ?? ""),
-                    GenesisPublishingBasicEditor.NormalizeSingleLineMetadataText(item.Comment ?? ""),
-                    item.ContactUrl ?? "",
-                    item.BitrateKbps is >= 1 ? item.BitrateKbps : null,
-                    item.AnnounceEnabled,
-                    item.AnnounceName ?? "",
-                    item.AnnounceEndpoint ?? "",
-                    additional));
-            }
-
-            return result;
+            return LoadStrict();
         }
         catch (Exception exception)
         {
             _logger.Log(LogLevel.Warning, "Failed to load publishing presets.", exception);
             return [];
         }
+    }
+
+    internal IReadOnlyList<PublishingPreset> LoadStrict()
+    {
+        var info = new FileInfo(_path);
+        if (info.Length is <= 0 or > MaxFileBytes)
+        {
+            throw new InvalidDataException("publishing-presets.json のファイルサイズが不正です。");
+        }
+
+        var json = File.ReadAllText(_path);
+        var document = JsonSerializer.Deserialize<Document>(json, JsonOptions);
+        if (document is null || document.SchemaVersion != SchemaVersion || document.Presets is null)
+        {
+            throw new InvalidDataException("publishing-presets.json の形式またはスキーマバージョンが不正です。");
+        }
+
+        return NormalizeDocumentPresets(document.Presets);
+    }
+
+    internal void SaveAll(IReadOnlyList<PublishingPreset> presets)
+    {
+        ArgumentNullException.ThrowIfNull(presets);
+        var normalized = new List<PublishingPreset>(Math.Min(presets.Count, MaxPresets));
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var preset in presets)
+        {
+            if (preset is null || normalized.Count >= MaxPresets)
+            {
+                continue;
+            }
+
+            var normalizedName = PublishingPreset.NormalizeName(preset.Name);
+            if (normalizedName is null || !seen.Add(normalizedName))
+            {
+                continue;
+            }
+
+            normalized.Add(preset with { Name = normalizedName });
+        }
+
+        var document = CreateDocument(normalized);
+        var json = JsonSerializer.Serialize(document, JsonOptions);
+        AtomicFileWriter.WriteText(_path, json);
+    }
+
+    private static List<PublishingPreset> NormalizeDocumentPresets(List<PresetDto> items)
+    {
+        var result = new List<PublishingPreset>(Math.Min(items.Count, MaxPresets));
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var item in items)
+        {
+            if (item is null || result.Count >= MaxPresets)
+            {
+                continue;
+            }
+
+            var normalizedName = PublishingPreset.NormalizeName(item.Name);
+            if (normalizedName is null || !seen.Add(normalizedName))
+            {
+                continue;
+            }
+
+            var additional = item.AdditionalAnnounceTargets is { Count: > 0 } targets
+                ? targets
+                    .Where(static t => t is not null && !string.IsNullOrWhiteSpace(t.Endpoint))
+                    .Select(static t => new PublishingAnnounceTarget(t.Name ?? "", t.Endpoint ?? ""))
+                    .ToArray()
+                : [];
+
+            result.Add(new PublishingPreset(
+                normalizedName,
+                item.ChannelName ?? "",
+                item.Genre ?? "",
+                GenesisPublishingBasicEditor.NormalizeSingleLineMetadataText(item.Description ?? ""),
+                GenesisPublishingBasicEditor.NormalizeSingleLineMetadataText(item.Comment ?? ""),
+                item.ContactUrl ?? "",
+                item.BitrateKbps is >= 1 ? item.BitrateKbps : null,
+                item.AnnounceEnabled,
+                item.AnnounceName ?? "",
+                item.AnnounceEndpoint ?? "",
+                additional));
+        }
+
+        return result;
     }
 
     internal PublishingPreset? TryFind(string name)
@@ -302,26 +338,7 @@ internal sealed class PublishingPresetStore
     {
         try
         {
-            var document = new Document
-            {
-                SchemaVersion = SchemaVersion,
-                Presets = presets.Select(static p => new PresetDto
-                {
-                    Name = p.Name,
-                    ChannelName = p.ChannelName,
-                    Genre = p.Genre,
-                    Description = p.Description,
-                    Comment = p.Comment,
-                    ContactUrl = p.ContactUrl,
-                    BitrateKbps = p.BitrateKbps,
-                    AnnounceEnabled = p.AnnounceEnabled,
-                    AnnounceName = p.AnnounceName,
-                    AnnounceEndpoint = p.AnnounceEndpoint,
-                    AdditionalAnnounceTargets = p.AdditionalAnnounceTargets is { Count: > 0 } targets
-                        ? targets.Select(static t => new AnnounceTargetDto { Name = t.Name, Endpoint = t.Endpoint }).ToList()
-                        : null,
-                }).ToList(),
-            };
+            var document = CreateDocument(presets);
             var json = JsonSerializer.Serialize(document, JsonOptions);
             AtomicFileWriter.WriteText(_path, json);
             return (true, successMessage, presets);
@@ -332,6 +349,28 @@ internal sealed class PublishingPresetStore
             return (false, "プリセットの保存に失敗しました。", Load());
         }
     }
+
+    private static Document CreateDocument(IReadOnlyList<PublishingPreset> presets) =>
+        new()
+        {
+            SchemaVersion = SchemaVersion,
+            Presets = presets.Select(static p => new PresetDto
+            {
+                Name = p.Name,
+                ChannelName = p.ChannelName,
+                Genre = p.Genre,
+                Description = p.Description,
+                Comment = p.Comment,
+                ContactUrl = p.ContactUrl,
+                BitrateKbps = p.BitrateKbps,
+                AnnounceEnabled = p.AnnounceEnabled,
+                AnnounceName = p.AnnounceName,
+                AnnounceEndpoint = p.AnnounceEndpoint,
+                AdditionalAnnounceTargets = p.AdditionalAnnounceTargets is { Count: > 0 } targets
+                    ? targets.Select(static t => new AnnounceTargetDto { Name = t.Name, Endpoint = t.Endpoint }).ToList()
+                    : null,
+            }).ToList(),
+        };
 
     private sealed class Document
     {
