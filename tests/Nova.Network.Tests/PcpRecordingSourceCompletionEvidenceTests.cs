@@ -740,6 +740,13 @@ public sealed class PcpRecordingSourceCompletionEvidenceTests
         Assert.Equal(0, result.Evidence.RetiredLeaseCount);
         owner.Release.TrySetResult();
         await Assert.ThrowsAsync<IOException>(async () => await disposal.WaitAsync(Limit));
+
+        var timeout = System.Diagnostics.Stopwatch.StartNew();
+        while (factory.Evidence.RetiredLeaseCount == 0 && timeout.Elapsed < Limit)
+        {
+            await Task.Delay(10);
+        }
+
         for (var i = 0; i < 3; i++)
         {
             Assert.Equal(1, factory.Evidence.OwnerCleanupFailedLeaseCount);

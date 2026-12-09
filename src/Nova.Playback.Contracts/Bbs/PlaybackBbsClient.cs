@@ -26,7 +26,7 @@ public sealed partial class PlaybackBbsClient : IPlaybackBbsClient
         "bbs.jpnkn.com",
     };
 
-    private const string FallbackVersion = "0.5.1";
+    private const string FallbackVersion = "0.5.2";
     private static readonly string DefaultUserAgent = $"Monazilla/1.00 (PeerCastNova/{ResolveProductVersion()})";
 
     private static string ResolveProductVersion()
