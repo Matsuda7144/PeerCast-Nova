@@ -21,6 +21,8 @@ internal sealed partial class GenesisPublishingTabController
     private int _publishingAdvancedScroll;
     private nuint _publishingProbeGeneration;
     private string? _pendingExternalProbeAddress, _pendingExternalProbeMessage;
+    private (int Right, int Bottom, uint Dpi, int Scroll, int RowMask)? _advancedInputsPlacement;
+    private uint _advancedComboItemHeightDpi;
 
     private nint[] PublishingAdvancedButtons => [_publishingAdvancedToggle, _publishingAdvancedEdit, _publishingAdvancedSave, _publishingAdvancedCancel, _publishingAdvancedFillNat, _publishingAdvancedPickYp];
     private nint[] PublishingAdvancedControls => [_publishingAdvancedPane, _publishingAdvancedHint, .. _publishingAdvancedLabels, .. _publishingAdvancedFields];
@@ -64,24 +66,21 @@ internal sealed partial class GenesisPublishingTabController
 
     private void CreateAdvanced(nint instance)
     {
-        _publishingAdvancedPane = CreateWindowExW(0x10000, "STATIC", "", WindowStyleChild | 0x02000000 | 0x00200000,
-            0, 0, 1, 1, _host.DetailsPane, 0, instance, 0);
-        GenesisWin32ScrollBarTheme.ApplyDarkScrollBarTheme(_publishingAdvancedPane);
-        _ = SetWindowSubclass(_publishingAdvancedPane, PublishingEditorProcedure, PublishingEditorSubclassId, (nuint)_host.Owner);
+        _publishingAdvancedPane = CreateEditorPaneWindow(_host.DetailsPane, instance, _host.Owner);
         _publishingAdvancedFields = new nint[9]; _publishingAdvancedLabels = new nint[9];
         for (var i = 0; i < 9; i++)
         {
-            _publishingAdvancedLabels[i] = CreateWindowExW(0, "STATIC", AdvancedLabels[i], WindowStyleChild,
+            _publishingAdvancedLabels[i] = CreateWindowExW(0, "STATIC", AdvancedLabels[i], WindowStyleChild | WindowStyleClipSiblings,
                 0, 0, 1, 1, _publishingAdvancedPane, 0, instance, 0);
             var combo = i is 0 or 1 or 6;
-            _publishingAdvancedFields[i] = CreateWindowExW(0, combo ? "COMBOBOX" : "EDIT", "", WindowStyleChild |
+            _publishingAdvancedFields[i] = CreateWindowExW(0, combo ? "COMBOBOX" : "EDIT", "", WindowStyleChild | WindowStyleClipSiblings |
                 (i == 2 ? 0x0800u : WindowStyleTabStop) | (combo ? 0x200003u : 0x80u),
                 0, 0, 1, 1, _publishingAdvancedPane, (nint)(AdvancedInputId + i), instance, 0);
             _ = PeerCast.Nova.Windows.Win32AccessibilityAnnotation.SetName(_publishingAdvancedFields[i], AdvancedLabels[i]);
             if (!combo) _ = SendMessageW(_publishingAdvancedFields[i], 0x00C5, 8192, 0);
         }
         _publishingAdvancedHint = CreateWindowExW(0, "STATIC",
-            "変更は次回の配信開始から適用します。保存だけでは待受・ポート開放・外部通信を開始しません。\r\nWANは外部接続の対象です。到達性・YP掲載は未確認です。\r\nPCP EndpointはYP IndexのHTTP URLとは別の設定です。", WindowStyleChild,
+            "変更は次回の配信開始から適用します。保存だけでは待受・ポート開放・外部通信を開始しません。\r\nWANは外部接続の対象です。到達性・YP掲載は未確認です。\r\nPCP EndpointはYP IndexのHTTP URLとは別の設定です。", WindowStyleChild | WindowStyleClipSiblings,
             0, 0, 1, 1, _publishingAdvancedPane, 0, instance, 0);
         _publishingAdvancedToggle = _host.CreateOwnerDrawButton("展開", _host.DetailsPane, AdvancedToggleId, 0, instance);
         _publishingAdvancedEdit = _host.CreateOwnerDrawButton("詳細設定を編集", _host.DetailsPane, AdvancedEditId, 0, instance);
@@ -120,7 +119,7 @@ internal sealed partial class GenesisPublishingTabController
             _ = SetWindowTextW(_publishingAdvancedFields[8], input.AnnounceEndpoint);
         }
         finally { _publishingWritingAdvanced = false; }
-        PlaceAdvancedInputs();
+        PlaceAdvancedInputs(force: true);
     }
 
     private bool ProcessAdvancedInput(int id, int notification, nint control)
@@ -270,21 +269,72 @@ internal sealed partial class GenesisPublishingTabController
     {
         void Place(nint h, GenesisGuiNextPublishingGuideRectangle r) => _ = _host.PresentBounds(h, r.Left, r.Top, r.Width, r.Height, true);
         Place(_publishingAdvancedToggle, layout.AdvancedToggle);
-        Place(_publishingOptions, layout.AdvancedViewport); Place(_publishingAdvancedPane, layout.AdvancedViewport);
+        Place(_publishingOptions, _publishingAdvancedExpanded ? layout.AdvancedViewport : layout.Options);
+        Place(_publishingAdvancedPane, layout.AdvancedViewport);
         Place(_publishingAdvancedEdit, layout.AdvancedAction);
         Place(_publishingAdvancedSave, layout.AdvancedAction with { Width = 88 });
         Place(_publishingAdvancedCancel, layout.AdvancedAction with { Left = layout.AdvancedAction.Left + 100, Width = 156 });
         PlaceAdvancedInputs();
     }
 
-    internal void PlaceAdvancedInputs()
+    internal static int ComputeRowMask(int[] rows)
     {
-        if (_publishingPlacingAdvanced || _publishingEditor?.Input is not { } input || !GetClientRect(_publishingAdvancedPane, out var area)) return;
+        var mask = 0;
+        foreach (var row in rows)
+        {
+            if ((uint)row < 31u)
+            {
+                mask |= 1 << row;
+            }
+        }
+
+        return mask;
+    }
+
+    internal static bool ShouldUpdateAdvancedInputsPlacement(
+        (int Right, int Bottom, uint Dpi, int Scroll, int RowMask)? cached,
+        int right,
+        int bottom,
+        uint dpi,
+        int scroll,
+        int rowMask,
+        bool force = false) =>
+        force || cached != (right, bottom, dpi, scroll, rowMask);
+
+    internal void PlaceAdvancedInputs(bool force = false)
+    {
+        if (_publishingPlacingAdvanced || _publishingAdvancedPane == 0 || _publishingEditor?.Input is not { } input ||
+            !GetClientRect(_publishingAdvancedPane, out var area))
+        {
+            return;
+        }
+
+        if (!force && !IsWindowVisible(_publishingAdvancedPane))
+        {
+            _advancedInputsPlacement = null;
+            return;
+        }
+
         _publishingPlacingAdvanced = true;
         try
         {
-            var rows = GenesisPublishingAdvancedLayout.Rows(input); var page = _host.LogicalWidth(area.Bottom);
-            _publishingAdvancedScroll = GenesisPublishingAdvancedLayout.Clamp(_publishingAdvancedScroll, page, rows.Length);
+            var rows = GenesisPublishingAdvancedLayout.Rows(input);
+            var rowMask = ComputeRowMask(rows);
+            var page = _host.LogicalWidth(area.Bottom);
+            var clampedScroll = GenesisPublishingAdvancedLayout.Clamp(_publishingAdvancedScroll, page, rows.Length);
+            if (!ShouldUpdateAdvancedInputsPlacement(
+                _advancedInputsPlacement,
+                area.Right,
+                area.Bottom,
+                _host.LayoutDpi,
+                clampedScroll,
+                rowMask,
+                force))
+            {
+                return;
+            }
+
+            _publishingAdvancedScroll = clampedScroll;
             var scroll = new Win32ScrollInfo
             {
                 Size = (uint)Marshal.SizeOf<Win32ScrollInfo>(),
@@ -296,20 +346,23 @@ internal sealed partial class GenesisPublishingTabController
             _ = SetScrollInfo(_publishingAdvancedPane, 1, ref scroll, true);
             _ = GetClientRect(_publishingAdvancedPane, out area);
             var width = _host.LogicalWidth(area.Right);
+            var updateComboHeight = _advancedComboItemHeightDpi != _host.LayoutDpi;
             for (var row = 0; row < rows.Length; row++)
             {
                 var index = rows[row]; var y = 4 + row * GenesisPublishingAdvancedLayout.RowHeight - _publishingAdvancedScroll;
-                _ = MoveWindow(_publishingAdvancedLabels[index], _host.Scale(2), _host.Scale(y), _host.Scale(116), _host.Scale(30), true);
+                _ = MoveWindow(_publishingAdvancedLabels[index], _host.Scale(2), _host.Scale(y), _host.Scale(116), _host.Scale(30), false);
                 var combo = index is 0 or 1 or 6;
                 if (combo && SendMessageW(_publishingAdvancedFields[index], 0x0157, 0, 0) != 0) continue; // Moving an open ComboBox closes its native dropdown.
-                _ = MoveWindow(_publishingAdvancedFields[index], _host.Scale(120), _host.Scale(y), _host.Scale(Math.Max(32, width - 124)), _host.Scale(combo ? 200 : 30), true);
-                if (combo) _ = SendMessageW(_publishingAdvancedFields[index], 0x0153, nuint.MaxValue, _host.Scale(24));
+                _ = MoveWindow(_publishingAdvancedFields[index], _host.Scale(120), _host.Scale(y), _host.Scale(Math.Max(32, width - 124)), _host.Scale(combo ? 200 : 30), false);
+                if (combo && updateComboHeight) _ = SendMessageW(_publishingAdvancedFields[index], 0x0153, nuint.MaxValue, _host.Scale(24));
             }
+            if (updateComboHeight) _advancedComboItemHeightDpi = _host.LayoutDpi;
             var assistY = 4 + rows.Length * GenesisPublishingAdvancedLayout.RowHeight - _publishingAdvancedScroll;
-            _ = MoveWindow(_publishingAdvancedFillNat, _host.Scale(2), _host.Scale(assistY), _host.Scale(148), _host.Scale(28), true);
-            _ = MoveWindow(_publishingAdvancedPickYp, _host.Scale(158), _host.Scale(assistY), _host.Scale(148), _host.Scale(28), true);
-            _ = MoveWindow(_publishingAdvancedHint, _host.Scale(2), _host.Scale(assistY + 36), _host.Scale(Math.Max(32, width - 6)), _host.Scale(100), true);
-            _ = RedrawWindow(_publishingAdvancedPane, 0, 0, 0x0001 | 0x0004 | 0x0080);
+            _ = MoveWindow(_publishingAdvancedFillNat, _host.Scale(2), _host.Scale(assistY), _host.Scale(148), _host.Scale(28), false);
+            _ = MoveWindow(_publishingAdvancedPickYp, _host.Scale(158), _host.Scale(assistY), _host.Scale(148), _host.Scale(28), false);
+            _ = MoveWindow(_publishingAdvancedHint, _host.Scale(2), _host.Scale(assistY + 36), _host.Scale(Math.Max(32, width - 6)), _host.Scale(100), false);
+            _advancedInputsPlacement = (area.Right, area.Bottom, _host.LayoutDpi, _publishingAdvancedScroll, rowMask);
+            _ = RedrawWindow(_publishingAdvancedPane, 0, 0, 0x0001 | 0x0080);
         }
         finally { _publishingPlacingAdvanced = false; }
     }

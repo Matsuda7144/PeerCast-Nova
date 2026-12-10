@@ -40,7 +40,7 @@ internal sealed partial class GenesisPublishingTabController
         Place(_publishingDiagnostic, layout.Feedback);
         Place(_publishingObsTitle, layout.ObsTitle);
         Place(_publishingBasicTitle, layout.BasicTitle);
-        Place(_publishingOptionsTitle, layout.OptionsTitle); Place(_publishingOptions, layout.Options);
+        Place(_publishingOptionsTitle, layout.OptionsTitle);
         PlaceInline(layout);
     }
 
