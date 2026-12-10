@@ -24,11 +24,39 @@ internal sealed partial class GenesisPublishingTabController
     private bool _publishingWritingInputs, _publishingPlacingInputs;
     private int _publishingEditScroll;
 
+    private (int Right, int Bottom, uint Dpi, int Scroll)? _inlineInputsPlacement;
+
     private nint[] PublishingEditorButtons => [_publishingEdit, _publishingSave, _publishingCancel, _publishingPresetButton, .. PublishingAdvancedButtons];
     private nint[] PublishingEditorControls => [_publishingEditPane, _publishingEditNote, .. _publishingInputLabels, .. _publishingInputs, .. PublishingEditorButtons, .. PublishingAdvancedControls];
 
+    internal static nint CreateEditorPaneWindow(nint parent, nint instance, nint owner)
+    {
+        var window = CreateWindowExW(
+            0x00010000,
+            "STATIC",
+            "",
+            WindowStyleChild | WindowStyleClipChildren | WindowStyleClipSiblings | 0x00200000,
+            0,
+            0,
+            1,
+            1,
+            parent,
+            0,
+            instance,
+            0);
+        GenesisWin32ScrollBarTheme.ApplyDarkScrollBarTheme(window);
+        _ = SetWindowSubclass(window, PublishingEditorProcedure, PublishingEditorSubclassId, (nuint)owner);
+        return window;
+    }
+
     private static nint ProcessPublishingEditor(nint window, uint message, nuint wParam, nint lParam, nuint id, nuint owner)
     {
+        // STATIC は既定で HTTRANSPARENT を返すため、スクロール領域としてヒットテストとスクロールを追跡させる。
+        if (message is 0x0084 or 0x00A1 or 0x00A3)
+        {
+            return DefWindowProcW(window, message, wParam, lParam);
+        }
+
         if (message == WindowMessageNcDestroy) _ = RemoveWindowSubclass(window, PublishingEditorProcedure, id);
         if (!ControllersByOwner.TryGetValue((nint)owner, out var controller)) return DefSubclassProc(window, message, wParam, lParam);
         if (message == 0x0005)
@@ -37,26 +65,51 @@ internal sealed partial class GenesisPublishingTabController
             else controller.PlaceInlineInputs();
         }
         if (message == WindowMessageCommand) { controller._host.ProcessCommand(wParam, lParam); return 0; }
+        if (message == WindowMessageDrawItem && lParam != 0 &&
+            controller.DrawPanelItem(Marshal.PtrToStructure<Win32DrawItem>(lParam)))
+        {
+            return 1;
+        }
         if (message is 0x0115 or 0x020A) { if (controller.IsAdvancedPane(window)) controller.ScrollAdvanced(message, wParam); else controller.ScrollEditor(message, wParam); return 0; }
-        if (message is 0x0133 or 0x0134 or 0x0138) return controller._host.PrepareDarkControl(wParam, window);
-        if (message == 0x0014 && GetClientRect(window, out var area))
-        { _ = FillRect((nint)wParam, ref area, controller._host.TopBrush); return 1; }
+        if (message is 0x0133 or 0x0134) return controller._host.PrepareDarkControl(wParam, window);
+        if (message == 0x0135) return controller._host.PrepareStaticControl(wParam, controller._host.DetailsPane);
+        if (message == 0x0138)
+        {
+            return controller.IsInlineInput(lParam)
+                ? controller._host.PrepareDarkControl(wParam, window)
+                : controller._host.PrepareStaticControl(wParam, controller._host.DetailsPane);
+        }
+        if (message == 0x0014) return 1;
+        if (message == WindowMessagePaint)
+        {
+            var dc = BeginPaint(window, out var paint);
+            try
+            {
+                if (dc != 0 && GetClientRect(window, out var area))
+                {
+                    _ = FillRect(dc, ref area, controller._host.TopBrush);
+                }
+            }
+            finally
+            {
+                _ = EndPaint(window, ref paint);
+            }
+
+            return 0;
+        }
         return DefSubclassProc(window, message, wParam, lParam);
     }
 
     private void CreateInlineSettings(nint instance)
     {
         ControllersByOwner[_host.Owner] = this;
-        _publishingEditPane = CreateWindowExW(0x00010000, "STATIC", "", WindowStyleChild | 0x02000000 | 0x00200000,
-            0, 0, 1, 1, _host.DetailsPane, 0, instance, 0);
-        GenesisWin32ScrollBarTheme.ApplyDarkScrollBarTheme(_publishingEditPane);
-        _ = SetWindowSubclass(_publishingEditPane, PublishingEditorProcedure, PublishingEditorSubclassId, (nuint)_host.Owner);
+        _publishingEditPane = CreateEditorPaneWindow(_host.DetailsPane, instance, _host.Owner);
         _publishingInputLabels = new nint[6]; _publishingInputs = new nint[6];
         for (var i = 0; i < 6; i++)
         {
             _publishingInputLabels[i] = CreateWindowExW(0, "STATIC", GenesisGuiNextPublishingSettingsWindow.FieldLabels[i],
-                WindowStyleChild | WindowStyleVisible, 0, 0, 1, 1, _publishingEditPane, 0, instance, 0);
-            _publishingInputs[i] = CreateWindowExW(0, "EDIT", "", WindowStyleChild | WindowStyleVisible | WindowStyleTabStop | 0x80,
+                WindowStyleChild | WindowStyleVisible | WindowStyleClipSiblings, 0, 0, 1, 1, _publishingEditPane, 0, instance, 0);
+            _publishingInputs[i] = CreateWindowExW(0, "EDIT", "", WindowStyleChild | WindowStyleVisible | WindowStyleClipSiblings | WindowStyleTabStop | 0x80,
                 0, 0, 1, 1, _publishingEditPane, (nint)(PublishingInputId + i), instance, 0);
             _ = PeerCast.Nova.Windows.Win32AccessibilityAnnotation.SetName(
                 _publishingInputs[i],
@@ -64,7 +117,7 @@ internal sealed partial class GenesisPublishingTabController
             _ = SendMessageW(_publishingInputs[i], 0x00C5, 8192, 0); // same draft bound as the existing settings window
         }
         _publishingEditNote = CreateWindowExW(0, "STATIC", "申告するkbpsです。OBS送信速度は制御しません。空欄は未指定。",
-            WindowStyleChild | WindowStyleVisible, 0, 0, 1, 1, _publishingEditPane, 0, instance, 0);
+            WindowStyleChild | WindowStyleVisible | WindowStyleClipSiblings, 0, 0, 1, 1, _publishingEditPane, 0, instance, 0);
         _publishingEdit = _host.CreateOwnerDrawButton("編集", _host.DetailsPane, PublishingEditId, 0, instance);
         _publishingSave = _host.CreateOwnerDrawButton("保存", _host.DetailsPane, PublishingSaveId, 0, instance);
         _publishingCancel = _host.CreateOwnerDrawButton("キャンセル", _host.DetailsPane, PublishingCancelId, 0, instance);
@@ -363,14 +416,27 @@ internal sealed partial class GenesisPublishingTabController
         }
     }
 
-    internal void PlaceInlineInputs()
+    internal void PlaceInlineInputs(bool force = false)
     {
-        if (_publishingPlacingInputs || !GetClientRect(_publishingEditPane, out var area)) return;
+        if (_publishingPlacingInputs || _publishingEditPane == 0 || !GetClientRect(_publishingEditPane, out var area)) return;
+        if (!force && !IsWindowVisible(_publishingEditPane))
+        {
+            _inlineInputsPlacement = null;
+            return;
+        }
+
         _publishingPlacingInputs = true;
         try
         {
             var height = _host.LogicalWidth(area.Bottom);
-            _publishingEditScroll = GenesisPublishingBasicLayout.Clamp(_publishingEditScroll, height);
+            var clampedScroll = GenesisPublishingBasicLayout.Clamp(_publishingEditScroll, height);
+            var placement = (area.Right, area.Bottom, _host.LayoutDpi, clampedScroll);
+            if (!force && _inlineInputsPlacement == placement)
+            {
+                return;
+            }
+
+            _publishingEditScroll = clampedScroll;
             var scroll = new Win32ScrollInfo
             {
                 Size = (uint)Marshal.SizeOf<Win32ScrollInfo>(),
@@ -385,12 +451,13 @@ internal sealed partial class GenesisPublishingTabController
             for (var i = 0; i < 6; i++)
             {
                 var label = layout.Label(i); var input = layout.Input(i);
-                _ = MoveWindow(_publishingInputLabels[i], _host.Scale(label.Left), _host.Scale(label.Top), _host.Scale(label.Width), _host.Scale(label.Height), true);
-                _ = MoveWindow(_publishingInputs[i], _host.Scale(input.Left), _host.Scale(input.Top), _host.Scale(input.Width), _host.Scale(input.Height), true);
+                _ = MoveWindow(_publishingInputLabels[i], _host.Scale(label.Left), _host.Scale(label.Top), _host.Scale(label.Width), _host.Scale(label.Height), false);
+                _ = MoveWindow(_publishingInputs[i], _host.Scale(input.Left), _host.Scale(input.Top), _host.Scale(input.Width), _host.Scale(input.Height), false);
             }
             var note = layout.Note;
-            _ = MoveWindow(_publishingEditNote, _host.Scale(note.Left), _host.Scale(note.Top), _host.Scale(note.Width), _host.Scale(note.Height), true);
-            _ = RedrawWindow(_publishingEditPane, 0, 0, 0x0001 | 0x0004 | 0x0080);
+            _ = MoveWindow(_publishingEditNote, _host.Scale(note.Left), _host.Scale(note.Top), _host.Scale(note.Width), _host.Scale(note.Height), false);
+            _inlineInputsPlacement = (area.Right, area.Bottom, _host.LayoutDpi, _publishingEditScroll);
+            _ = RedrawWindow(_publishingEditPane, 0, 0, 0x0001 | 0x0080);
         }
         finally { _publishingPlacingInputs = false; }
     }
@@ -449,7 +516,9 @@ internal sealed partial class GenesisPublishingTabController
     internal bool HandleInlineControlMessage(nint window, uint message, nuint key)
     {
         if (!UsesPanel || !_publishingInputs.Concat(_publishingAdvancedFields).Concat(PublishingEditorButtons).Contains(window)) return false;
-        var advanced = _publishingAdvancedFields.Contains(window);
+        var advanced = _publishingAdvancedFields.Contains(window) ||
+            window == _publishingAdvancedFillNat ||
+            window == _publishingAdvancedPickYp;
         if (advanced && message == 0x0007) RevealAdvanced(window);
         var index = Array.IndexOf(_publishingInputs, window);
         if (message == 0x0007 && index >= 0 && GetClientRect(_publishingEditPane, out var area))

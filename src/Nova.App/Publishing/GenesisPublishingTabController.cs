@@ -86,7 +86,13 @@ internal sealed partial class GenesisPublishingTabController(IGenesisGuiNextShel
         _ = ControllersByOwner.TryRemove(KeyValuePair.Create(_host.Owner, this));
     }
 
-    internal void ResetPanePlacement() => _publishingPanePlacement = null;
+    internal void ResetPanePlacement()
+    {
+        _publishingPanePlacement = null;
+        _inlineInputsPlacement = null;
+        _advancedInputsPlacement = null;
+        _advancedComboItemHeightDpi = 0;
+    }
 
     private nint[] PublishingGuideControls() => [_publishingServerLabel, _publishingServerValue,
         _publishingKeyLabel, _publishingKeyValue, _publishingServerCopy, _publishingKeyReveal,
