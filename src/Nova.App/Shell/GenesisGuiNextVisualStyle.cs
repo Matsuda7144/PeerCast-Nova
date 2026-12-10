@@ -119,6 +119,9 @@ internal sealed partial class GenesisGuiNextAppShellBridge
         private nint[] DarkScrollBarControls =>
             [_recordingHistoryDetails, .. _publishing.DarkScrollBarControls, .. _settings.DarkScrollBarControls];
 
+        private nint[] DarkComboBoxDropDownControls =>
+            [_searchBox.FilterWindow, .. _publishing.DarkComboBoxDropDownControls];
+
         internal void RefreshWindowChrome()
         {
             _windowChrome?.Refresh();
@@ -138,6 +141,9 @@ internal sealed partial class GenesisGuiNextAppShellBridge
                 foreach (var control in DarkScrollBarControls)
                     if (control != 0 && IsWindow(control))
                         GenesisWin32ScrollBarTheme.ApplyDarkScrollBarTheme(control);
+                foreach (var comboBox in DarkComboBoxDropDownControls)
+                    if (comboBox != 0 && IsWindow(comboBox))
+                        GenesisWin32ScrollBarTheme.ApplyComboBoxDropDownScrollBarTheme(comboBox);
                 _relayTree.RefreshScrollBarTheme();
             }
             finally

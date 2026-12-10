@@ -412,6 +412,18 @@ internal static partial class Win32NativeMethods
         public int PaddedBorderWidth;
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct Win32ComboBoxInfo
+    {
+        public uint Size;
+        public Win32Rect ItemRectangle;
+        public Win32Rect ButtonRectangle;
+        public uint ButtonState;
+        public nint ComboWindow;
+        public nint ItemWindow;
+        public nint ListWindow;
+    }
+
     [UnmanagedFunctionPointer(CallingConvention.Winapi)]
     internal delegate nint Win32WindowProcedure(
         nint window,

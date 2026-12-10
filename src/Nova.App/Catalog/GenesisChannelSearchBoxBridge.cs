@@ -162,6 +162,7 @@ internal sealed class GenesisChannelSearchBoxBridge : IAsyncDisposable
         ApplyDefaultFont(yellowPageFilter);
         _ = SetWindowTheme(edit, " ", " ");
         _ = SetWindowTheme(yellowPageFilter, " ", " ");
+        GenesisWin32ScrollBarTheme.ApplyComboBoxDropDownScrollBarTheme(yellowPageFilter);
         _ = SendMessageW(edit, EditMessageSetLimitText, SearchCharacterLimit, 0);
         var state = new SearchState(statusBar, edit, yellowPageFilter, tabs);
         state.Attach();

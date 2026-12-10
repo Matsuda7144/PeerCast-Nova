@@ -106,6 +106,11 @@ internal sealed class GenesisRelayTreeTabController
 
     internal void RefreshScrollBarTheme()
     {
+        if (_relayTreeChannels != 0 && IsWindow(_relayTreeChannels))
+        {
+            GenesisWin32ScrollBarTheme.ApplyComboBoxDropDownScrollBarTheme(_relayTreeChannels);
+        }
+
         if (_relayTreeBody == 0 || !IsWindow(_relayTreeBody))
         {
             return;

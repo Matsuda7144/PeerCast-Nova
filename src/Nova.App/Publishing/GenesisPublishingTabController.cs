@@ -29,6 +29,9 @@ internal sealed partial class GenesisPublishingTabController(IGenesisGuiNextShel
     internal nint[] DarkScrollBarControls =>
         [_publishingInstructions, _publishingBasic, _publishingOptions, _publishingDiagnostic, _publishingEditPane, _publishingAdvancedPane];
 
+    internal nint[] DarkComboBoxDropDownControls =>
+        _publishingAdvancedFields.Length == 9 ? [_publishingAdvancedFields[0], _publishingAdvancedFields[1], _publishingAdvancedFields[6]] : [];
+
     internal bool IsGuideAvailable => new[] { _publishingServerLabel, _publishingServerValue,
         _publishingKeyLabel, _publishingKeyValue, _publishingServerCopy, _publishingKeyReveal,
         _publishingKeyCopy, _publishingConnectionState, _publishingInstructions, _publishingSettingsButton }.Concat(PublishingPageControls).All(handle => handle != 0);

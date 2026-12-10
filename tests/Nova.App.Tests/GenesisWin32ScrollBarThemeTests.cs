@@ -1,3 +1,5 @@
+using System.Runtime.InteropServices;
+
 namespace PeerCast.Nova.App.Tests;
 
 public sealed class GenesisWin32ScrollBarThemeTests
@@ -85,4 +87,86 @@ public sealed class GenesisWin32ScrollBarThemeTests
         var expectedApp = highContrast == false ? GenesisWin32ScrollBarTheme.DarkModeExplorerAppName : null;
         Assert.Equal([(control, expectedApp, (string?)null)], calls);
     }
+
+    [Theory]
+    [InlineData(false, GenesisWin32ScrollBarTheme.DarkModeExplorerAppName)]
+    [InlineData(true, null)]
+    [InlineData(null, null)]
+    public void ApplyComboBoxDropDownScrollBarThemeTargetsListWindowOnly(
+        bool? highContrast,
+        string? expectedAppName)
+    {
+        var calls = new List<(nint Window, string? AppName, string? SubIdList)>();
+        var comboBox = (nint)0x4001;
+        var listWindow = (nint)0x4002;
+
+        Assert.False(GenesisWin32ScrollBarTheme.ApplyComboBoxDropDownScrollBarTheme(
+            0,
+            () => highContrast,
+            (window, appName, subIdList) => { calls.Add((window, appName, subIdList)); return 0; },
+            _ => listWindow));
+        Assert.False(GenesisWin32ScrollBarTheme.ApplyComboBoxDropDownScrollBarTheme(
+            comboBox,
+            () => highContrast,
+            (window, appName, subIdList) => { calls.Add((window, appName, subIdList)); return 0; },
+            _ => 0));
+        Assert.Empty(calls);
+
+        Assert.True(GenesisWin32ScrollBarTheme.ApplyComboBoxDropDownScrollBarTheme(
+            comboBox,
+            () => highContrast,
+            (window, appName, subIdList) => { calls.Add((window, appName, subIdList)); return 0; },
+            cb =>
+            {
+                Assert.Equal(comboBox, cb);
+                return listWindow;
+            }));
+
+        Assert.Equal([(listWindow, expectedAppName, (string?)null)], calls);
+    }
+
+    [Fact]
+    public void NativeComboBoxExposesDropDownListWindowForScrollBarTheme()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var owner = CreateWindowExW(0, "STATIC", "ComboBox theme test owner", 0,
+            0, 0, 320, 240, 0, 0, 0, 0);
+        Assert.NotEqual(0, owner);
+        try
+        {
+            var combo = CreateWindowExW(
+                0,
+                "COMBOBOX",
+                string.Empty,
+                0x40000000u | 0x00200000u | 0x0003u, // WS_CHILD | WS_VSCROLL | CBS_DROPDOWNLIST
+                8,
+                8,
+                180,
+                200,
+                owner,
+                0,
+                0,
+                0);
+            Assert.NotEqual(0, combo);
+            var listWindow = GenesisWin32ScrollBarTheme.TryGetComboBoxListWindow(combo);
+            Assert.NotEqual(0, listWindow);
+            GenesisWin32ScrollBarTheme.ApplyComboBoxDropDownScrollBarTheme(combo);
+        }
+        finally
+        {
+            _ = DestroyWindow(owner);
+        }
+    }
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern nint CreateWindowExW(uint extended, string className, string text, uint style,
+        int x, int y, int width, int height, nint parent, nint menu, nint instance, nint parameter);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool DestroyWindow(nint window);
 }
