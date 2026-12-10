@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using static PeerCast.Nova.App.Win32NativeMethods;
 
 namespace PeerCast.Nova.App;
@@ -89,6 +90,55 @@ internal static class GenesisWin32ScrollBarTheme
             control,
             GenesisGuiNextWindowChrome.ReadHighContrast,
             SafeSetWindowTheme);
+    }
+
+    internal static bool ApplyComboBoxDropDownScrollBarTheme(
+        nint comboBox,
+        Func<bool?> highContrast,
+        Func<nint, string?, string?, int> setTheme,
+        Func<nint, nint> getDropDownList)
+    {
+        ArgumentNullException.ThrowIfNull(highContrast);
+        ArgumentNullException.ThrowIfNull(setTheme);
+        ArgumentNullException.ThrowIfNull(getDropDownList);
+
+        if (comboBox == 0)
+        {
+            return false;
+        }
+
+        var listWindow = getDropDownList(comboBox);
+        if (listWindow == 0)
+        {
+            return false;
+        }
+
+        return ApplyDarkScrollBarTheme(listWindow, highContrast, setTheme);
+    }
+
+    internal static nint TryGetComboBoxListWindow(nint comboBox)
+    {
+        if (!OperatingSystem.IsWindows() || comboBox == 0)
+        {
+            return 0;
+        }
+
+        var info = new Win32ComboBoxInfo { Size = (uint)Marshal.SizeOf<Win32ComboBoxInfo>() };
+        return GetComboBoxInfo(comboBox, ref info) ? info.ListWindow : 0;
+    }
+
+    internal static void ApplyComboBoxDropDownScrollBarTheme(nint comboBox)
+    {
+        if (!OperatingSystem.IsWindows() || comboBox == 0)
+        {
+            return;
+        }
+
+        _ = ApplyComboBoxDropDownScrollBarTheme(
+            comboBox,
+            GenesisGuiNextWindowChrome.ReadHighContrast,
+            SafeSetWindowTheme,
+            TryGetComboBoxListWindow);
     }
 
     private static int SafeSetWindowTheme(nint window, string? applicationName, string? subIdList)

@@ -77,7 +77,14 @@ internal sealed partial class GenesisPublishingTabController
                 (i == 2 ? 0x0800u : WindowStyleTabStop) | (combo ? 0x200003u : 0x80u),
                 0, 0, 1, 1, _publishingAdvancedPane, (nint)(AdvancedInputId + i), instance, 0);
             _ = PeerCast.Nova.Windows.Win32AccessibilityAnnotation.SetName(_publishingAdvancedFields[i], AdvancedLabels[i]);
-            if (!combo) _ = SendMessageW(_publishingAdvancedFields[i], 0x00C5, 8192, 0);
+            if (combo)
+            {
+                GenesisWin32ScrollBarTheme.ApplyComboBoxDropDownScrollBarTheme(_publishingAdvancedFields[i]);
+            }
+            else
+            {
+                _ = SendMessageW(_publishingAdvancedFields[i], 0x00C5, 8192, 0);
+            }
         }
         _publishingAdvancedHint = CreateWindowExW(0, "STATIC",
             "変更は次回の配信開始から適用します。保存だけでは待受・ポート開放・外部通信を開始しません。\r\nWANは外部接続の対象です。到達性・YP掲載は未確認です。\r\nPCP EndpointはYP IndexのHTTP URLとは別の設定です。", WindowStyleChild | WindowStyleClipSiblings,

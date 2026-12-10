@@ -376,4 +376,8 @@ internal static partial class Win32NativeMethods
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "SendMessageW")]
     internal static extern int SendMessageItem(nint window, uint message, nuint wParam, ref Win32ListViewTextPointerItem item);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool GetComboBoxInfo(nint comboWindow, ref Win32ComboBoxInfo info);
 }
