@@ -86,7 +86,7 @@ internal sealed partial class GenesisIntegratedSettingsController
         _ypNew = Button("新規", YpNewId);
         _ypRemove = Button("削除…", YpRemoveId);
         _ypToggle = Button("有効 / 無効", YpToggleId);
-        _ypList = Control("LISTBOX", "登録YP", YpListId, WindowStyleTabStop | 0x00200000 | 0x0010 | 0x0040 | 1); // 非ソート・固定オーナードロー LISTBOX
+        _ypList = Control("LISTBOX", "登録YP", YpListId, WindowStyleTabStop | 0x00200000 | 0x0100 | 0x0010 | 0x0040 | 1); // 非ソート・固定オーナードロー LISTBOX（LBS_NOINTEGRALHEIGHT）
         GenesisWin32ScrollBarTheme.ApplyDarkScrollBarTheme(_ypList);
         _ = PeerCast.Nova.Windows.Win32AccessibilityAnnotation.SetName(_ypList, "登録済み Yellow Page 一覧");
         _ = SendMessageW(_ypList, 0x01A0, 0, _host.Scale(24)); // LB_SETITEMHEIGHT
@@ -609,9 +609,10 @@ internal sealed partial class GenesisIntegratedSettingsController
         }
         else
         {
+            _ = SendMessageW(_ypList, 0x01A0, 0, _host.Scale(24));
             MoveControl(_generalStatus, n.YpStatus);
-            MoveControl(_ypList, GenesisGuiNextNetworkSettingsLayout.YpList);
-            MoveControl(_ypEnabled, GenesisGuiNextNetworkSettingsLayout.Enabled);
+            MoveControl(_ypList, GenesisGuiNextNetworkSettingsLayout.YpList(layout));
+            MoveControl(_ypEnabled, GenesisGuiNextNetworkSettingsLayout.Enabled(layout));
             MoveControl(_ypNew, GenesisGuiNextNetworkSettingsLayout.New(layout.Height));
             MoveControl(_ypRemove, GenesisGuiNextNetworkSettingsLayout.Remove(layout.Height));
             MoveControl(_ypToggle, GenesisGuiNextNetworkSettingsLayout.Toggle(layout.Height));
@@ -620,8 +621,6 @@ internal sealed partial class GenesisIntegratedSettingsController
                 MoveControl(_ypInputs[i], n.YpInput(i));
                 MoveControl(_ypLabels[i], GenesisGuiNextNetworkSettingsLayout.YpLabel(i));
             }
-
-            _ = SendMessageW(_ypList, 0x01A0, 0, _host.Scale(24));
         }
     }
 
