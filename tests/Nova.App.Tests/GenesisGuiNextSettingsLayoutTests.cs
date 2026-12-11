@@ -125,7 +125,10 @@ public sealed class GenesisGuiNextSettingsLayoutTests
             var fields = new List<GenesisGuiNextAppShellPlacement.WindowRectangle>();
             if (yp)
             {
-                fields.AddRange([layout.CardTitle, n.YpStatus, GenesisGuiNextNetworkSettingsLayout.YpList, GenesisGuiNextNetworkSettingsLayout.Enabled]);
+                var ypList = GenesisGuiNextNetworkSettingsLayout.YpList(layout);
+                var ypEnabled = GenesisGuiNextNetworkSettingsLayout.Enabled(layout);
+                Assert.True(ypEnabled.Top > ypList.Bottom && ypEnabled.Bottom < layout.Card.Bottom);
+                fields.AddRange([layout.CardTitle, n.YpStatus, ypList, ypEnabled]);
                 for (var j = 0; j < 5; j++) fields.AddRange([n.YpInput(j), GenesisGuiNextNetworkSettingsLayout.YpLabel(j)]);
                 boxes.AddRange([GenesisGuiNextNetworkSettingsLayout.New(layout.Height), GenesisGuiNextNetworkSettingsLayout.Remove(layout.Height), GenesisGuiNextNetworkSettingsLayout.Toggle(layout.Height)]);
             }
@@ -220,5 +223,23 @@ public sealed class GenesisGuiNextSettingsLayoutTests
                 }
             Assert.True(layout.Card.Top < layout.CardTitle.Top && layout.BackupStatus.Bottom < layout.Card.Bottom);
         }
+    }
+
+    [Fact]
+    public void YpListExpandsWithWindowHeightAndKeepsEnabledCheckboxBelow()
+    {
+        var heights = new List<int>();
+        foreach (var size in new[] { (GenesisMainWindowLayout.MinimumClientWidth, GenesisMainWindowLayout.MinimumClientHeight), (1120, 620), (1920, 1080) })
+        {
+            Assert.True(GenesisMainWindowLayout.TryResolve(size.Item1, size.Item2, 96u, out _, out _, out var list, out var details));
+            var layout = new GenesisGuiNextSettingsLayout(list.Width, details.Bottom - list.Top);
+            var ypList = GenesisGuiNextNetworkSettingsLayout.YpList(layout);
+            var ypEnabled = GenesisGuiNextNetworkSettingsLayout.Enabled(layout);
+            Assert.Equal(ypList.Bottom + 8, ypEnabled.Top);
+            Assert.True(ypEnabled.Bottom < layout.Card.Bottom);
+            heights.Add(ypList.Height);
+        }
+
+        Assert.True(heights[0] < heights[1] && heights[1] < heights[2]);
     }
 }
