@@ -1,9 +1,11 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Net;
 using System.Runtime.ExceptionServices;
 using PeerCast.Nova.Core.Channels;
 using PeerCast.Nova.Core.Recording;
 using PeerCast.Nova.Foundation.Threading;
 using PeerCast.Nova.Network.Pcp;
+using PeerCast.Nova.Network.Publishing;
 using PeerCast.Nova.Network.Transport;
 
 namespace PeerCast.Nova.App;
@@ -59,6 +61,7 @@ internal sealed class GenesisSharedPcpPlaybackRuntime :
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly object _disposeGate = new();
     private readonly Dictionary<ChannelId, SharedOwner> _owners = [];
+    private readonly Dictionary<ChannelId, LocalBroadcastRecordingOwner> _localBroadcastRecordings = [];
     private readonly PcpRecordingRuntimeComposition _composition;
     private readonly GenesisGuiNextPublicChannelComposition? _publicChannels;
     private Task? _disposeTask;
@@ -105,6 +108,7 @@ internal sealed class GenesisSharedPcpPlaybackRuntime :
             PcpRelayConsumerRegistration? registration = null;
             GenesisSharedPcpPlaybackAttachment? attachment = null;
             Exception? attachFailure = null;
+            var attachedLocalBroadcast = false;
 
             await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
@@ -129,7 +133,43 @@ internal sealed class GenesisSharedPcpPlaybackRuntime :
                     }
                 }
 
-                if (staleOwner is null)
+                if (staleOwner is null &&
+                    owner is null &&
+                    TryGetActiveBroadcastHost(source.ChannelId, out var broadcastHost))
+                {
+                    attachedLocalBroadcast = true;
+                    try
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        consumer = consumerFactory(broadcastHost.ChannelId, broadcastHost.SessionId);
+                        registration = await broadcastHost
+                            .AttachPlaybackConsumerAsync(consumer)
+                            .ConfigureAwait(false);
+                        if (registration is null)
+                        {
+                            throw new InvalidOperationException(
+                                "The active local broadcast channel no longer accepts playback consumers.");
+                        }
+
+                        var ownerCompletion = MapBroadcastCompletionAsync(broadcastHost);
+                        attachment = new(
+                            consumer,
+                            registration,
+                            ownerCompletion,
+                            ownerCompletion)
+                        {
+                            ReadFault = () => broadcastHost.Snapshot.Fault,
+                            ReadStatus = () => broadcastHost.Snapshot,
+                            ReadPeerCounts = broadcastHost.ReadPlayerPeerCounts,
+                        };
+                    }
+                    catch (Exception exception)
+                    {
+                        attachFailure = exception;
+                    }
+                }
+
+                if (staleOwner is null && !attachedLocalBroadcast)
                 {
                     var created = owner is null;
                     owner ??= CreateOwner(source);
@@ -286,10 +326,12 @@ internal sealed class GenesisSharedPcpPlaybackRuntime :
         while (true)
         {
             SharedOwner? staleOwner = null;
+            LocalBroadcastRecordingOwner? staleLocalOwner = null;
             SharedOwner? unstartedOwner = null;
             IAsyncDisposable? ownerLease = null;
             GenesisSharedPcpRecordingOwnerAttachment? candidate = null;
             Exception? attachFailure = null;
+            var attachedLocalBroadcast = false;
 
             await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
@@ -314,7 +356,69 @@ internal sealed class GenesisSharedPcpPlaybackRuntime :
                     }
                 }
 
-                if (staleOwner is null)
+                if (staleOwner is null &&
+                    owner is null &&
+                    TryGetActiveBroadcastHost(source.ChannelId, out var broadcastHost))
+                {
+                    attachedLocalBroadcast = true;
+                    if (_localBroadcastRecordings.TryGetValue(source.ChannelId, out var existingLocal))
+                    {
+                        if (existingLocal.SessionId == broadcastHost.SessionId)
+                        {
+                            ownerLease = existingLocal.TryAcquireLease();
+                            if (ownerLease is null)
+                            {
+                                staleLocalOwner = existingLocal;
+                            }
+                            else
+                            {
+                                candidate = new(
+                                    _composition.Recording,
+                                    existingLocal.Readiness,
+                                    existingLocal.OwnerCompletion,
+                                    ownerLease);
+                                ownerLease = null;
+                            }
+                        }
+                        else
+                        {
+                            staleLocalOwner = existingLocal;
+                        }
+                    }
+                    else
+                    {
+                        LocalBroadcastRecordingOwner? createdLocal = null;
+                        try
+                        {
+                            createdLocal = new LocalBroadcastRecordingOwner(
+                                this,
+                                broadcastHost,
+                                _composition);
+                            ownerLease = createdLocal.TryAcquireLease()
+                                ?? throw new InvalidOperationException(
+                                    "The local broadcast recording owner no longer accepts consumers.");
+                            _localBroadcastRecordings.Add(source.ChannelId, createdLocal);
+                            candidate = new(
+                                _composition.Recording,
+                                createdLocal.Readiness,
+                                createdLocal.OwnerCompletion,
+                                ownerLease);
+                            ownerLease = null;
+                        }
+                        catch (Exception exception)
+                        {
+                            attachFailure = exception;
+                            if (createdLocal is not null)
+                            {
+                                BackgroundTaskRunner.Observe(
+                                    createdLocal.BeginRetire(terminalFault: null),
+                                    "SharedPcpPlayback.RetireFailedLocalBroadcast");
+                            }
+                        }
+                    }
+                }
+
+                if (staleOwner is null && staleLocalOwner is null && !attachedLocalBroadcast)
                 {
                     var created = owner is null;
                     owner ??= CreateOwner(source);
@@ -374,6 +478,12 @@ internal sealed class GenesisSharedPcpPlaybackRuntime :
             finally
             {
                 _gate.Release();
+            }
+
+            if (staleLocalOwner is not null)
+            {
+                await staleLocalOwner.RetirementTask.ConfigureAwait(false);
+                continue;
             }
 
             if (staleOwner is not null)
@@ -478,12 +588,15 @@ internal sealed class GenesisSharedPcpPlaybackRuntime :
     private async Task DisposeCoreAsync()
     {
         SharedOwner[] owners;
+        LocalBroadcastRecordingOwner[] localOwners;
         await _gate.WaitAsync().ConfigureAwait(false);
         try
         {
             _disposed = true;
             owners = [.. _owners.Values];
             _owners.Clear();
+            localOwners = [.. _localBroadcastRecordings.Values];
+            _localBroadcastRecordings.Clear();
         }
         finally
         {
@@ -497,11 +610,55 @@ internal sealed class GenesisSharedPcpPlaybackRuntime :
                 "SharedPcpPlayback.ReleaseCoordinator");
         }
 
+        foreach (var localOwner in localOwners)
+        {
+            BackgroundTaskRunner.Observe(
+                localOwner.BeginRetire(terminalFault: null),
+                "SharedPcpPlayback.RetireLocalBroadcast");
+        }
+
         var retirementTasks = owners
             .Select(static owner => owner.RetirementTask ?? throw new InvalidOperationException(
                 "A published shared PCP owner has no retirement observer."))
+            .Concat(localOwners.Select(static local => local.RetirementTask))
             .ToArray();
         await Task.WhenAll(retirementTasks).ConfigureAwait(false);
+    }
+
+    private bool TryGetActiveBroadcastHost(
+        ChannelId channelId,
+        [NotNullWhen(true)] out ObsPublishChannelHost? host)
+    {
+        if (_publicChannels?.Registry.TryGetActiveBroadcastHost(channelId, out host) == true)
+        {
+            return true;
+        }
+
+        host = null;
+        return false;
+    }
+
+    private static async Task<PcpRelayCoordinatorResult> MapBroadcastCompletionAsync(
+        ObsPublishChannelHost host)
+    {
+        var result = await host.Completion.ConfigureAwait(false);
+        var endReason = result.EndReason switch
+        {
+            ObsPublishChannelEndReason.PublisherStopped or
+            ObsPublishChannelEndReason.Disconnected or
+            ObsPublishChannelEndReason.HostCancelled or
+            ObsPublishChannelEndReason.LocalTerminated => PcpRelayCoordinatorEndReason.Stopped,
+            ObsPublishChannelEndReason.DownstreamFailed => PcpRelayCoordinatorEndReason.DownstreamFailed,
+            ObsPublishChannelEndReason.InternalFailure => PcpRelayCoordinatorEndReason.InternalFailure,
+            _ => PcpRelayCoordinatorEndReason.UpstreamFailed,
+        };
+        return new PcpRelayCoordinatorResult(
+            endReason,
+            result.RelayDrain,
+            new PcpRelayIngressSnapshot(result.AcceptedPacketCount, result.AcceptedByteCount),
+            Upstream: null,
+            Downstream: result.Relay,
+            ShutdownCompleted: result.ShutdownCompleted);
     }
 
     private SharedOwner CreateOwner(DailyPcpPlaybackSource source)
@@ -644,5 +801,222 @@ internal sealed class GenesisSharedPcpPlaybackRuntime :
         public bool Matches(DailyPcpPlaybackSource source) =>
             Port == source.Port &&
             string.Equals(Host, source.Host, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private sealed class LocalBroadcastRecordingOwner
+    {
+        private readonly object _gate = new();
+        private readonly GenesisSharedPcpPlaybackRuntime _runtime;
+        private readonly ChannelId _channelId;
+        private readonly ObsPublishChannelHost _host;
+        private readonly PcpRelayFanoutRecordingStreamSourceLeaseFactory _factory;
+        private readonly IDisposable _registryRegistration;
+        private readonly TaskCompletionSource _retirementTcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private int _leaseCount;
+        private bool _retiring;
+        private Task? _retireTask;
+
+        public LocalBroadcastRecordingOwner(
+            GenesisSharedPcpPlaybackRuntime runtime,
+            ObsPublishChannelHost host,
+            PcpRecordingRuntimeComposition composition)
+        {
+            _runtime = runtime;
+            _channelId = host.ChannelId;
+            SessionId = host.SessionId;
+            _host = host;
+
+            _factory = host.CreateRecordingSourceLeaseFactory(TryAcquireLease)
+                ?? throw new InvalidOperationException(
+                    "The active local broadcast channel no longer accepts recording consumers.");
+
+            if (!composition.RelayRuntime.RecordingStreamSourceLeaseRegistry.TryRegister(
+                    host.ChannelId,
+                    _factory,
+                    out var registryRegistration))
+            {
+                BackgroundTaskRunner.Observe(
+                    _factory.CompleteAsync(null),
+                    "SharedPcpPlayback.DisposeUnregisteredLocalRecordingFactory");
+                throw new InvalidOperationException(
+                    "The local broadcast channel recording source is already registered.");
+            }
+
+            _registryRegistration = registryRegistration;
+            OwnerCompletion = MapBroadcastCompletionAsync(host);
+            Readiness = WaitForReadinessAsync();
+            RetirementTask = _retirementTcs.Task;
+            BackgroundTaskRunner.Observe(
+                ObserveBroadcastCompletionAsync(),
+                "SharedPcpPlayback.ObserveLocalBroadcastCompletion");
+        }
+
+        public ChannelSessionId SessionId { get; }
+
+        public Task<PcpRelayCoordinatorReadinessOutcome> Readiness { get; }
+
+        public Task<PcpRelayCoordinatorResult> OwnerCompletion { get; }
+
+        public Task RetirementTask { get; }
+
+        public IAsyncDisposable? TryAcquireLease()
+        {
+            lock (_gate)
+            {
+                if (_retiring)
+                {
+                    return null;
+                }
+
+                _leaseCount++;
+                return new Lease(this);
+            }
+        }
+
+        public Task BeginRetire(Exception? terminalFault)
+        {
+            lock (_gate)
+            {
+                return BeginRetireLocked(terminalFault);
+            }
+        }
+
+        private Task BeginRetireLocked(Exception? terminalFault)
+        {
+            if (_retireTask is not null)
+            {
+                return _retireTask;
+            }
+
+            _retiring = true;
+            _factory.StopAccepting();
+            _registryRegistration.Dispose();
+            return _retireTask = RetireCoreAsync(terminalFault);
+        }
+
+        private async Task RetireCoreAsync(Exception? terminalFault)
+        {
+            try
+            {
+                await _factory.CompleteAsync(terminalFault).ConfigureAwait(false);
+            }
+            finally
+            {
+                await _runtime._gate.WaitAsync().ConfigureAwait(false);
+                try
+                {
+                    if (_runtime._localBroadcastRecordings.TryGetValue(_channelId, out var current) &&
+                        ReferenceEquals(current, this))
+                    {
+                        _runtime._localBroadcastRecordings.Remove(_channelId);
+                    }
+                }
+                finally
+                {
+                    _runtime._gate.Release();
+                }
+
+                _retirementTcs.TrySetResult();
+            }
+        }
+
+        private async Task<PcpRelayCoordinatorReadinessOutcome> WaitForReadinessAsync()
+        {
+            if (_host.HeadAvailable.IsCompletedSuccessfully && _host.HeadAvailable.Result)
+            {
+                lock (_gate)
+                {
+                    if (_retiring)
+                    {
+                        return PcpRelayCoordinatorReadinessOutcome.Stopped;
+                    }
+
+                    _factory.StartAccepting();
+                }
+
+                return PcpRelayCoordinatorReadinessOutcome.Ready;
+            }
+
+            var first = await Task.WhenAny(_host.HeadAvailable, _host.Completion).ConfigureAwait(false);
+            if (ReferenceEquals(first, _host.HeadAvailable) &&
+                _host.HeadAvailable.IsCompletedSuccessfully &&
+                _host.HeadAvailable.Result)
+            {
+                lock (_gate)
+                {
+                    if (_retiring)
+                    {
+                        return PcpRelayCoordinatorReadinessOutcome.Stopped;
+                    }
+
+                    _factory.StartAccepting();
+                }
+
+                return PcpRelayCoordinatorReadinessOutcome.Ready;
+            }
+
+            return PcpRelayCoordinatorReadinessOutcome.Stopped;
+        }
+
+        private async Task ObserveBroadcastCompletionAsync()
+        {
+            Exception? terminalFault = null;
+            try
+            {
+                var result = await _host.Completion.ConfigureAwait(false);
+                if (result.EndReason is not (
+                    ObsPublishChannelEndReason.PublisherStopped or
+                    ObsPublishChannelEndReason.Disconnected or
+                    ObsPublishChannelEndReason.HostCancelled or
+                    ObsPublishChannelEndReason.LocalTerminated))
+                {
+                    terminalFault = new IOException($"Local broadcast ended ({result.EndReason}).");
+                }
+            }
+            catch (Exception exception)
+            {
+                terminalFault = exception;
+            }
+
+            await BeginRetire(terminalFault).ConfigureAwait(false);
+        }
+
+        private async ValueTask ReleaseLeaseAsync()
+        {
+            Task? retire = null;
+            lock (_gate)
+            {
+                if (_leaseCount <= 0)
+                {
+                    return;
+                }
+
+                _leaseCount--;
+                if (_leaseCount == 0)
+                {
+                    retire = BeginRetireLocked(terminalFault: null);
+                }
+            }
+
+            if (retire is not null)
+            {
+                await retire.ConfigureAwait(false);
+            }
+        }
+
+        private sealed class Lease(LocalBroadcastRecordingOwner owner) : IAsyncDisposable
+        {
+            private readonly object _gate = new();
+            private Task? _disposeTask;
+
+            public ValueTask DisposeAsync()
+            {
+                lock (_gate)
+                {
+                    _disposeTask ??= owner.ReleaseLeaseAsync().AsTask();
+                    return new ValueTask(_disposeTask);
+                }
+            }
+        }
     }
 }

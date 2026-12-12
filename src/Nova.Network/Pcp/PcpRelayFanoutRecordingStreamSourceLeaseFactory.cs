@@ -77,7 +77,7 @@ public sealed partial class PcpRelayFanoutRecordingStreamSourceLeaseFactory :
     /// returned to recording sessions. The owner completes those readers
     /// after its fan-out drain has finished.
     /// </summary>
-    internal void StopAccepting()
+    public void StopAccepting()
     {
         lock (_gate)
         {

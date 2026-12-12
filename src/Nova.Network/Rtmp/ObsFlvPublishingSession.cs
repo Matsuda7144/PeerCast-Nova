@@ -18,14 +18,25 @@ internal sealed class ObsFlvPublishingSession(
     long initialByteCount = 0)
 {
     private readonly List<PendingMediaPacket> _pendingMedia = [];
+    private readonly List<(byte TrackId, byte[] Tag)> _extraVideoTrackConfigs = [];
+    private readonly List<(byte TrackId, byte[] Tag)> _extraAudioTrackConfigs = [];
     private int _pendingMediaBytes;
     private byte[]? _audio;
     private byte[]? _video;
     private byte[]? _metadata;
+    private byte[]? _videoMetadata;
+    private byte[]? _audioMultichannelConfig;
+    private byte? _primaryVideoTrackId;
+    private byte? _primaryAudioTrackId;
     private int _nalLengthBytes;
+    private bool _audioConfiguredWithoutHeader;
     private bool _bootstrapPublished;
     private bool _mediaStarted;
     private bool _videoEnded;
+
+    private bool HasAudioTrack => _audio is not null || _audioConfiguredWithoutHeader;
+
+    private bool HasVideoTrack => _video is not null;
 
     private readonly record struct PendingMediaPacket(
         byte Type,
@@ -51,8 +62,8 @@ internal sealed class ObsFlvPublishingSession(
         {
             byte? packetType = message.Type is 8 or 9 && message.Payload.Length >= 2 ? message.Payload[1] : null;
             var state = (_metadata is not null ? ObsFlvBootstrapState.Metadata : 0) |
-                (_audio is not null ? ObsFlvBootstrapState.AudioConfiguration : 0) |
-                (_video is not null ? ObsFlvBootstrapState.VideoConfiguration : 0) |
+                (HasAudioTrack ? ObsFlvBootstrapState.AudioConfiguration : 0) |
+                (HasVideoTrack ? ObsFlvBootstrapState.VideoConfiguration : 0) |
                 (_bootstrapPublished && encodedConsumer is null ? ObsFlvBootstrapState.HeadPublished : 0) |
                 (_mediaStarted ? ObsFlvBootstrapState.MediaStarted : 0) |
                 (_videoEnded ? ObsFlvBootstrapState.VideoEnded : 0);
@@ -108,129 +119,143 @@ internal sealed class ObsFlvPublishingSession(
         else if (message.Type == 8)
         {
             var bytes = message.Payload;
-            if (bytes.Length < 3 || bytes[0] >> 4 != 10 || bytes[1] > 1)
+            if (EnhancedFlvHeaderParser.IsExAudioHeader(bytes))
             {
-                throw ObsRtmpRejection.Create(bytes.Length >= 2 && bytes[1] == 0 ?
-                    ObsRtmpRejectionStage.AacSequenceHeader : ObsRtmpRejectionStage.MediaPacket,
-                    ObsRtmpRejectionReason.UnsupportedAudioPacket, "Only classic AAC audio is supported.");
-            }
-
-            if (bytes[1] == 0)
-            {
-                ValidateAac(bytes.AsSpan(2));
-                if (_bootstrapPublished && _audio is null)
-                {
-                    throw ObsRtmpRejection.Create(ObsRtmpRejectionStage.FlvBootstrap,
-                        ObsRtmpRejectionReason.CodecReplacement, "Midstream audio configuration after video-only bootstrap is unsupported.");
-                }
-                RetainConfiguration(ref _audio, CreateTag(8, message.Timestamp, bytes));
+                tag = await AcceptExAudioAsync(message, bytes, cancellationToken).ConfigureAwait(false);
             }
             else
             {
-                if (_audio is null)
+                if (bytes.Length < 3 || bytes[0] >> 4 != 10 || bytes[1] > 1)
                 {
-                    throw ObsRtmpRejection.Create(ObsRtmpRejectionStage.MediaPacket,
-                        ObsRtmpRejectionReason.MissingAudioConfiguration, "AAC configuration is required before media.");
+                    throw ObsRtmpRejection.Create(bytes.Length >= 2 && bytes[1] == 0 ?
+                        ObsRtmpRejectionStage.AacSequenceHeader : ObsRtmpRejectionStage.MediaPacket,
+                        ObsRtmpRejectionReason.UnsupportedAudioPacket, "Only classic AAC audio is supported.");
                 }
 
-                if (!_bootstrapPublished && _video is null && encodedConsumer is null)
+                if (bytes[1] == 0)
                 {
-                    await BufferOrFlushSingleTrackAsync(
-                        new(8, message.Timestamp, bytes.ToArray(), IsVideoKeyframeIdr: false, IsVideoEndMarker: false),
-                        cancellationToken).ConfigureAwait(false);
+                    ValidateAac(bytes.AsSpan(2));
+                    if (_bootstrapPublished && !HasAudioTrack)
+                    {
+                        throw ObsRtmpRejection.Create(ObsRtmpRejectionStage.FlvBootstrap,
+                            ObsRtmpRejectionReason.CodecReplacement, "Midstream audio configuration after video-only bootstrap is unsupported.");
+                    }
+                    RetainConfiguration(ref _audio, CreateTag(8, message.Timestamp, bytes));
                 }
-                else if (_mediaStarted)
+                else
                 {
-                    tag = PublishMedia(message);
+                    if (!HasAudioTrack)
+                    {
+                        throw ObsRtmpRejection.Create(ObsRtmpRejectionStage.MediaPacket,
+                            ObsRtmpRejectionReason.MissingAudioConfiguration, "AAC configuration is required before media.");
+                    }
+
+                    if (!_bootstrapPublished && !HasVideoTrack && encodedConsumer is null)
+                    {
+                        await BufferOrFlushSingleTrackAsync(
+                            new(8, message.Timestamp, bytes.ToArray(), IsVideoKeyframeIdr: false, IsVideoEndMarker: false),
+                            cancellationToken).ConfigureAwait(false);
+                    }
+                    else if (_mediaStarted)
+                    {
+                        tag = PublishMedia(message);
+                    }
                 }
             }
         }
         else
         {
             var bytes = message.Payload;
-            if (_videoEnded || bytes.Length < 5 || (bytes[0] & 15) != 7 ||
-                bytes[0] >> 4 is not (1 or 2) || bytes[1] > 2)
+            if (EnhancedFlvHeaderParser.IsExVideoHeader(bytes))
             {
-                throw ObsRtmpRejection.Create(bytes.Length >= 2 && bytes[1] == 0 ?
-                    ObsRtmpRejectionStage.AvcSequenceHeader : ObsRtmpRejectionStage.MediaPacket,
-                    ObsRtmpRejectionReason.UnsupportedVideoPacket, "Only classic AVC video is supported.");
-            }
-
-            if (bytes[1] == 0)
-            {
-                if (bytes[0] >> 4 != 1 || bytes[2] != 0 || bytes[3] != 0 || bytes[4] != 0)
-                {
-                    throw ObsRtmpRejection.Create(ObsRtmpRejectionStage.AvcSequenceHeader,
-                        ObsRtmpRejectionReason.MalformedAvcSequenceHeader, "Invalid AVC sequence header.");
-                }
-
-                _nalLengthBytes = ValidateAvc(bytes.AsSpan(5));
-                if (_bootstrapPublished && _video is null)
-                {
-                    throw ObsRtmpRejection.Create(ObsRtmpRejectionStage.FlvBootstrap,
-                        ObsRtmpRejectionReason.CodecReplacement, "Midstream video configuration after audio-only bootstrap is unsupported.");
-                }
-                RetainConfiguration(ref _video, CreateTag(9, message.Timestamp, bytes));
+                tag = await AcceptExVideoAsync(message, bytes, cancellationToken).ConfigureAwait(false);
             }
             else
             {
-                if (_video is null)
+                if (_videoEnded || bytes.Length < 5 || (bytes[0] & 15) != 7 ||
+                    bytes[0] >> 4 is not (1 or 2) || bytes[1] > 2)
                 {
-                    throw ObsRtmpRejection.Create(ObsRtmpRejectionStage.MediaPacket,
-                        ObsRtmpRejectionReason.MissingVideoConfiguration, "AVC configuration is required before media.");
+                    throw ObsRtmpRejection.Create(bytes.Length >= 2 && bytes[1] == 0 ?
+                        ObsRtmpRejectionStage.AvcSequenceHeader : ObsRtmpRejectionStage.MediaPacket,
+                        ObsRtmpRejectionReason.UnsupportedVideoPacket, "Only classic AVC video is supported.");
                 }
 
-                if (bytes[1] == 2)
+                if (bytes[1] == 0)
                 {
-                    if (bytes.Length != 5 || bytes[0] >> 4 != 1 ||
-                        bytes[2] != 0 || bytes[3] != 0 || bytes[4] != 0)
+                    if (bytes[0] >> 4 != 1 || bytes[2] != 0 || bytes[3] != 0 || bytes[4] != 0)
                     {
-                        throw ObsRtmpRejection.Create(ObsRtmpRejectionStage.MediaPacket,
-                            ObsRtmpRejectionReason.MalformedAvcEndMarker, "Invalid AVC end marker.");
+                        throw ObsRtmpRejection.Create(ObsRtmpRejectionStage.AvcSequenceHeader,
+                            ObsRtmpRejectionReason.MalformedAvcSequenceHeader, "Invalid AVC sequence header.");
                     }
 
-                    _videoEnded = true;
-
-                    if (!_bootstrapPublished && _audio is null && encodedConsumer is null && _pendingMedia.Count > 0)
+                    _nalLengthBytes = ValidateAvc(bytes.AsSpan(5));
+                    if (_bootstrapPublished && !HasVideoTrack)
                     {
-                        await BufferOrFlushSingleTrackAsync(
-                            new(9, message.Timestamp, bytes.ToArray(), IsVideoKeyframeIdr: false, IsVideoEndMarker: true),
-                            cancellationToken).ConfigureAwait(false);
+                        throw ObsRtmpRejection.Create(ObsRtmpRejectionStage.FlvBootstrap,
+                            ObsRtmpRejectionReason.CodecReplacement, "Midstream video configuration after audio-only bootstrap is unsupported.");
                     }
-                    else if (_mediaStarted && encodedConsumer is null)
-                    {
-                        tag = CreateTag(9, message.Timestamp, bytes);
-                    }
+                    RetainConfiguration(ref _video, CreateTag(9, message.Timestamp, bytes));
                 }
                 else
                 {
-                    var idr = ValidateNalus(bytes.AsSpan(5));
-                    var isKeyframeIdr = bytes[0] >> 4 == 1 && idr;
-                    if (!_bootstrapPublished && _audio is null && encodedConsumer is null)
+                    if (!HasVideoTrack)
                     {
-                        if (_pendingMedia.Count > 0 || isKeyframeIdr)
+                        throw ObsRtmpRejection.Create(ObsRtmpRejectionStage.MediaPacket,
+                            ObsRtmpRejectionReason.MissingVideoConfiguration, "AVC configuration is required before media.");
+                    }
+
+                    if (bytes[1] == 2)
+                    {
+                        if (bytes.Length != 5 || bytes[0] >> 4 != 1 ||
+                            bytes[2] != 0 || bytes[3] != 0 || bytes[4] != 0)
+                        {
+                            throw ObsRtmpRejection.Create(ObsRtmpRejectionStage.MediaPacket,
+                                ObsRtmpRejectionReason.MalformedAvcEndMarker, "Invalid AVC end marker.");
+                        }
+
+                        _videoEnded = true;
+
+                        if (!_bootstrapPublished && !HasAudioTrack && encodedConsumer is null && _pendingMedia.Count > 0)
                         {
                             await BufferOrFlushSingleTrackAsync(
-                                new(9, message.Timestamp, bytes.ToArray(), isKeyframeIdr, IsVideoEndMarker: false),
+                                new(9, message.Timestamp, bytes.ToArray(), IsVideoKeyframeIdr: false, IsVideoEndMarker: true),
                                 cancellationToken).ConfigureAwait(false);
                         }
+                        else if (_mediaStarted && encodedConsumer is null)
+                        {
+                            tag = CreateTag(9, message.Timestamp, bytes);
+                        }
                     }
-                    else if (_bootstrapPublished && (_mediaStarted || isKeyframeIdr))
+                    else
                     {
-                        _mediaStarted = true;
-                        tag = PublishMedia(message, idr);
+                        var idr = ValidateNalus(bytes.AsSpan(5));
+                        var isKeyframeIdr = bytes[0] >> 4 == 1 && idr;
+                        if (!_bootstrapPublished && !HasAudioTrack && encodedConsumer is null)
+                        {
+                            if (_pendingMedia.Count > 0 || isKeyframeIdr)
+                            {
+                                await BufferOrFlushSingleTrackAsync(
+                                    new(9, message.Timestamp, bytes.ToArray(), isKeyframeIdr, IsVideoEndMarker: false),
+                                    cancellationToken).ConfigureAwait(false);
+                            }
+                        }
+                        else if (_bootstrapPublished && (_mediaStarted || isKeyframeIdr))
+                        {
+                            _mediaStarted = true;
+                            tag = PublishMedia(message, idr);
+                        }
                     }
                 }
             }
         }
 
-        if (!_bootstrapPublished && _audio is not null && _video is not null)
+        if (!_bootstrapPublished && HasAudioTrack && HasVideoTrack)
         {
             if (encodedConsumer is not null)
             {
                 try
                 {
-                    encodedConsumer.Configure(CodecConfiguration(_video, 5), CodecConfiguration(_audio, 2));
+                    encodedConsumer.Configure(CodecConfiguration(_video!, 5), CodecConfiguration(_audio!, 2));
                 }
                 catch (Exception exception)
                 {
@@ -252,23 +277,278 @@ internal sealed class ObsFlvPublishingSession(
         }
     }
 
+    private async ValueTask<byte[]?> AcceptExAudioAsync(
+        RtmpMessage message,
+        byte[] bytes,
+        CancellationToken cancellationToken)
+    {
+        if (encodedConsumer is not null)
+        {
+            throw ObsRtmpRejection.Create(ObsRtmpRejectionStage.MediaPacket,
+                ObsRtmpRejectionReason.UnsupportedAudioPacket, "Unsupported Enhanced RTMP audio packet.");
+        }
+
+        if (!EnhancedFlvHeaderParser.TryParseExAudioHeader(bytes, out var header) ||
+            !EnhancedFlvHeaderParser.TryValidateMultitrackAudioFourCcs(bytes, header))
+        {
+            var stage = header.IsSequenceHeader
+                ? ObsRtmpRejectionStage.AacSequenceHeader
+                : ObsRtmpRejectionStage.MediaPacket;
+            throw ObsRtmpRejection.Create(stage,
+                ObsRtmpRejectionReason.UnsupportedAudioPacket, "Unsupported Enhanced RTMP audio packet.");
+        }
+
+        if (header.IsSequenceHeader)
+        {
+            if (!header.IsMultitrack && bytes.Length <= header.PayloadOffset)
+            {
+                throw ObsRtmpRejection.Create(ObsRtmpRejectionStage.AacSequenceHeader,
+                    ObsRtmpRejectionReason.UnsupportedAudioPacket, "Empty Enhanced RTMP audio sequence header.");
+            }
+
+            if (_bootstrapPublished && _audio is null)
+            {
+                throw ObsRtmpRejection.Create(ObsRtmpRejectionStage.FlvBootstrap,
+                    ObsRtmpRejectionReason.CodecReplacement, "Midstream audio configuration after video-only bootstrap is unsupported.");
+            }
+
+            RetainTrackSequenceHeader(
+                ref _audio,
+                ref _primaryAudioTrackId,
+                _extraAudioTrackConfigs,
+                header.TrackId,
+                CreateTag(8, message.Timestamp, bytes));
+            return null;
+        }
+
+        if (header.IsMultichannelConfig)
+        {
+            if (!header.IsMultitrack && bytes.Length <= header.PayloadOffset)
+            {
+                throw ObsRtmpRejection.Create(ObsRtmpRejectionStage.MediaPacket,
+                    ObsRtmpRejectionReason.UnsupportedAudioPacket, "Empty Enhanced RTMP audio multichannel config.");
+            }
+
+            var configTag = CreateTag(8, message.Timestamp, bytes);
+            Retain(ref _audioMultichannelConfig, configTag);
+            return _bootstrapPublished ? configTag : null;
+        }
+
+        if (header.IsSequenceEnd)
+        {
+            return _mediaStarted ? CreateTag(8, message.Timestamp, bytes) : null;
+        }
+
+        if (!header.IsMultitrack && bytes.Length <= header.PayloadOffset)
+        {
+            throw ObsRtmpRejection.Create(ObsRtmpRejectionStage.MediaPacket,
+                ObsRtmpRejectionReason.UnsupportedAudioPacket, "Empty Enhanced RTMP audio frame.");
+        }
+
+        var becameImplicitlyConfigured = false;
+        if (!HasAudioTrack)
+        {
+            if (!header.IsMultitrack && EnhancedFlvHeaderParser.AudioFourCcAllowsImplicitSequenceStart(header.FourCc))
+            {
+                if (_bootstrapPublished)
+                {
+                    throw ObsRtmpRejection.Create(ObsRtmpRejectionStage.FlvBootstrap,
+                        ObsRtmpRejectionReason.CodecReplacement, "Midstream audio configuration after video-only bootstrap is unsupported.");
+                }
+
+                _audioConfiguredWithoutHeader = true;
+                becameImplicitlyConfigured = true;
+            }
+            else
+            {
+                throw ObsRtmpRejection.Create(ObsRtmpRejectionStage.MediaPacket,
+                    ObsRtmpRejectionReason.MissingAudioConfiguration, "Enhanced RTMP audio sequence header is required before media.");
+            }
+        }
+
+        if (!_bootstrapPublished && !HasVideoTrack)
+        {
+            await BufferOrFlushSingleTrackAsync(
+                new(8, message.Timestamp, bytes.ToArray(), IsVideoKeyframeIdr: false, IsVideoEndMarker: false),
+                cancellationToken).ConfigureAwait(false);
+            return null;
+        }
+
+        if (becameImplicitlyConfigured && !_bootstrapPublished)
+        {
+            // 直後のブートストラップ発行とデュアルトラックフラッシュで順序・IDR 待ちを一貫処理する。
+            _pendingMedia.Add(new(8, message.Timestamp, bytes.ToArray(), IsVideoKeyframeIdr: false, IsVideoEndMarker: false));
+            _pendingMediaBytes += bytes.Length;
+            return null;
+        }
+
+        return _mediaStarted ? PublishMedia(message) : null;
+    }
+
+    private async ValueTask<byte[]?> AcceptExVideoAsync(
+        RtmpMessage message,
+        byte[] bytes,
+        CancellationToken cancellationToken)
+    {
+        if (_videoEnded || encodedConsumer is not null ||
+            !EnhancedFlvHeaderParser.TryParseExVideoHeader(bytes, out var header))
+        {
+            throw ObsRtmpRejection.Create(ObsRtmpRejectionStage.MediaPacket,
+                ObsRtmpRejectionReason.UnsupportedVideoPacket, "Unsupported Enhanced RTMP video packet.");
+        }
+
+        if (header.IsCommand)
+        {
+            return null;
+        }
+
+        if (!EnhancedFlvHeaderParser.TryValidateMultitrackVideoFourCcs(bytes, header))
+        {
+            var stage = header.IsSequenceHeader
+                ? ObsRtmpRejectionStage.AvcSequenceHeader
+                : ObsRtmpRejectionStage.MediaPacket;
+            throw ObsRtmpRejection.Create(stage,
+                ObsRtmpRejectionReason.UnsupportedVideoPacket, "Unsupported Enhanced RTMP video FourCC.");
+        }
+
+        if (header.IsSequenceHeader)
+        {
+            if (!header.IsMultitrack && bytes.Length <= header.PayloadOffset)
+            {
+                throw ObsRtmpRejection.Create(ObsRtmpRejectionStage.AvcSequenceHeader,
+                    ObsRtmpRejectionReason.UnsupportedVideoPacket, "Empty Enhanced RTMP video sequence header.");
+            }
+
+            if (_bootstrapPublished && !HasVideoTrack)
+            {
+                throw ObsRtmpRejection.Create(ObsRtmpRejectionStage.FlvBootstrap,
+                    ObsRtmpRejectionReason.CodecReplacement, "Midstream video configuration after audio-only bootstrap is unsupported.");
+            }
+
+            RetainTrackSequenceHeader(
+                ref _video,
+                ref _primaryVideoTrackId,
+                _extraVideoTrackConfigs,
+                header.TrackId,
+                CreateTag(9, message.Timestamp, bytes));
+            return null;
+        }
+
+        if (header.IsMetadata)
+        {
+            if (!header.IsMultitrack && bytes.Length <= header.PayloadOffset)
+            {
+                throw ObsRtmpRejection.Create(ObsRtmpRejectionStage.MediaPacket,
+                    ObsRtmpRejectionReason.UnsupportedVideoPacket, "Empty Enhanced RTMP video metadata.");
+            }
+
+            var metadataTag = CreateTag(9, message.Timestamp, bytes);
+            Retain(ref _videoMetadata, metadataTag);
+            return _bootstrapPublished ? metadataTag : null;
+        }
+
+        if (!HasVideoTrack)
+        {
+            throw ObsRtmpRejection.Create(ObsRtmpRejectionStage.MediaPacket,
+                ObsRtmpRejectionReason.MissingVideoConfiguration, "Enhanced RTMP video sequence header is required before media.");
+        }
+
+        if (header.IsSequenceEnd)
+        {
+            _videoEnded = true;
+            if (!_bootstrapPublished && !HasAudioTrack && _pendingMedia.Count > 0)
+            {
+                await BufferOrFlushSingleTrackAsync(
+                    new(9, message.Timestamp, bytes.ToArray(), IsVideoKeyframeIdr: false, IsVideoEndMarker: true),
+                    cancellationToken).ConfigureAwait(false);
+                return null;
+            }
+
+            return _mediaStarted ? CreateTag(9, message.Timestamp, bytes) : null;
+        }
+
+        if (!header.IsMultitrack)
+        {
+            var minimumPayloadBytes = header.PacketType == EnhancedVideoPacketType.CodedFrames &&
+                EnhancedFlvHeaderParser.VideoFourCcUsesCompositionTimeOffset(header.FourCc)
+                ? 4
+                : 1;
+            if (bytes.Length - header.PayloadOffset < minimumPayloadBytes)
+            {
+                throw ObsRtmpRejection.Create(ObsRtmpRejectionStage.MediaPacket,
+                    ObsRtmpRejectionReason.UnsupportedVideoPacket, "Truncated Enhanced RTMP video frame.");
+            }
+        }
+
+        var isKeyframe = header.IsKeyFrame;
+        if (!_bootstrapPublished && !HasAudioTrack)
+        {
+            if (_pendingMedia.Count > 0 || isKeyframe)
+            {
+                await BufferOrFlushSingleTrackAsync(
+                    new(9, message.Timestamp, bytes.ToArray(), isKeyframe, IsVideoEndMarker: false),
+                    cancellationToken).ConfigureAwait(false);
+            }
+
+            return null;
+        }
+
+        if (_bootstrapPublished && (_mediaStarted || isKeyframe))
+        {
+            _mediaStarted = true;
+            return PublishMedia(message, isKeyframe);
+        }
+
+        return null;
+    }
+
     private async ValueTask PublishFlvBootstrapAsync(CancellationToken cancellationToken)
     {
-        var flags = (byte)((_audio is not null ? 0x04 : 0) | (_video is not null ? 0x01 : 0));
-        var head = new byte[13 + (_metadata?.Length ?? 0) + (_audio?.Length ?? 0) + (_video?.Length ?? 0)];
+        var flags = (byte)((HasAudioTrack ? 0x04 : 0) | (HasVideoTrack ? 0x01 : 0));
+        var extraBytes = _extraVideoTrackConfigs.Sum(static item => item.Tag.Length) +
+            _extraAudioTrackConfigs.Sum(static item => item.Tag.Length);
+        var head = new byte[
+            13 + (_metadata?.Length ?? 0) + (_video?.Length ?? 0) + (_videoMetadata?.Length ?? 0) +
+            (_audio?.Length ?? 0) + (_audioMultichannelConfig?.Length ?? 0) + extraBytes];
         byte[] header = [0x46, 0x4C, 0x56, 1, flags, 0, 0, 0, 9, 0, 0, 0, 0];
         header.CopyTo(head, 0);
         var offset = 13;
         // The existing managed FLV parser creates its session at the AAC
         // sequence header, after observing AVC. Canonicalize this order
         // regardless of the order OBS sent the configurations.
-        foreach (var bootstrap in new[] { _metadata, _video, _audio })
+        foreach (var bootstrap in new[] { _metadata, _video })
         {
             if (bootstrap is not null)
             {
                 bootstrap.CopyTo(head, offset);
                 offset += bootstrap.Length;
             }
+        }
+
+        foreach (var (_, extraVideoTag) in _extraVideoTrackConfigs)
+        {
+            extraVideoTag.CopyTo(head, offset);
+            offset += extraVideoTag.Length;
+        }
+
+        foreach (var bootstrap in new[] { _videoMetadata, _audio })
+        {
+            if (bootstrap is not null)
+            {
+                bootstrap.CopyTo(head, offset);
+                offset += bootstrap.Length;
+            }
+        }
+
+        foreach (var (_, extraAudioTag) in _extraAudioTrackConfigs)
+        {
+            extraAudioTag.CopyTo(head, offset);
+            offset += extraAudioTag.Length;
+        }
+
+        if (_audioMultichannelConfig is not null)
+        {
+            _audioMultichannelConfig.CopyTo(head, offset);
         }
 
         await PublishAsync(head, 0x64616568, cancellationToken).ConfigureAwait(false);
@@ -390,6 +670,49 @@ internal sealed class ObsFlvPublishingSession(
         return null;
     }
 
+    private void RetainTrackSequenceHeader(
+        ref byte[]? primary,
+        ref byte? primaryTrackId,
+        List<(byte TrackId, byte[] Tag)> extras,
+        byte? trackId,
+        byte[] tag)
+    {
+        if (primary is null)
+        {
+            RetainConfiguration(ref primary, tag);
+            primaryTrackId = trackId;
+            return;
+        }
+
+        if (trackId is null || primaryTrackId == trackId)
+        {
+            RetainConfiguration(ref primary, tag);
+            return;
+        }
+
+        var existingIndex = extras.FindIndex(item => item.TrackId == trackId.Value);
+        if (existingIndex >= 0)
+        {
+            var existing = extras[existingIndex].Tag;
+            if (!existing.AsSpan(11, existing.Length - 15).SequenceEqual(tag.AsSpan(11, tag.Length - 15)))
+            {
+                throw ObsRtmpRejection.Create(ObsRtmpRejectionStage.FlvBootstrap,
+                    ObsRtmpRejectionReason.CodecReplacement, "Midstream codec replacement is unsupported.");
+            }
+
+            return;
+        }
+
+        if (_bootstrapPublished)
+        {
+            throw ObsRtmpRejection.Create(ObsRtmpRejectionStage.FlvBootstrap,
+                ObsRtmpRejectionReason.CodecReplacement, "Midstream codec replacement is unsupported.");
+        }
+
+        EnsureBootstrapBudget(tag.Length);
+        extras.Add((trackId.Value, tag));
+    }
+
     private void RetainConfiguration(ref byte[]? retained, byte[] tag)
     {
         if (retained is not null)
@@ -408,15 +731,22 @@ internal sealed class ObsFlvPublishingSession(
 
     private void Retain(ref byte[]? retained, byte[] tag)
     {
+        EnsureBootstrapBudget(tag.Length - (retained?.Length ?? 0));
+        retained = tag;
+    }
+
+    private void EnsureBootstrapBudget(int additionalBytes)
+    {
+        var extraLength = _extraVideoTrackConfigs.Sum(static item => item.Tag.Length) +
+            _extraAudioTrackConfigs.Sum(static item => item.Tag.Length);
         var length = 13 + (_audio?.Length ?? 0) + (_video?.Length ?? 0) +
-            (_metadata?.Length ?? 0) - (retained?.Length ?? 0) + tag.Length;
+            (_metadata?.Length ?? 0) + (_videoMetadata?.Length ?? 0) +
+            (_audioMultichannelConfig?.Length ?? 0) + extraLength + additionalBytes;
         if (length > options.MaximumBootstrapBytes)
         {
             throw ObsRtmpRejection.Create(ObsRtmpRejectionStage.FlvBootstrap,
                 ObsRtmpRejectionReason.BootstrapSizeLimit, "FLV bootstrap exceeds its budget.");
         }
-
-        retained = tag;
     }
 
     private async ValueTask PublishAsync(byte[] bytes, uint type, CancellationToken cancellationToken)

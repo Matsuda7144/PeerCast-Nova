@@ -823,7 +823,9 @@ internal sealed class PcpHttpFlvClientSink :
             await WriteAsync(bootstrap.Header, cancellationToken, token).ConfigureAwait(false);
             await WriteAsync(bootstrap.Metadata, cancellationToken, token).ConfigureAwait(false);
             await WriteAsync(bootstrap.VideoConfiguration, cancellationToken, token).ConfigureAwait(false);
+            await WriteAsync(bootstrap.VideoMetadata, cancellationToken, token).ConfigureAwait(false);
             await WriteAsync(bootstrap.AudioConfiguration, cancellationToken, token).ConfigureAwait(false);
+            await WriteAsync(bootstrap.AudioMultichannelConfiguration, cancellationToken, token).ConfigureAwait(false);
         }, PcpHttpFlvStartupPoint.BeforeBootstrapWrite);
     }
 

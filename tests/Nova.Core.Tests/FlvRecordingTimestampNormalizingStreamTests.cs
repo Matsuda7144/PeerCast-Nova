@@ -482,11 +482,21 @@ public sealed class FlvRecordingTimestampNormalizingStreamTests : IDisposable
 
     private static bool IsAudioMedia(ReadOnlySpan<byte> body)
     {
+        if ((body[0] >> 4) == 9)
+        {
+            return (body[0] & 0x0F) == 1;
+        }
+
         return body[0] >> 4 != AacSoundFormat || body[1] == AacRaw;
     }
 
     private static bool IsVideoMedia(ReadOnlySpan<byte> body)
     {
+        if ((body[0] & 0x80) != 0)
+        {
+            return (body[0] & 0x0F) is 1 or 3 or 7;
+        }
+
         return (body[0] & 0x0F) != AvcCodecId || body[1] == AvcNalu;
     }
 
@@ -746,6 +756,48 @@ public sealed class FlvRecordingTimestampNormalizingStreamTests : IDisposable
         public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
         public override void SetLength(long value) => throw new NotSupportedException();
         public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    }
+
+    [Fact]
+    public async Task EnhancedFlv_SequenceHeaders_Metadata_And_MultichannelConfig_AreTreatedAsNonMedia_And_RecordKeyframes()
+    {
+        byte[] hevcSeq = [0x90, .. "hvc1"u8, 0x01, 0x01];
+        byte[] hevcMeta = [0x84, .. "hvc1"u8, 0x02, 0x00, 0x01, 0x61];
+        byte[] opusSeq = [0x90, .. "Opus"u8, 0x4F, 0x70];
+        byte[] opusMultichannel = [0x94, .. "Opus"u8, 0x01, 0x02];
+        byte[] hevcModExKey = [0x97, 0x02, 0x00, 0x00, 0x01, 0x03, .. "hvc1"u8, 0x26, 0x01];
+        byte[] hevcInter = [0xA3, .. "hvc1"u8, 0x02, 0x01];
+
+        var input = BuildFlv(
+            new Tag(VideoTagType, 500, hevcSeq),
+            new Tag(VideoTagType, 600, hevcMeta),
+            new Tag(AudioTagType, 700, opusSeq),
+            new Tag(AudioTagType, 800, opusMultichannel),
+            new Tag(VideoTagType, 2_000, hevcModExKey),
+            new Tag(VideoTagType, 2_033, hevcInter));
+
+        var liveHandle = new RecordingLiveFileHandle(
+            new RecordingSessionId(Guid.NewGuid()),
+            new ChannelId(Guid.NewGuid()),
+            Path.Combine(directory, "enhanced.flv"));
+        await using var transform = new FlvRecordingTimestampNormalizingStream(new MemoryStream(input), liveHandle);
+        using var output = new MemoryStream();
+        await transform.CopyToAsync(output);
+
+        var tags = ParseTags(output.ToArray());
+        Assert.Equal(6, tags.Count);
+        Assert.Equal(500u, tags[0].Timestamp);
+        Assert.Equal(600u, tags[1].Timestamp);
+        Assert.Equal(700u, tags[2].Timestamp);
+        Assert.Equal(800u, tags[3].Timestamp);
+        Assert.Equal(0u, tags[4].Timestamp);
+        Assert.Equal(33u, tags[5].Timestamp);
+
+        Assert.True(liveHandle.TryGetLatestKeyframe(out var latest));
+        Assert.Equal(0u, latest.TimestampMilliseconds);
+        var seekBootstrap = liveHandle.TryBuildSeekBootstrapBytes();
+        Assert.NotNull(seekBootstrap);
+        Assert.True(seekBootstrap!.Length > 13);
     }
 
     private sealed record Tag(byte Type, uint Timestamp, byte[] Body);

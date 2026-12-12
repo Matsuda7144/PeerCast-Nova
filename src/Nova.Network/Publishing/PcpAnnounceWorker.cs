@@ -140,6 +140,11 @@ internal sealed class PcpAnnounceWorker : IAsyncDisposable
         catch (TimeoutException) { Fail(PcpAnnounceFailure.Timeout); }
         catch (OperationCanceledException) { Fail(PcpAnnounceFailure.Cancelled); }
         catch (InvalidDataException) { Fail(PcpAnnounceFailure.Protocol); }
+        catch (PcpProtocolException exception) when (exception.Error == PcpParseError.UnexpectedEndOfStream)
+        {
+            // トラッカーが QUIT を送らず TCP FIN/EOF で切断した場合は一時的な切断として再接続対象にする。
+            Fail(handshaken ? PcpAnnounceFailure.Transport : PcpAnnounceFailure.Connection);
+        }
         catch (PcpProtocolException) { Fail(PcpAnnounceFailure.Protocol); }
         catch (Exception) { Fail(handshaken ? PcpAnnounceFailure.Transport : PcpAnnounceFailure.Connection); }
         finally

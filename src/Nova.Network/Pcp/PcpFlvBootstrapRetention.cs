@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using PeerCast.Nova.Core.Media;
 
 namespace PeerCast.Nova.Network.Pcp;
 
@@ -21,7 +22,9 @@ internal sealed record PcpFlvBootstrapPayloadSnapshot(
     ReadOnlyMemory<byte> Header,
     ReadOnlyMemory<byte> Metadata,
     ReadOnlyMemory<byte> AudioConfiguration,
-    ReadOnlyMemory<byte> VideoConfiguration);
+    ReadOnlyMemory<byte> VideoConfiguration,
+    ReadOnlyMemory<byte> VideoMetadata = default,
+    ReadOnlyMemory<byte> AudioMultichannelConfiguration = default);
 
 /// <summary>
 /// Incrementally observes raw FLV bytes and retains only a bounded header,
@@ -47,6 +50,8 @@ internal sealed class PcpFlvBootstrapRetention
     private byte[]? _metadata;
     private byte[]? _audioConfiguration;
     private byte[]? _videoConfiguration;
+    private byte[]? _videoMetadata;
+    private byte[]? _audioMultichannelConfiguration;
     private byte[]? _currentTag;
     private int _headerProbeLength;
     private int _tagHeaderLength;
@@ -109,7 +114,9 @@ internal sealed class PcpFlvBootstrapRetention
                 AsMemory(_header),
                 AsMemory(_metadata),
                 AsMemory(_audioConfiguration),
-                AsMemory(_videoConfiguration));
+                AsMemory(_videoConfiguration),
+                AsMemory(_videoMetadata),
+                AsMemory(_audioMultichannelConfiguration));
         }
     }
 
@@ -174,6 +181,8 @@ internal sealed class PcpFlvBootstrapRetention
             ClearArray(ref _metadata);
             ClearArray(ref _audioConfiguration);
             ClearArray(ref _videoConfiguration);
+            ClearArray(ref _videoMetadata);
+            ClearArray(ref _audioMultichannelConfiguration);
             ClearArray(ref _currentTag);
             Array.Clear(_headerProbe);
             Array.Clear(_tagHeader);
@@ -247,7 +256,7 @@ internal sealed class PcpFlvBootstrapRetention
     private bool StartCurrentTag()
     {
         _currentTagType = _tagHeader[0];
-        if (_currentTagType is not 8 and not 9 and not 18)
+        if (_currentTagType is not 8 and not 9 and not 15 and not 18)
         {
             return false;
         }
@@ -260,7 +269,7 @@ internal sealed class PcpFlvBootstrapRetention
         Array.Clear(_previousTagSizeProbe);
         var totalLength = checked(
             TagHeaderLength + _currentDataSize + PreviousTagSizeLength);
-        var maximumCaptureBytes = _currentTagType == 18
+        var maximumCaptureBytes = _currentTagType is 15 or 18
             ? _options.MaximumMetadataTagBytes
             : _options.MaximumConfigurationTagBytes;
 
@@ -293,20 +302,49 @@ internal sealed class PcpFlvBootstrapRetention
 
         if (_currentTag is not null && completeTagValid)
         {
+            var body = _currentTag.AsSpan(TagHeaderLength, _currentDataSize);
             switch (_currentTagType)
             {
+                case 15:
                 case 18:
                     Retain(ref _metadata, _currentTag);
                     break;
-                case 8 when IsAacSequenceHeader(
-                    _currentTag,
-                    _currentDataSize):
-                    Retain(ref _audioConfiguration, _currentTag);
+                case 8:
+                    if (IsAacSequenceHeader(_currentTag, _currentDataSize))
+                    {
+                        Retain(ref _audioConfiguration, _currentTag);
+                    }
+                    else if (EnhancedFlvHeaderParser.TryParseExAudioHeader(body, out var audioInfo))
+                    {
+                        if (audioInfo.IsSequenceHeader)
+                        {
+                            Retain(ref _audioConfiguration, _currentTag);
+                        }
+                        else if (audioInfo.IsMultichannelConfig)
+                        {
+                            Retain(ref _audioMultichannelConfiguration, _currentTag);
+                        }
+                    }
                     break;
-                case 9 when IsAvcSequenceHeader(
-                    _currentTag,
-                    _currentDataSize):
-                    Retain(ref _videoConfiguration, _currentTag);
+                case 9:
+                    if (EnhancedFlvHeaderParser.IsExVideoHeader(body))
+                    {
+                        if (EnhancedFlvHeaderParser.TryParseExVideoHeader(body, out var videoInfo))
+                        {
+                            if (videoInfo.IsSequenceHeader)
+                            {
+                                Retain(ref _videoConfiguration, _currentTag);
+                            }
+                            else if (videoInfo.IsMetadata)
+                            {
+                                Retain(ref _videoMetadata, _currentTag);
+                            }
+                        }
+                    }
+                    else if (IsAvcSequenceHeader(_currentTag, _currentDataSize))
+                    {
+                        Retain(ref _videoConfiguration, _currentTag);
+                    }
                     break;
             }
         }

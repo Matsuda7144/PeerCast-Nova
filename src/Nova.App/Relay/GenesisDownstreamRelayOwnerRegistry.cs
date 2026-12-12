@@ -73,6 +73,15 @@ internal sealed partial class GenesisDownstreamRelayOwnerRegistry : IDisposable
             if (fanout is not null && _bindings.TryGetValue(fanout, out _))
                 throw new ArgumentException("A fan-out identity cannot be reused for another owner.", nameof(fanout));
 
+            if (_owners.TryGetValue(channelId, out var current) &&
+                !current.Retired &&
+                current.Kind == RelayChannelKind.Broadcast &&
+                kind == RelayChannelKind.Viewing)
+            {
+                throw new InvalidOperationException(
+                    "An active broadcast channel owner cannot be replaced by a viewing owner.");
+            }
+
             var scope = _policy.OpenChannel(channelId, sessionId, kind, readBitrateKbps);
             var owner = new Owner(this, scope);
             if (_owners.TryGetValue(channelId, out var previous)) previous.Retired = true;
@@ -80,6 +89,29 @@ internal sealed partial class GenesisDownstreamRelayOwnerRegistry : IDisposable
             if (fanout is not null) _bindings.Add(fanout, owner);
             return owner;
         }
+    }
+
+    internal bool TryGetActiveBroadcastHost(
+        ChannelId channelId,
+        [NotNullWhen(true)] out PeerCast.Nova.Network.Publishing.ObsPublishChannelHost? host)
+    {
+        ArgumentNullException.ThrowIfNull(channelId);
+        lock (_gate)
+        {
+            if (!_disposed &&
+                _owners.TryGetValue(channelId, out var owner) &&
+                !owner.Retired &&
+                owner.Kind == RelayChannelKind.Broadcast &&
+                owner.TreeSource?.TryGetTarget(out var source) == true &&
+                source is PeerCast.Nova.Network.Publishing.ObsPublishChannelHost broadcastHost)
+            {
+                host = broadcastHost;
+                return true;
+            }
+        }
+
+        host = null;
+        return false;
     }
 
     public IPcpDownstreamRelayAdmission? Resolve(ChannelId channelId, PcpRelayFanout fanout)

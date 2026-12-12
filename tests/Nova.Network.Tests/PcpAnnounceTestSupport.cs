@@ -75,6 +75,7 @@ internal sealed class AnnounceFakeConnection : IPcpAnnounceConnection
     internal void Receive(PcpAtom atom) => _incoming.Writer.TryWrite(atom);
     internal void ReplaceHandshake(PcpAtom atom) { _incoming.Reader.TryRead(out _); Receive(atom); }
     internal void Disconnect() => _incoming.Writer.TryComplete(new IOException("fixture disconnected"));
+    internal void FailRead(Exception exception) => _incoming.Writer.TryComplete(exception);
     internal Task<byte[]> NextWriteAsync() => _written.Reader.ReadAsync().AsTask().WaitAsync(AnnounceTestData.Deadline);
     internal bool TryWrite(out byte[]? bytes) => _written.Reader.TryRead(out bytes);
     public async Task WriteAsync(ReadOnlyMemory<byte> bytes, CancellationToken cancellationToken)

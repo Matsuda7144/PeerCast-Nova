@@ -172,6 +172,62 @@ public sealed partial class ObsPublishChannelHost : IAsyncDisposable
     public RecordingStreamSourceLeaseRegistry RecordingRegistry => _registry;
     internal PcpRelayFanout Fanout => _fanout;
 
+    public PcpPlayerPeerCounts ReadPlayerPeerCounts() => _relay.Peers.ReadPlayerCounts();
+
+    /// <summary>
+    /// 自局配信中のチャンネルファンアウトへ再生用コンシューマを直接接続する。
+    /// 再生停止時に配信ホスト自体は停止しない。
+    /// </summary>
+    public ValueTask<PcpRelayConsumerRegistration?> AttachPlaybackConsumerAsync(IPcpChannelPacketConsumer consumer)
+    {
+        ArgumentNullException.ThrowIfNull(consumer);
+        lock (_gate)
+        {
+            if (_ending || _disposeTask is not null || _completion is null || _stop.IsCancellationRequested)
+            {
+                return ValueTask.FromResult<PcpRelayConsumerRegistration?>(null);
+            }
+        }
+
+        try
+        {
+            var sink = new PlaybackPacketChildSink(ChannelId, SessionId, consumer);
+            if (!_fanout.TryAddChild(sink, out var childRegistration, surviveRecovery: true) ||
+                childRegistration is null)
+            {
+                return ValueTask.FromResult<PcpRelayConsumerRegistration?>(null);
+            }
+
+            return ValueTask.FromResult<PcpRelayConsumerRegistration?>(
+                new PcpRelayConsumerRegistration(childRegistration, ownerLease: null));
+        }
+        catch (ObjectDisposedException)
+        {
+            return ValueTask.FromResult<PcpRelayConsumerRegistration?>(null);
+        }
+    }
+
+    /// <summary>
+    /// 自局配信中のチャンネルファンアウトから直接録画を行うためのリースファクトリを作成する。
+    /// </summary>
+    public PcpRelayFanoutRecordingStreamSourceLeaseFactory? CreateRecordingSourceLeaseFactory(
+        Func<IAsyncDisposable?>? acquireOwnerLease = null)
+    {
+        lock (_gate)
+        {
+            if (_ending || _disposeTask is not null || _completion is null || _stop.IsCancellationRequested)
+            {
+                return null;
+            }
+        }
+
+        return new PcpRelayFanoutRecordingStreamSourceLeaseFactory(
+            ChannelId,
+            SessionId,
+            _fanout,
+            acquireOwnerLease: acquireOwnerLease);
+    }
+
     public bool IsRegistered
     {
         get { lock (_gate) { return _registered; } }
@@ -834,5 +890,26 @@ public sealed partial class ObsPublishChannelHost : IAsyncDisposable
                 throw;
             }
         }
+    }
+
+    private sealed class PlaybackPacketChildSink(
+        ChannelId channelId,
+        ChannelSessionId sessionId,
+        IPcpChannelPacketConsumer consumer) : IPcpRelayChildSink
+    {
+        public ValueTask SendAsync(
+            PcpRelayPacket packet,
+            CancellationToken cancellationToken) =>
+            consumer.ConsumeAsync(
+                new PcpChannelPacket(
+                    channelId,
+                    sessionId,
+                    packet.Sequence,
+                    packet.Type,
+                    packet.WirePosition,
+                    packet.StreamPosition,
+                    packet.Payload,
+                    packet.Discontinuity),
+                cancellationToken);
     }
 }

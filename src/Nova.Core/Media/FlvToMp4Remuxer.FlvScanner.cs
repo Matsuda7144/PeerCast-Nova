@@ -374,6 +374,7 @@ public static partial class FlvToMp4Remuxer
         6 => "Nellymoser",
         7 => "G.711 A-law",
         8 => "G.711 mu-law",
+        9 => "Enhanced FLV Audio",
         11 => "Speex",
         14 => "MP3 8kHz",
         _ => $"SoundFormat {soundFormat.ToString(CultureInfo.InvariantCulture)}",

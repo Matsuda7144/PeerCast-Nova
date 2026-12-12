@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using PeerCast.Nova.Core.Media;
 
 namespace PeerCast.Nova.Core.Recording;
 
@@ -11,6 +12,7 @@ internal sealed class FlvRecordingTimestampNormalizingStream : Stream,
 {
     private const byte AudioTagType = 8;
     private const byte VideoTagType = 9;
+    private const byte ScriptAmf3TagType = 15;
     private const byte ScriptTagType = 18;
     private const byte AvcCodecId = 7;
     private const byte AacSoundFormat = 10;
@@ -307,7 +309,7 @@ internal sealed class FlvRecordingTimestampNormalizingStream : Stream,
         {
             AudioTagType => IsAudioMediaTag(body),
             VideoTagType => IsVideoMediaTag(body),
-            ScriptTagType => false,
+            ScriptTagType or ScriptAmf3TagType => false,
             _ => throw InvalidFlv("The FLV tag type is unsupported.", RecordingTransformThrowSite.TimestampNormalizationMediaTagType),
         };
 
@@ -352,21 +354,53 @@ internal sealed class FlvRecordingTimestampNormalizingStream : Stream,
             switch (tag[0])
             {
                 case ScriptTagType:
+                case ScriptAmf3TagType:
                     liveHandle.SetScriptTag(tag);
                     break;
 
                 case AudioTagType:
-                    if (!isMediaTag &&
-                        (body[0] >> 4) == AacSoundFormat &&
-                        body.Length >= 2 &&
-                        body[1] == AacSequenceHeader)
+                    if (!isMediaTag)
                     {
-                        liveHandle.SetAacSequenceHeaderTag(tag);
+                        if ((body[0] >> 4) == AacSoundFormat &&
+                            body.Length >= 2 &&
+                            body[1] == AacSequenceHeader)
+                        {
+                            liveHandle.SetAacSequenceHeaderTag(tag);
+                        }
+                        else if (EnhancedFlvHeaderParser.TryParseExAudioHeader(body, out var audioInfo))
+                        {
+                            if (audioInfo.IsSequenceHeader)
+                            {
+                                liveHandle.SetAacSequenceHeaderTag(tag);
+                            }
+                            else if (audioInfo.IsMultichannelConfig)
+                            {
+                                liveHandle.SetAudioMultichannelConfigTag(tag);
+                            }
+                        }
                     }
                     break;
 
                 case VideoTagType:
-                    if (!isMediaTag &&
+                    if (EnhancedFlvHeaderParser.IsExVideoHeader(body))
+                    {
+                        if (EnhancedFlvHeaderParser.TryParseExVideoHeader(body, out var videoInfo))
+                        {
+                            if (!isMediaTag && videoInfo.IsSequenceHeader)
+                            {
+                                liveHandle.SetAvcSequenceHeaderTag(tag);
+                            }
+                            else if (!isMediaTag && videoInfo.IsMetadata)
+                            {
+                                liveHandle.SetVideoMetadataTag(tag);
+                            }
+                            else if (isMediaTag && videoInfo.IsKeyFrame)
+                            {
+                                liveHandle.RecordKeyframe(normalizedTimestamp, tagOffset);
+                            }
+                        }
+                    }
+                    else if (!isMediaTag &&
                         (body[0] & 0x0F) == AvcCodecId &&
                         body.Length >= 5 &&
                         body[1] == AvcSequenceHeader)
@@ -441,6 +475,16 @@ internal sealed class FlvRecordingTimestampNormalizingStream : Stream,
             throw InvalidFlv("The FLV audio tag has no audio header.", RecordingTransformThrowSite.TimestampNormalizationAudioHeader);
         }
 
+        if (EnhancedFlvHeaderParser.IsExAudioHeader(body))
+        {
+            if (!EnhancedFlvHeaderParser.TryParseExAudioHeader(body, out var info))
+            {
+                throw InvalidFlv("The FLV Enhanced Audio header is invalid.", RecordingTransformThrowSite.TimestampNormalizationAudioHeader);
+            }
+
+            return info.IsMediaFrame;
+        }
+
         var soundFormat = (byte)(body[0] >> 4);
         if (soundFormat != AacSoundFormat)
         {
@@ -465,6 +509,16 @@ internal sealed class FlvRecordingTimestampNormalizingStream : Stream,
         if (body.IsEmpty)
         {
             throw InvalidFlv("The FLV video tag has no video header.", RecordingTransformThrowSite.TimestampNormalizationVideoHeader);
+        }
+
+        if (EnhancedFlvHeaderParser.IsExVideoHeader(body))
+        {
+            if (!EnhancedFlvHeaderParser.TryParseExVideoHeader(body, out var info))
+            {
+                throw InvalidFlv("The FLV Enhanced Video header is invalid.", RecordingTransformThrowSite.TimestampNormalizationVideoHeader);
+            }
+
+            return info.IsMediaFrame;
         }
 
         var codecId = (byte)(body[0] & 0x0F);

@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+- **自局配信チャンネルの再生・録画時に配信が停止・YP から消失する不具合と、YP サーバー側の一時 TCP 切断時の自動再接続を修正**:
+  - 同一 PeerCast-Nova 上で配信中の自局チャンネルを視聴・録画しようとした際、`Broadcast` オーナーが `Viewing` オーナーで上書き（`Retired` 化）されないよう保護し、配信中のチャンネルでは外部経路へ折り返さず自局配信ホスト（`ObsPublishChannelHost`）のファンアウトへ直接接続してローカル再生・録画できるよう改善しました。
+  - YP トラッカーが `QUIT` なしで TCP EOF（`UnexpectedEndOfStream`）切断した場合に、プロトコルエラーとして再接続を打ち切らず一時的な通信切断として自動再接続するよう修正しました（`PcpAnnounceWorker`）。
+
+- **Enhanced RTMP v2 に対応（PeerCastStation 9.0.0 互換）**:
+  - ローカル RTMP 配信待受（`ObsRtmpProtocolSession` / `ObsFlvPublishingSession`）で `connect` コマンドの `fourCcList`・`videoFourCcInfoMap`・`audioFourCcInfoMap`・`capsEx` ネゴシエーションに対応し、HEVC（`hvc1`）・AV1（`av01`）・VP9（`vp09`）・VP8（`vp08`）・VVC（`vvc1`）や Opus・FLAC（`fLaC`）・AC-3（`ac-3`）・E-AC-3（`ec-3`）・MP3（`.mp3`）・ExAAC（`mp4a`）、`VideoPacketType.Metadata`、`AudioPacketType.MultichannelConfig`、`ModEx`（`TimestampOffsetNano` 等）、`Multitrack` の配信を受理できるようになりました（従来の Classic AVC/AAC 配信との互換性を維持）。
+  - HTTP-FLV 再生ブートストラップ保持（`PcpFlvBootstrapRetention` / `PcpHttpFlvPlaybackHost`）および録画・追っかけ再生パイプライン（`FlvRecordingDecodableStartStream` / `FlvRecordingTimestampNormalizingStream` / `RecordingLiveFileHandle`）でも Enhanced FLV のシーケンスヘッダ・映像メタデータ・マルチチャンネル設定・キーフレーム判定に対応しました。
+
 - **設定画面「YP」タブの登録済み YP 一覧がウィンドウ高さに応じて下方向へ広がるよう改善**:
   - 登録済み YP 一覧（`_ypList`）と「有効（保存時に反映）」チェックボックスをカード下端に合わせて縦方向へ動的配置するよう変更し、ウィンドウが大きいときに一度に表示できる YP 件数が増えるようにしました。
 

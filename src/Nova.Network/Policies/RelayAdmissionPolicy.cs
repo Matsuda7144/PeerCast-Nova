@@ -124,6 +124,15 @@ public sealed class RelayAdmissionPolicy : IDisposable
                 {
                     throw new InvalidOperationException("This channel generation already has an owner.");
                 }
+
+                if (!state.CurrentOwner.Retired &&
+                    state.CurrentOwner.Kind == RelayChannelKind.Broadcast &&
+                    kind == RelayChannelKind.Viewing)
+                {
+                    throw new InvalidOperationException(
+                        "An active broadcast channel owner cannot be replaced by a viewing owner.");
+                }
+
                 state.CurrentOwner.Retired = true;
             }
             var owner = new Channel(this, channelId, sessionId, kind, readBitrateKbps);

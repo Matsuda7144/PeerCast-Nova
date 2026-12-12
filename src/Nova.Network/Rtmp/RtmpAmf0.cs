@@ -73,6 +73,16 @@ internal static class RtmpAmf0
 
                 output.Write([0, 0, 9]);
                 break;
+            case IReadOnlyList<object?> array:
+                output.WriteByte(10);
+                BinaryPrimitives.WriteUInt32BigEndian(scratch, checked((uint)array.Count));
+                output.Write(scratch[..4]);
+                foreach (var item in array)
+                {
+                    WriteValue(output, item);
+                }
+
+                break;
             default:
                 throw ObsRtmpRejection.Create(ObsRtmpRejectionStage.AmfResponse,
                     ObsRtmpRejectionReason.UnsupportedAmfResponseValue, "Unsupported AMF response value.");
