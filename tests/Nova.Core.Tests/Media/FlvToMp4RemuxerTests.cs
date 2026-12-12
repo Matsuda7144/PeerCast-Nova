@@ -206,6 +206,277 @@ public sealed class FlvToMp4RemuxerTests : IDisposable
         Assert.NotEmpty(progressReports);
     }
 
+    [Fact]
+    public async Task Remuxes_enhanced_av1_with_classic_aac_into_mp4_without_ctts()
+    {
+        var av1C = Av1ConfigParserTests.BuildAv1C(Av1ConfigParserTests.BuildSequenceHeaderObu(1920, 1080, reducedStillPictureHeader: true));
+        var frame1 = new byte[] { 0x12, 0x00, 0x01, 0x02 };
+        var frame2 = new byte[] { 0x32, 0x10, 0x03 };
+        var audio1 = new byte[] { 0x21, 0x10, 0x05, 0xAA };
+
+        var flv = BuildFlv(true, true, tags =>
+        {
+            tags.Add(BuildExVideoTag(0, EnhancedVideoFrameType.KeyFrame, EnhancedVideoPacketType.SequenceStart, "av01", av1C));
+            tags.Add(BuildAudioSeqHeaderTag(0, AacConfig48kStereo));
+            tags.Add(BuildExVideoTag(0, EnhancedVideoFrameType.KeyFrame, EnhancedVideoPacketType.CodedFramesX, "av01", frame1));
+            tags.Add(BuildAudioRawTag(10, audio1));
+            tags.Add(BuildExVideoTag(33, EnhancedVideoFrameType.InterFrame, EnhancedVideoPacketType.CodedFrames, "av01", frame2));
+        });
+
+        using var output = new MemoryStream();
+        var result = await FlvToMp4Remuxer.RemuxStreamAsync(new MemoryStream(flv), output);
+
+        Assert.True(result.Succeeded);
+        Assert.Equal(2, result.VideoSampleCount);
+        Assert.Equal(1, result.AudioSampleCount);
+
+        var mp4 = output.ToArray();
+        var topBoxes = ParseBoxes(mp4, 0, mp4.Length);
+        var ftyp = topBoxes[0];
+        Assert.Equal("av01", Encoding.ASCII.GetString(mp4, ftyp.PayloadOffset + 16, 4));
+
+        var traks = ParseBoxes(mp4, topBoxes[1].PayloadOffset, topBoxes[1].EndOffset).Where(static b => b.Type == "trak").ToArray();
+        var videoTkhd = FindBox(mp4, traks[0], "tkhd");
+        Assert.Equal(1920u, BinaryPrimitives.ReadUInt32BigEndian(mp4.AsSpan(videoTkhd.PayloadOffset + 76, 4)) >> 16);
+        Assert.Equal(1080u, BinaryPrimitives.ReadUInt32BigEndian(mp4.AsSpan(videoTkhd.PayloadOffset + 80, 4)) >> 16);
+
+        var videoStbl = FindDescendantBox(mp4, traks[0], "stbl");
+        Assert.DoesNotContain(ParseBoxes(mp4, videoStbl.PayloadOffset, videoStbl.EndOffset), static b => b.Type == "ctts");
+
+        var stsd = FindBox(mp4, videoStbl, "stsd");
+        var sampleEntry = ParseBoxes(mp4, stsd.PayloadOffset + 8, stsd.EndOffset).Single();
+        Assert.Equal("av01", sampleEntry.Type);
+        var av1CBox = ParseBoxes(mp4, sampleEntry.PayloadOffset + 78, sampleEntry.EndOffset).Single();
+        Assert.Equal("av1C", av1CBox.Type);
+        Assert.Equal(av1C, mp4.AsSpan(av1CBox.PayloadOffset, av1CBox.EndOffset - av1CBox.PayloadOffset).ToArray());
+
+        Assert.Equal([frame1, frame2], ExtractTrackSamples(mp4, videoStbl));
+        Assert.Equal([audio1], ExtractTrackSamples(mp4, FindDescendantBox(mp4, traks[1], "stbl")));
+    }
+
+    [Fact]
+    public async Task Remuxes_enhanced_hevc_with_cts_and_opus_with_mapping_families()
+    {
+        var hvcC = HevcSpsParserTests.BuildHvcC(HevcSpsParserTests.BuildHevcSpsNal(0, 1, 1280, 720, 0, 0, 0, 0));
+        var opusHeadFamily0 = BuildOpusHead(channels: 2, preSkip: 312, inputSampleRate: 48_000, outputGain: 0, mappingFamily: 0);
+        var opusHeadFamily1 = BuildOpusHead(channels: 6, preSkip: 312, inputSampleRate: 48_000, outputGain: 0, mappingFamily: 1, streamCount: 4, coupledCount: 2, mapping: [0, 4, 1, 2, 3, 5]);
+        var hevc1 = new byte[] { 0x00, 0x00, 0x00, 0x03, 0x26, 0x01, 0xAF };
+        var hevc2 = new byte[] { 0x00, 0x00, 0x00, 0x03, 0x02, 0x01, 0xBB };
+        var opus1 = new byte[] { 0xFC, 0x11, 0x22 };
+
+        var flv = BuildFlv(true, true, tags =>
+        {
+            tags.Add(BuildExVideoTag(0, EnhancedVideoFrameType.KeyFrame, EnhancedVideoPacketType.SequenceStart, "hvc1", hvcC));
+            tags.Add(BuildExAudioTag(0, EnhancedAudioPacketType.SequenceStart, "Opus", opusHeadFamily0));
+            tags.Add(BuildExVideoTagWithCts(0, EnhancedVideoFrameType.KeyFrame, "hvc1", ctsMs: 33, hevc1));
+            tags.Add(BuildExAudioTag(0, EnhancedAudioPacketType.CodedFrames, "Opus", opus1));
+            tags.Add(BuildExVideoTagWithCts(33, EnhancedVideoFrameType.InterFrame, "hvc1", ctsMs: -16, hevc2));
+            tags.Add(BuildExVideoTag(66, EnhancedVideoFrameType.InterFrame, EnhancedVideoPacketType.CodedFramesX, "hvc1", hevc2));
+        });
+
+        using var output = new MemoryStream();
+        var result = await FlvToMp4Remuxer.RemuxStreamAsync(new MemoryStream(flv), output);
+        Assert.True(result.Succeeded);
+        Assert.Equal(3, result.VideoSampleCount);
+        Assert.Equal(1, result.AudioSampleCount);
+
+        var mp4 = output.ToArray();
+        var moov = ParseBoxes(mp4, 0, mp4.Length)[1];
+        var traks = ParseBoxes(mp4, moov.PayloadOffset, moov.EndOffset).Where(static b => b.Type == "trak").ToArray();
+
+        var videoStbl = FindDescendantBox(mp4, traks[0], "stbl");
+        var ctts = FindBox(mp4, videoStbl, "ctts");
+        Assert.Equal(1, mp4[ctts.PayloadOffset]);
+        var videoStsd = FindBox(mp4, videoStbl, "stsd");
+        var videoEntry = ParseBoxes(mp4, videoStsd.PayloadOffset + 8, videoStsd.EndOffset).Single();
+        Assert.Equal("hvc1", videoEntry.Type);
+        Assert.Equal("hvcC", ParseBoxes(mp4, videoEntry.PayloadOffset + 78, videoEntry.EndOffset).Single().Type);
+        Assert.Equal([hevc1, hevc2, hevc2], ExtractTrackSamples(mp4, videoStbl));
+
+        var audioStbl = FindDescendantBox(mp4, traks[1], "stbl");
+        var audioStsd = FindBox(mp4, audioStbl, "stsd");
+        var opusEntry = ParseBoxes(mp4, audioStsd.PayloadOffset + 8, audioStsd.EndOffset).Single();
+        Assert.Equal("Opus", opusEntry.Type);
+        Assert.Equal(48_000u, BinaryPrimitives.ReadUInt32BigEndian(mp4.AsSpan(opusEntry.PayloadOffset + 24, 4)) >> 16);
+        var dOpsBox = ParseBoxes(mp4, opusEntry.PayloadOffset + 28, opusEntry.EndOffset).Single();
+        Assert.Equal("dOps", dOpsBox.Type);
+        Assert.Equal(0, mp4[dOpsBox.PayloadOffset]); // version 0
+        Assert.Equal(2, mp4[dOpsBox.PayloadOffset + 1]);
+        Assert.Equal(312, BinaryPrimitives.ReadUInt16BigEndian(mp4.AsSpan(dOpsBox.PayloadOffset + 2, 2)));
+        Assert.Equal(48_000u, BinaryPrimitives.ReadUInt32BigEndian(mp4.AsSpan(dOpsBox.PayloadOffset + 4, 4)));
+
+        // mappingFamily != 0 の OpusHead も検証
+        var flvFamily1 = BuildFlv(true, false, tags =>
+        {
+            tags.Add(BuildExAudioTag(0, EnhancedAudioPacketType.SequenceStart, "Opus", opusHeadFamily1));
+            tags.Add(BuildExAudioTag(0, EnhancedAudioPacketType.CodedFrames, "Opus", opus1));
+        });
+        using var outFamily1 = new MemoryStream();
+        var resFamily1 = await FlvToMp4Remuxer.RemuxStreamAsync(new MemoryStream(flvFamily1), outFamily1);
+        Assert.True(resFamily1.Succeeded);
+        var mp4Family1 = outFamily1.ToArray();
+        var moovF1 = ParseBoxes(mp4Family1, 0, mp4Family1.Length)[1];
+        var audioTrakF1 = ParseBoxes(mp4Family1, moovF1.PayloadOffset, moovF1.EndOffset).Single(static b => b.Type == "trak");
+        var stsdF1 = FindBox(mp4Family1, FindDescendantBox(mp4Family1, audioTrakF1, "stbl"), "stsd");
+        var entryF1 = ParseBoxes(mp4Family1, stsdF1.PayloadOffset + 8, stsdF1.EndOffset).Single();
+        var dOpsF1 = ParseBoxes(mp4Family1, entryF1.PayloadOffset + 28, entryF1.EndOffset).Single();
+        Assert.Equal(19, dOpsF1.EndOffset - dOpsF1.PayloadOffset);
+        Assert.Equal(6, mp4Family1[dOpsF1.PayloadOffset + 1]);
+        Assert.Equal(1, mp4Family1[dOpsF1.PayloadOffset + 10]);
+        Assert.Equal(4, mp4Family1[dOpsF1.PayloadOffset + 11]);
+        Assert.Equal(2, mp4Family1[dOpsF1.PayloadOffset + 12]);
+    }
+
+    [Fact]
+    public async Task Remuxes_enhanced_vp9_and_flac_with_both_config_formats()
+    {
+        var vpcc8 = new byte[] { 0x00, 0x1E, 0x82, 0x11, 0x01, 0x01, 0x00, 0x00 };
+        byte[] vpcc12 = [0x01, 0x00, 0x00, 0x00, .. vpcc8];
+        var streamInfo = BuildFlacStreamInfo(sampleRate: 48_000, channels: 2, bitsPerSample: 24);
+        byte[] flacWithHeader = [(byte)'f', (byte)'L', (byte)'a', (byte)'C', 0x80, 0x00, 0x00, 0x22, .. streamInfo];
+        var vp9Frame = new byte[] { 0x82, 0x49, 0x83, 0x42, 0x00 };
+        var flacFrame = new byte[] { 0xFF, 0xF8, 0x69, 0x10 };
+
+        var flv1 = BuildFlv(true, true, tags =>
+        {
+            tags.Add(BuildExVideoTag(0, EnhancedVideoFrameType.KeyFrame, EnhancedVideoPacketType.SequenceStart, "vp09", vpcc8));
+            tags.Add(BuildExAudioTag(0, EnhancedAudioPacketType.SequenceStart, "fLaC", streamInfo));
+            tags.Add(BuildExVideoTag(0, EnhancedVideoFrameType.KeyFrame, EnhancedVideoPacketType.CodedFrames, "vp09", vp9Frame));
+            tags.Add(BuildExAudioTag(0, EnhancedAudioPacketType.CodedFrames, "fLaC", flacFrame));
+        });
+
+        using var out1 = new MemoryStream();
+        var res1 = await FlvToMp4Remuxer.RemuxStreamAsync(new MemoryStream(flv1), out1);
+        Assert.True(res1.Succeeded);
+
+        var mp4 = out1.ToArray();
+        var moov = ParseBoxes(mp4, 0, mp4.Length)[1];
+        var traks = ParseBoxes(mp4, moov.PayloadOffset, moov.EndOffset).Where(static b => b.Type == "trak").ToArray();
+
+        var vStsd = FindBox(mp4, FindDescendantBox(mp4, traks[0], "stbl"), "stsd");
+        var vp9Entry = ParseBoxes(mp4, vStsd.PayloadOffset + 8, vStsd.EndOffset).Single();
+        Assert.Equal("vp09", vp9Entry.Type);
+        var vpcCBox = ParseBoxes(mp4, vp9Entry.PayloadOffset + 78, vp9Entry.EndOffset).Single();
+        Assert.Equal("vpcC", vpcCBox.Type);
+        Assert.Equal(1, mp4[vpcCBox.PayloadOffset]); // FullBox version 1
+        Assert.Equal(vpcc8, mp4.AsSpan(vpcCBox.PayloadOffset + 4, vpcCBox.EndOffset - (vpcCBox.PayloadOffset + 4)).ToArray());
+
+        var aStsd = FindBox(mp4, FindDescendantBox(mp4, traks[1], "stbl"), "stsd");
+        var flacEntry = ParseBoxes(mp4, aStsd.PayloadOffset + 8, aStsd.EndOffset).Single();
+        Assert.Equal("fLaC", flacEntry.Type);
+        Assert.Equal((ushort)24, BinaryPrimitives.ReadUInt16BigEndian(mp4.AsSpan(flacEntry.PayloadOffset + 18, 2)));
+        var dfLaBox = ParseBoxes(mp4, flacEntry.PayloadOffset + 28, flacEntry.EndOffset).Single();
+        Assert.Equal("dfLa", dfLaBox.Type);
+        Assert.Equal(0, mp4[dfLaBox.PayloadOffset]);
+        Assert.Equal(0x80, mp4[dfLaBox.PayloadOffset + 4]);
+
+        // FullBox 12バイト vpcC + "fLaC" 付き FLAC 設定も正常変換できる
+        var flv2 = BuildFlv(true, true, tags =>
+        {
+            tags.Add(BuildExVideoTag(0, EnhancedVideoFrameType.KeyFrame, EnhancedVideoPacketType.SequenceStart, "vp09", vpcc12));
+            tags.Add(BuildExAudioTag(0, EnhancedAudioPacketType.SequenceStart, "fLaC", flacWithHeader));
+            tags.Add(BuildExVideoTag(0, EnhancedVideoFrameType.KeyFrame, EnhancedVideoPacketType.CodedFrames, "vp09", vp9Frame));
+            tags.Add(BuildExAudioTag(0, EnhancedAudioPacketType.CodedFrames, "fLaC", flacFrame));
+        });
+
+        using var out2 = new MemoryStream();
+        var res2 = await FlvToMp4Remuxer.RemuxStreamAsync(new MemoryStream(flv2), out2);
+        Assert.True(res2.Succeeded);
+    }
+
+    [Fact]
+    public async Task Remuxes_enhanced_avc_aac_with_modex_onetrack_metadata_and_sequence_end()
+    {
+        var avcC = AvcSpsParserTests.BuildAvcC(AvcSpsParserTests.BuildSpsNal(100, 1280, 720));
+        var video1 = new byte[] { 0x00, 0x00, 0x00, 0x02, 0x65, 0x88 };
+        var audio1 = new byte[] { 0x21, 0x10, 0x05 };
+
+        var flv = BuildFlv(true, true, tags =>
+        {
+            tags.Add(BuildExVideoOneTrackTag(0, EnhancedVideoFrameType.KeyFrame, EnhancedVideoPacketType.SequenceStart, "avc1", trackId: 1, avcC));
+            tags.Add(BuildExVideoTag(0, EnhancedVideoFrameType.KeyFrame, EnhancedVideoPacketType.Metadata, "avc1", [0x01, 0x02]));
+            tags.Add(BuildExAudioOneTrackTag(0, EnhancedAudioPacketType.SequenceStart, "mp4a", trackId: 1, AacConfig48kStereo));
+            tags.Add(BuildExAudioTag(0, EnhancedAudioPacketType.MultichannelConfig, "mp4a", [0x00, 0x02]));
+            tags.Add(BuildExVideoModExOneTrackTag(0, EnhancedVideoFrameType.KeyFrame, "avc1", trackId: 1, ctsMs: 16, video1));
+            tags.Add(BuildExAudioOneTrackTag(0, EnhancedAudioPacketType.CodedFrames, "mp4a", trackId: 1, audio1));
+            tags.Add(BuildExVideoTag(33, EnhancedVideoFrameType.KeyFrame, EnhancedVideoPacketType.SequenceEnd, "avc1", []));
+            tags.Add(BuildExAudioTag(33, EnhancedAudioPacketType.SequenceEnd, "mp4a", []));
+        });
+
+        using var output = new MemoryStream();
+        var result = await FlvToMp4Remuxer.RemuxStreamAsync(new MemoryStream(flv), output);
+        Assert.True(result.Succeeded);
+        Assert.Equal(1, result.VideoSampleCount);
+        Assert.Equal(1, result.AudioSampleCount);
+    }
+
+    [Fact]
+    public async Task Remuxes_enhanced_mp3_without_sequence_start_and_enhanced_vvc()
+    {
+        var vvcC = new byte[] { 0xF8, 0x00, 0x00, 0x00, 0x00 };
+        var vvcFrame = new byte[] { 0x00, 0x00, 0x00, 0x02, 0x40, 0x01 };
+        var mp3Frame = new byte[] { 0xFF, 0xFB, 0x90, 0x64, 0x00, 0x11 };
+
+        var flv = BuildFlv(true, true, tags =>
+        {
+            tags.Add(BuildExVideoTag(0, EnhancedVideoFrameType.KeyFrame, EnhancedVideoPacketType.SequenceStart, "vvc1", vvcC));
+            tags.Add(BuildExVideoTagWithCts(0, EnhancedVideoFrameType.KeyFrame, "vvc1", ctsMs: 0, vvcFrame));
+            tags.Add(BuildExAudioTag(0, EnhancedAudioPacketType.CodedFrames, ".mp3", mp3Frame));
+        });
+
+        using var output = new MemoryStream();
+        var result = await FlvToMp4Remuxer.RemuxStreamAsync(new MemoryStream(flv), output);
+        Assert.True(result.Succeeded);
+        Assert.Equal(1, result.VideoSampleCount);
+        Assert.Equal(1, result.AudioSampleCount);
+
+        var mp4 = output.ToArray();
+        var moov = ParseBoxes(mp4, 0, mp4.Length)[1];
+        var videoTrak = ParseBoxes(mp4, moov.PayloadOffset, moov.EndOffset).Where(static b => b.Type == "trak").First();
+        var vStsd = FindBox(mp4, FindDescendantBox(mp4, videoTrak, "stbl"), "stsd");
+        var vvcEntry = ParseBoxes(mp4, vStsd.PayloadOffset + 8, vStsd.EndOffset).Single();
+        Assert.Equal("vvc1", vvcEntry.Type);
+        Assert.Equal("vvcC", ParseBoxes(mp4, vvcEntry.PayloadOffset + 78, vvcEntry.EndOffset).Single().Type);
+    }
+
+    [Fact]
+    public async Task Returns_unsupported_codec_for_vp08_ac3_and_many_tracks()
+    {
+        var vp08Flv = BuildFlv(false, true, tags =>
+        {
+            tags.Add(BuildExVideoTag(0, EnhancedVideoFrameType.KeyFrame, EnhancedVideoPacketType.SequenceStart, "vp08", [0x01, 0x02]));
+        });
+        using (var outVp8 = new MemoryStream())
+        {
+            var res = await FlvToMp4Remuxer.RemuxStreamAsync(new MemoryStream(vp08Flv), outVp8);
+            Assert.Equal(FlvToMp4RemuxStatus.UnsupportedCodec, res.Status);
+        }
+
+        var ac3Flv = BuildFlv(true, false, tags =>
+        {
+            tags.Add(BuildExAudioTag(0, EnhancedAudioPacketType.CodedFrames, "ac-3", [0x0B, 0x77]));
+        });
+        using (var outAc3 = new MemoryStream())
+        {
+            var res = await FlvToMp4Remuxer.RemuxStreamAsync(new MemoryStream(ac3Flv), outAc3);
+            Assert.Equal(FlvToMp4RemuxStatus.UnsupportedCodec, res.Status);
+        }
+
+        byte[] manyTracksBody =
+        [
+            0x80 | ((byte)EnhancedVideoFrameType.KeyFrame << 4) | (byte)EnhancedVideoPacketType.Multitrack,
+            ((byte)EnhancedMultitrackType.ManyTracks << 4) | (byte)EnhancedVideoPacketType.CodedFramesX,
+            .. "hvc1"u8,
+            0x00, 0x00, 0x00, 0x02, 0x26, 0x01,
+        ];
+        var manyTracksFlv = BuildFlv(false, true, tags => tags.Add(BuildFlvTag(9, 0, manyTracksBody)));
+        using (var outMt = new MemoryStream())
+        {
+            var res = await FlvToMp4Remuxer.RemuxStreamAsync(new MemoryStream(manyTracksFlv), outMt);
+            Assert.Equal(FlvToMp4RemuxStatus.UnsupportedCodec, res.Status);
+        }
+    }
+
     public void Dispose()
     {
         if (Directory.Exists(_directory))
@@ -272,6 +543,142 @@ public sealed class FlvToMp4RemuxerTests : IDisposable
         body[1] = 0x01;
         aacRaw.CopyTo(body, 2);
         return BuildFlvTag(8, timestampMs, body);
+    }
+
+    private static byte[] BuildExVideoTag(
+        uint timestampMs,
+        EnhancedVideoFrameType frameType,
+        EnhancedVideoPacketType packetType,
+        string fourCc,
+        byte[] payload)
+    {
+        var body = new byte[5 + payload.Length];
+        body[0] = (byte)(0x80 | ((byte)frameType << 4) | (byte)packetType);
+        Encoding.ASCII.GetBytes(fourCc, body.AsSpan(1, 4));
+        payload.CopyTo(body, 5);
+        return BuildFlvTag(9, timestampMs, body);
+    }
+
+    private static byte[] BuildExVideoTagWithCts(
+        uint timestampMs,
+        EnhancedVideoFrameType frameType,
+        string fourCc,
+        int ctsMs,
+        byte[] payload)
+    {
+        var body = new byte[8 + payload.Length];
+        body[0] = (byte)(0x80 | ((byte)frameType << 4) | (byte)EnhancedVideoPacketType.CodedFrames);
+        Encoding.ASCII.GetBytes(fourCc, body.AsSpan(1, 4));
+        body[5] = (byte)(ctsMs >> 16);
+        body[6] = (byte)(ctsMs >> 8);
+        body[7] = (byte)ctsMs;
+        payload.CopyTo(body, 8);
+        return BuildFlvTag(9, timestampMs, body);
+    }
+
+    private static byte[] BuildExVideoOneTrackTag(
+        uint timestampMs,
+        EnhancedVideoFrameType frameType,
+        EnhancedVideoPacketType packetType,
+        string fourCc,
+        byte trackId,
+        byte[] payload)
+    {
+        var body = new byte[7 + payload.Length];
+        body[0] = (byte)(0x80 | ((byte)frameType << 4) | (byte)EnhancedVideoPacketType.Multitrack);
+        body[1] = (byte)(((byte)EnhancedMultitrackType.OneTrack << 4) | (byte)packetType);
+        Encoding.ASCII.GetBytes(fourCc, body.AsSpan(2, 4));
+        body[6] = trackId;
+        payload.CopyTo(body, 7);
+        return BuildFlvTag(9, timestampMs, body);
+    }
+
+    private static byte[] BuildExVideoModExOneTrackTag(
+        uint timestampMs,
+        EnhancedVideoFrameType frameType,
+        string fourCc,
+        byte trackId,
+        int ctsMs,
+        byte[] payload)
+    {
+        var body = new byte[15 + payload.Length];
+        body[0] = (byte)(0x80 | ((byte)frameType << 4) | (byte)EnhancedVideoPacketType.ModEx);
+        body[1] = 2; // modExDataSize = 3
+        body[5] = (byte)EnhancedVideoPacketType.Multitrack;
+        body[6] = ((byte)EnhancedMultitrackType.OneTrack << 4) | (byte)EnhancedVideoPacketType.CodedFrames;
+        Encoding.ASCII.GetBytes(fourCc, body.AsSpan(7, 4));
+        body[11] = trackId;
+        body[12] = (byte)(ctsMs >> 16);
+        body[13] = (byte)(ctsMs >> 8);
+        body[14] = (byte)ctsMs;
+        payload.CopyTo(body, 15);
+        return BuildFlvTag(9, timestampMs, body);
+    }
+
+    private static byte[] BuildExAudioTag(
+        uint timestampMs,
+        EnhancedAudioPacketType packetType,
+        string fourCc,
+        byte[] payload)
+    {
+        var body = new byte[5 + payload.Length];
+        body[0] = (byte)(0x90 | (byte)packetType);
+        Encoding.ASCII.GetBytes(fourCc, body.AsSpan(1, 4));
+        payload.CopyTo(body, 5);
+        return BuildFlvTag(8, timestampMs, body);
+    }
+
+    private static byte[] BuildExAudioOneTrackTag(
+        uint timestampMs,
+        EnhancedAudioPacketType packetType,
+        string fourCc,
+        byte trackId,
+        byte[] payload)
+    {
+        var body = new byte[7 + payload.Length];
+        body[0] = 0x90 | (byte)EnhancedAudioPacketType.Multitrack;
+        body[1] = (byte)(((byte)EnhancedMultitrackType.OneTrack << 4) | (byte)packetType);
+        Encoding.ASCII.GetBytes(fourCc, body.AsSpan(2, 4));
+        body[6] = trackId;
+        payload.CopyTo(body, 7);
+        return BuildFlvTag(8, timestampMs, body);
+    }
+
+    private static byte[] BuildOpusHead(
+        byte channels,
+        ushort preSkip,
+        uint inputSampleRate,
+        short outputGain,
+        byte mappingFamily,
+        byte streamCount = 1,
+        byte coupledCount = 1,
+        byte[]? mapping = null)
+    {
+        var size = mappingFamily == 0 ? 19 : 21 + channels;
+        var data = new byte[size];
+        "OpusHead"u8.CopyTo(data);
+        data[8] = 1;
+        data[9] = channels;
+        BinaryPrimitives.WriteUInt16LittleEndian(data.AsSpan(10, 2), preSkip);
+        BinaryPrimitives.WriteUInt32LittleEndian(data.AsSpan(12, 4), inputSampleRate);
+        BinaryPrimitives.WriteInt16LittleEndian(data.AsSpan(16, 2), outputGain);
+        data[18] = mappingFamily;
+        if (mappingFamily != 0 && mapping is not null)
+        {
+            data[19] = streamCount;
+            data[20] = coupledCount;
+            mapping.CopyTo(data.AsSpan(21));
+        }
+
+        return data;
+    }
+
+    private static byte[] BuildFlacStreamInfo(int sampleRate, int channels, int bitsPerSample)
+    {
+        var data = new byte[34];
+        var packed = ((uint)sampleRate << 12) | ((uint)(channels - 1) << 9) | ((uint)(bitsPerSample - 1) << 4);
+        BinaryPrimitives.WriteUInt32BigEndian(data.AsSpan(10, 4), packed);
+        return data;
     }
 
     private static byte[] BuildMp3AudioTag(uint timestampMs, byte[] mp3Frame)

@@ -37,7 +37,14 @@ public static partial class FlvToMp4Remuxer
             : null;
 
         var defaultAudioDurationMs = scan.AudioSpec is { } spec
-            ? Math.Max(1, (int)Math.Round((spec.IsAac ? 1024.0 : 1152.0) * 1000.0 / Math.Max(1, spec.SampleRate)))
+            ? spec.Codec switch
+            {
+                AudioTrackCodec.Aac => Math.Max(1, (int)Math.Round(1024.0 * 1000.0 / Math.Max(1, spec.SampleRate))),
+                AudioTrackCodec.Mp3 => Math.Max(1, (int)Math.Round(1152.0 * 1000.0 / Math.Max(1, spec.SampleRate))),
+                AudioTrackCodec.Opus => 20,
+                AudioTrackCodec.Flac => Math.Max(1, (int)Math.Round(4096.0 * 1000.0 / Math.Max(1, spec.SampleRate))),
+                _ => 23,
+            }
             : 23;
         var audioTrack = hasAudio
             ? BuildPreparedTrack(
@@ -91,7 +98,7 @@ public static partial class FlvToMp4Remuxer
                 : audioTrack!.MdatRelativeOffsets[orderedSamples[^1].Index])
             : 0UL;
 
-        var ftyp = BuildFtypBox();
+        var ftyp = BuildFtypBox(scan.VideoSpec);
         var moovSize32 = BuildMoovBox(
             scan,
             videoTrack,
