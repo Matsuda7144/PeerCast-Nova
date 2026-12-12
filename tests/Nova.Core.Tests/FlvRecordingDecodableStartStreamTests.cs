@@ -715,8 +715,8 @@ public sealed class FlvRecordingDecodableStartStreamTests : IDisposable
     {
         return type switch
         {
-            AudioTagType => body[0] >> 4 != AacSoundFormat || body[1] == AacRaw,
-            VideoTagType => (body[0] & 0x0F) != 7 || body[1] == AvcNaluPacket,
+            AudioTagType => (body[0] >> 4) == 9 ? body[1..].Length > 0 && (body[0] & 0x0F) == 1 : body[0] >> 4 != AacSoundFormat || body[1] == AacRaw,
+            VideoTagType => (body[0] & 0x80) != 0 ? (body[0] & 0x0F) is 1 or 3 or 7 : (body[0] & 0x0F) != 7 || body[1] == AvcNaluPacket,
             ScriptTagType => false,
             _ => throw new InvalidOperationException($"Unexpected FLV tag type {type}."),
         };
@@ -972,6 +972,41 @@ public sealed class FlvRecordingDecodableStartStreamTests : IDisposable
             await base.DisposeAsync();
             GC.SuppressFinalize(this);
         }
+    }
+
+    [Fact]
+    public async Task EnhancedVideo_Hevc_And_ModEx_WaitsForKeyFrame_And_PreservesMetadata()
+    {
+        byte[] opusSeq = [0x90, .. "Opus"u8, 0x4F, 0x70];
+        byte[] opusFrame = [0x91, .. "Opus"u8, 0xFC, 0x11];
+        byte[] hevcSeq = [0x90, .. "hvc1"u8, 0x01, 0x01, 0x60];
+        byte[] hevcMeta = [0x84, .. "hvc1"u8, 0x02, 0x00, 0x01, 0x61];
+        byte[] hevcInter = [0xA3, .. "hvc1"u8, 0x02, 0x01];
+        byte[] hevcModExKey = [0x97, 0x02, 0x00, 0x00, 0x01, 0x03, .. "hvc1"u8, 0x26, 0x01];
+
+        var input = BuildFlv(
+            ScriptData(0, [0x02, 0x00, 0x0A, .. "onMetaData"u8]),
+            new Tag(AudioTagType, 0, opusSeq),
+            new Tag(VideoTagType, 0, hevcSeq),
+            new Tag(VideoTagType, 0, hevcMeta),
+            new Tag(AudioTagType, 10, opusFrame),
+            new Tag(VideoTagType, 20, hevcInter),
+            new Tag(VideoTagType, 40, hevcModExKey),
+            new Tag(AudioTagType, 50, opusFrame));
+
+        var result = await NormalizeAsync(input, [1, 3, 2, 7, 5]);
+        Assert.False(result.Outcome.IsNoDecodableVideoStart);
+        Assert.NotNull(result.Outcome.WriteResult);
+        Assert.Equal(RecordingFileWriteCompletionKind.EndOfStream, result.Outcome.WriteResult!.CompletionKind);
+
+        var outputTags = ParseTags(result.Output);
+        Assert.Equal(6, outputTags.Count);
+        Assert.Equal(ScriptTagType, outputTags[0].Type);
+        Assert.Equal(AudioTagType, outputTags[1].Type);
+        Assert.Equal(VideoTagType, outputTags[2].Type);
+        Assert.Equal(VideoTagType, outputTags[3].Type);
+        Assert.Equal(0u, outputTags[4].Timestamp);
+        Assert.Equal(10u, outputTags[5].Timestamp);
     }
 
     private sealed record Tag(byte Type, uint Timestamp, byte[] Body);

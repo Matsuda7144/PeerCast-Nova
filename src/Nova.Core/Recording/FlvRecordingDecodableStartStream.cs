@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using PeerCast.Nova.Core.Media;
 
 namespace PeerCast.Nova.Core.Recording;
 
@@ -12,6 +13,7 @@ internal sealed class FlvRecordingDecodableStartStream : Stream,
 {
     private const byte AudioTagType = 8;
     private const byte VideoTagType = 9;
+    private const byte ScriptAmf3TagType = 15;
     private const byte ScriptTagType = 18;
     private const byte AvcCodecId = 7;
     private const byte AacSoundFormat = 10;
@@ -41,6 +43,8 @@ internal sealed class FlvRecordingDecodableStartStream : Stream,
     private int bootstrapBytes;
     private int? nalLengthSize;
     private GateState gateState;
+    private VideoGateMode videoGateMode;
+    private bool hasEnhancedVideoSequenceHeader;
     private bool headerRead;
     private bool sourceEnded;
     private bool isDisposed;
@@ -365,9 +369,15 @@ internal sealed class FlvRecordingDecodableStartStream : Stream,
 
         if (type == VideoTagType)
         {
+            if (EnhancedFlvHeaderParser.IsExVideoHeader(body))
+            {
+                BeginVideoGate(VideoGateMode.Enhanced, tag);
+                return;
+            }
+
             if ((body[0] & 0x0F) == AvcCodecId)
             {
-                BeginAvcGate(tag);
+                BeginVideoGate(VideoGateMode.ClassicAvc, tag);
                 return;
             }
 
@@ -385,26 +395,26 @@ internal sealed class FlvRecordingDecodableStartStream : Stream,
         probeBytes += tag.Length;
     }
 
-    private void BeginAvcGate(byte[] firstAvcTag)
+    private void BeginVideoGate(VideoGateMode mode, byte[] firstVideoTag)
     {
         gateState = GateState.WaitingForIdr;
+        videoGateMode = mode;
 
         foreach (var tag in probeTags)
         {
-            if (tag[0] == ScriptTagType)
+            if (tag[0] is ScriptTagType or ScriptAmf3TagType)
             {
                 AddBootstrapTag(BootstrapTagKind.ScriptData, tag);
             }
-            else if (tag[0] == AudioTagType &&
-                     !GetMediaClassification(tag))
+            else if (tag[0] == AudioTagType)
             {
-                AddBootstrapTag(BootstrapTagKind.AacSequenceHeader, tag);
+                ProcessWaitingAudioTag(tag);
             }
         }
 
         probeTags.Clear();
         probeBytes = 0;
-        ProcessWaitingForIdrTag(firstAvcTag);
+        ProcessWaitingForIdrTag(firstVideoTag);
     }
 
     private void ProcessWaitingForIdrTag(byte[] tag)
@@ -412,23 +422,81 @@ internal sealed class FlvRecordingDecodableStartStream : Stream,
         switch (tag[0])
         {
             case ScriptTagType:
+            case ScriptAmf3TagType:
                 AddBootstrapTag(BootstrapTagKind.ScriptData, tag);
                 return;
 
             case AudioTagType:
-                if (!GetMediaClassification(tag))
-                {
-                    AddBootstrapTag(BootstrapTagKind.AacSequenceHeader, tag);
-                }
-
+                ProcessWaitingAudioTag(tag);
                 return;
 
             case VideoTagType:
-                ProcessAvcVideoTag(tag);
+                if (videoGateMode == VideoGateMode.Enhanced)
+                {
+                    ProcessEnhancedVideoTag(tag);
+                }
+                else
+                {
+                    ProcessAvcVideoTag(tag);
+                }
                 return;
 
             default:
                 throw InvalidFlv("The FLV tag type is unsupported.", RecordingTransformThrowSite.DecodableStartWaitingTagType);
+        }
+    }
+
+    private void ProcessWaitingAudioTag(byte[] tag)
+    {
+        var body = tag.AsSpan(TagHeaderLength, checked((int)ReadUInt24(tag.AsSpan(1, 3))));
+        if (EnhancedFlvHeaderParser.IsExAudioHeader(body))
+        {
+            if (EnhancedFlvHeaderParser.TryParseExAudioHeader(body, out var audioInfo))
+            {
+                if (audioInfo.IsSequenceHeader)
+                {
+                    AddBootstrapTag(BootstrapTagKind.AacSequenceHeader, tag);
+                }
+                else if (audioInfo.IsMultichannelConfig)
+                {
+                    AddBootstrapTag(BootstrapTagKind.AudioMultichannelConfig, tag);
+                }
+            }
+
+            return;
+        }
+
+        if (!GetMediaClassification(tag))
+        {
+            AddBootstrapTag(BootstrapTagKind.AacSequenceHeader, tag);
+        }
+    }
+
+    private void ProcessEnhancedVideoTag(byte[] tag)
+    {
+        var body = tag.AsSpan(TagHeaderLength, checked((int)ReadUInt24(tag.AsSpan(1, 3))));
+        if (!EnhancedFlvHeaderParser.IsExVideoHeader(body))
+        {
+            return;
+        }
+
+        if (!EnhancedFlvHeaderParser.TryParseExVideoHeader(body, out var info))
+        {
+            throw InvalidFlv("The FLV Enhanced Video header is invalid.", RecordingTransformThrowSite.DecodableStartVideoHeader);
+        }
+
+        if (info.IsSequenceHeader)
+        {
+            hasEnhancedVideoSequenceHeader = true;
+            AddBootstrapTag(BootstrapTagKind.AvcSequenceHeader, tag);
+        }
+        else if (info.IsMetadata)
+        {
+            AddBootstrapTag(BootstrapTagKind.VideoMetadata, tag);
+        }
+        else if (info.IsKeyFrame && hasEnhancedVideoSequenceHeader)
+        {
+            BeginRecordingAtIdr(tag);
         }
     }
 
@@ -525,7 +593,9 @@ internal sealed class FlvRecordingDecodableStartStream : Stream,
         byte[] tag)
     {
         if (kind is BootstrapTagKind.AvcSequenceHeader or
-            BootstrapTagKind.AacSequenceHeader)
+            BootstrapTagKind.AacSequenceHeader or
+            BootstrapTagKind.VideoMetadata or
+            BootstrapTagKind.AudioMultichannelConfig)
         {
             var index = bootstrapTags.FindIndex(item => item.Kind == kind);
             var priorLength = index >= 0
@@ -613,7 +683,7 @@ internal sealed class FlvRecordingDecodableStartStream : Stream,
         {
             AudioTagType => IsAudioMediaTag(body),
             VideoTagType => IsVideoMediaTag(body),
-            ScriptTagType => false,
+            ScriptTagType or ScriptAmf3TagType => false,
             _ => throw InvalidFlv("The FLV tag type is unsupported.", RecordingTransformThrowSite.DecodableStartMediaTagType),
         };
     }
@@ -623,6 +693,16 @@ internal sealed class FlvRecordingDecodableStartStream : Stream,
         if (body.IsEmpty)
         {
             throw InvalidFlv("The FLV audio tag has no audio header.", RecordingTransformThrowSite.DecodableStartAudioHeader);
+        }
+
+        if (EnhancedFlvHeaderParser.IsExAudioHeader(body))
+        {
+            if (!EnhancedFlvHeaderParser.TryParseExAudioHeader(body, out var info))
+            {
+                throw InvalidFlv("The FLV Enhanced Audio header is invalid.", RecordingTransformThrowSite.DecodableStartAudioHeader);
+            }
+
+            return info.IsMediaFrame;
         }
 
         if ((body[0] >> 4) != AacSoundFormat)
@@ -648,6 +728,16 @@ internal sealed class FlvRecordingDecodableStartStream : Stream,
         if (body.IsEmpty)
         {
             throw InvalidFlv("The FLV video tag has no video header.", RecordingTransformThrowSite.DecodableStartVideoHeader);
+        }
+
+        if (EnhancedFlvHeaderParser.IsExVideoHeader(body))
+        {
+            if (!EnhancedFlvHeaderParser.TryParseExVideoHeader(body, out var info))
+            {
+                throw InvalidFlv("The FLV Enhanced Video header is invalid.", RecordingTransformThrowSite.DecodableStartVideoHeader);
+            }
+
+            return info.IsMediaFrame;
         }
 
         if ((body[0] & 0x0F) != AvcCodecId)
@@ -873,11 +963,20 @@ internal sealed class FlvRecordingDecodableStartStream : Stream,
         Fallback,
     }
 
+    private enum VideoGateMode
+    {
+        None,
+        ClassicAvc,
+        Enhanced,
+    }
+
     private enum BootstrapTagKind
     {
         ScriptData,
         AvcSequenceHeader,
+        VideoMetadata,
         AacSequenceHeader,
+        AudioMultichannelConfig,
     }
 
     private sealed record BootstrapTag(

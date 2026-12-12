@@ -39,7 +39,9 @@ public sealed class RecordingLiveFileHandle
     private byte[]? _flvHeader;
     private byte[]? _scriptTag;
     private byte[]? _avcSequenceHeaderTag;
+    private byte[]? _videoMetadataTag;
     private byte[]? _aacSequenceHeaderTag;
+    private byte[]? _audioMultichannelConfigTag;
 
     public RecordingLiveFileHandle(
         RecordingSessionId sessionId,
@@ -157,7 +159,9 @@ public sealed class RecordingLiveFileHandle
                 _flvHeader.Length +
                 (_scriptTag?.Length ?? 0) +
                 (_avcSequenceHeaderTag?.Length ?? 0) +
-                (_aacSequenceHeaderTag?.Length ?? 0));
+                (_videoMetadataTag?.Length ?? 0) +
+                (_aacSequenceHeaderTag?.Length ?? 0) +
+                (_audioMultichannelConfigTag?.Length ?? 0));
             var result = new byte[totalLength];
             var offset = 0;
 
@@ -176,9 +180,21 @@ public sealed class RecordingLiveFileHandle
                 offset += _avcSequenceHeaderTag.Length;
             }
 
+            if (_videoMetadataTag is not null)
+            {
+                Buffer.BlockCopy(_videoMetadataTag, 0, result, offset, _videoMetadataTag.Length);
+                offset += _videoMetadataTag.Length;
+            }
+
             if (_aacSequenceHeaderTag is not null)
             {
                 Buffer.BlockCopy(_aacSequenceHeaderTag, 0, result, offset, _aacSequenceHeaderTag.Length);
+                offset += _aacSequenceHeaderTag.Length;
+            }
+
+            if (_audioMultichannelConfigTag is not null)
+            {
+                Buffer.BlockCopy(_audioMultichannelConfigTag, 0, result, offset, _audioMultichannelConfigTag.Length);
             }
 
             return result;
@@ -277,6 +293,16 @@ public sealed class RecordingLiveFileHandle
         }
     }
 
+    internal void SetVideoMetadataTag(byte[] tag)
+    {
+        ArgumentNullException.ThrowIfNull(tag);
+        var copy = tag.ToArray();
+        lock (_gate)
+        {
+            _videoMetadataTag = copy;
+        }
+    }
+
     internal void SetAacSequenceHeaderTag(byte[] tag)
     {
         ArgumentNullException.ThrowIfNull(tag);
@@ -284,6 +310,16 @@ public sealed class RecordingLiveFileHandle
         lock (_gate)
         {
             _aacSequenceHeaderTag = copy;
+        }
+    }
+
+    internal void SetAudioMultichannelConfigTag(byte[] tag)
+    {
+        ArgumentNullException.ThrowIfNull(tag);
+        var copy = tag.ToArray();
+        lock (_gate)
+        {
+            _audioMultichannelConfigTag = copy;
         }
     }
 

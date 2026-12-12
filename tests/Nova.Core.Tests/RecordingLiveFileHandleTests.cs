@@ -103,6 +103,33 @@ public sealed class RecordingLiveFileHandleTests : IDisposable
     }
 
     [Fact]
+    public void TryBuildSeekBootstrapBytes_IncludesEnhancedVideoMetadataAndAudioMultichannelConfigInOrder()
+    {
+        var liveHandle = new RecordingLiveFileHandle(
+            new RecordingSessionId(Guid.NewGuid()),
+            new ChannelId(Guid.NewGuid()),
+            Path.Combine(_directory, "enhanced-seek.flv"));
+
+        byte[] header = [1, 2, 3];
+        byte[] script = [4, 5];
+        byte[] videoSeq = [6, 7];
+        byte[] videoMeta = [8, 9];
+        byte[] audioSeq = [10, 11];
+        byte[] audioMultichannel = [12, 13];
+
+        liveHandle.SetFlvHeader(header);
+        liveHandle.SetScriptTag(script);
+        liveHandle.SetAvcSequenceHeaderTag(videoSeq);
+        liveHandle.SetVideoMetadataTag(videoMeta);
+        liveHandle.SetAacSequenceHeaderTag(audioSeq);
+        liveHandle.SetAudioMultichannelConfigTag(audioMultichannel);
+
+        Assert.Equal(
+            [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13],
+            liveHandle.TryBuildSeekBootstrapBytes());
+    }
+
+    [Fact]
     public async Task RecordingRuntimeExposesLiveFileHandleWhileActive()
     {
         Directory.CreateDirectory(_directory);

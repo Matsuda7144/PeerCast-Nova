@@ -314,6 +314,49 @@ public sealed class PublishingAnnounceIntegrationTests
         Assert.True(await bannedSession.StopAsync(PcpAnnounceStopReason.Finish));
     }
 
+    [Fact]
+    public async Task UnexpectedEndOfStreamAfterHandshakeAutomaticallyReconnects()
+    {
+        var first = CreateOpenConnection();
+        var second = CreateOpenConnection();
+        var queue = new Queue<AnnounceFakeConnection>([first, second]);
+        var connectorCalls = 0;
+        var connector = new SequentialConnector(() =>
+        {
+            Interlocked.Increment(ref connectorCalls);
+            return queue.Dequeue();
+        });
+
+        await using var owner = new PublishingAnnounceOwner(
+            connector,
+            (_, _) => throw new InvalidOperationException("Numeric endpoint must not resolve DNS."),
+            reconnectBaseDelay: TimeSpan.FromMilliseconds(10));
+
+        var session = StartFixture(
+            owner,
+            new(true, "test", "pcp://198.41.0.5:7144"),
+            new(Guid.NewGuid()),
+            new(Guid.NewGuid()),
+            new("EOF Recovery", "", "", "https://example.com/", "FLV", 128),
+            new(IPAddress.Parse("192.168.1.2"), 7144),
+            new(IPAddress.Parse("198.41.0.4"), 17144),
+            () => true);
+
+        _ = await first.NextWriteAsync(); // HELO
+        _ = await first.NextWriteAsync(); // BCST
+        first.FailRead(new PeerCast.Nova.Protocol.Pcp.PcpProtocolException(
+            PeerCast.Nova.Protocol.Pcp.PcpParseError.UnexpectedEndOfStream,
+            0));
+
+        _ = await second.NextWriteAsync(); // HELO on reconnect
+        var reconnectBcst = AnnounceTestData.Decode(await second.NextWriteAsync());
+        Assert.Equal("EOF Recovery", AnnounceTestData.Name(reconnectBcst));
+        Assert.Equal(2, Volatile.Read(ref connectorCalls));
+
+        Assert.True(await session.StopAsync(PcpAnnounceStopReason.Finish));
+        Assert.True(session.CleanupProven);
+    }
+
     private static AnnounceFakeConnection CreateOpenConnection()
     {
         var conn = new AnnounceFakeConnection();

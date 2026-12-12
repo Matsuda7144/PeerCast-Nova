@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Security.Cryptography;
+using PeerCast.Nova.Core.Media;
 
 namespace PeerCast.Nova.Network.Rtmp;
 
@@ -195,9 +196,10 @@ internal sealed class ObsRtmpProtocolSession(
             await SendUInt32Async(5, 2_500_000, cancellationToken).ConfigureAwait(false);
             byte[] bandwidth = [0, 0x26, 0x25, 0xA0, 2];
             await SendAsync(6, 0, bandwidth, cancellationToken).ConfigureAwait(false);
+            var clientCapsEx = ReadEnhancedConnectCapabilities(properties);
             await SendCommandAsync(0, cancellationToken, "_result", transaction,
                 new Dictionary<string, object?> { ["fmsVer"] = "FMS/3,0,1,123", ["capabilities"] = 31.0 },
-                Status("NetConnection.Connect.Success")).ConfigureAwait(false);
+                ConnectSuccessStatus(clientCapsEx)).ConfigureAwait(false);
             _connected = true;
             return false;
         }
@@ -290,6 +292,11 @@ internal sealed class ObsRtmpProtocolSession(
         return false;
     }
 
+    private const EnhancedRtmpCapsExMask SupportedCapsEx =
+        EnhancedRtmpCapsExMask.Multitrack |
+        EnhancedRtmpCapsExMask.ModEx |
+        EnhancedRtmpCapsExMask.TimestampNanoOffset;
+
     private static Dictionary<string, object?> Status(string code) => new()
     {
         ["level"] = "status",
@@ -297,6 +304,107 @@ internal sealed class ObsRtmpProtocolSession(
         ["description"] = "Accepted.",
         ["objectEncoding"] = 0.0,
     };
+
+    private static Dictionary<string, object?> ConnectSuccessStatus(EnhancedRtmpCapsExMask clientCapsEx)
+    {
+        var status = Status("NetConnection.Connect.Success");
+        status["fourCcList"] = CreateSupportedFourCcList();
+        status["videoFourCcInfoMap"] = CreateFourCcInfoMap(EnhancedFlvHeaderParser.SupportedVideoFourCcs);
+        status["audioFourCcInfoMap"] = CreateFourCcInfoMap(EnhancedFlvHeaderParser.SupportedAudioFourCcs);
+        status["capsEx"] = (double)(uint)(clientCapsEx & SupportedCapsEx);
+        return status;
+    }
+
+    private static EnhancedRtmpCapsExMask ReadEnhancedConnectCapabilities(Dictionary<string, object?> properties)
+    {
+        var capsEx = EnhancedRtmpCapsExMask.None;
+        if (properties.TryGetValue("capsEx", out var rawCapsEx) &&
+            rawCapsEx is double capsValue &&
+            double.IsFinite(capsValue) &&
+            capsValue is >= 0 and <= uint.MaxValue)
+        {
+            capsEx = (EnhancedRtmpCapsExMask)(uint)capsValue;
+        }
+
+        // Enhanced RTMP v2 の videoFourCcInfoMap / audioFourCcInfoMap / fourCcList を受理できるよう検証・読み取りする
+        var videoMap = ReadFourCcInfoMap(properties, "videoFourCcInfoMap");
+        var audioMap = ReadFourCcInfoMap(properties, "audioFourCcInfoMap");
+        if (properties.TryGetValue("fourCcList", out var rawFourCcList) && rawFourCcList is object?[] list)
+        {
+            foreach (var item in list)
+            {
+                if (item is not string fourCc)
+                {
+                    continue;
+                }
+
+                if (EnhancedFlvHeaderParser.SupportedVideoFourCcs.Contains(fourCc) && !videoMap.ContainsKey(fourCc))
+                {
+                    videoMap[fourCc] = EnhancedRtmpFourCcInfoMask.CanEncode |
+                        EnhancedRtmpFourCcInfoMask.CanDecode |
+                        EnhancedRtmpFourCcInfoMask.CanForward;
+                }
+
+                if (EnhancedFlvHeaderParser.SupportedAudioFourCcs.Contains(fourCc) && !audioMap.ContainsKey(fourCc))
+                {
+                    audioMap[fourCc] = EnhancedRtmpFourCcInfoMask.CanEncode |
+                        EnhancedRtmpFourCcInfoMask.CanDecode |
+                        EnhancedRtmpFourCcInfoMask.CanForward;
+                }
+            }
+        }
+
+        return capsEx;
+    }
+
+    private static Dictionary<string, EnhancedRtmpFourCcInfoMask> ReadFourCcInfoMap(
+        Dictionary<string, object?> properties,
+        string key)
+    {
+        var result = new Dictionary<string, EnhancedRtmpFourCcInfoMask>(StringComparer.Ordinal);
+        if (properties.TryGetValue(key, out var rawMap) && rawMap is Dictionary<string, object?> map)
+        {
+            foreach (var (fourCc, value) in map)
+            {
+                if (value is double mask && double.IsFinite(mask) && mask is >= 0 and <= int.MaxValue)
+                {
+                    result[fourCc] = (EnhancedRtmpFourCcInfoMask)(int)mask;
+                }
+            }
+        }
+
+        return result;
+    }
+
+    private static object?[] CreateSupportedFourCcList()
+    {
+        var video = EnhancedFlvHeaderParser.SupportedVideoFourCcs;
+        var audio = EnhancedFlvHeaderParser.SupportedAudioFourCcs;
+        var list = new object?[video.Count + audio.Count];
+        var index = 0;
+        foreach (var fourCc in video)
+        {
+            list[index++] = fourCc;
+        }
+
+        foreach (var fourCc in audio)
+        {
+            list[index++] = fourCc;
+        }
+
+        return list;
+    }
+
+    private static Dictionary<string, object?> CreateFourCcInfoMap(IReadOnlyList<string> fourCcs)
+    {
+        var map = new Dictionary<string, object?>(fourCcs.Count, StringComparer.Ordinal);
+        foreach (var fourCc in fourCcs)
+        {
+            map[fourCc] = (double)(int)EnhancedRtmpFourCcInfoMask.CanForward;
+        }
+
+        return map;
+    }
 
     private void RequireStreamName(RtmpMessage message, List<object?> values, uint streamId, int expectedCount = 4)
     {

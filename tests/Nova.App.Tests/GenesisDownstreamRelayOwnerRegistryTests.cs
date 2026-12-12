@@ -222,6 +222,28 @@ public sealed class GenesisDownstreamRelayOwnerRegistryTests
         Assert.Equal(0, policy.ReservedCount);
     }
 
+    [Fact]
+    public void ActiveBroadcastOwnerCannotBeReplacedByViewingRegistration()
+    {
+        using var policy = new RelayAdmissionPolicy();
+        using var registry = new GenesisDownstreamRelayOwnerRegistry(policy);
+        var channelId = new ChannelId(Guid.NewGuid());
+        using var broadcast = registry.Register(channelId, new(Guid.NewGuid()), RelayChannelKind.Broadcast);
+
+        Assert.Throws<InvalidOperationException>(() =>
+            registry.Register(channelId, new(Guid.NewGuid()), RelayChannelKind.Viewing));
+
+        Assert.True(broadcast.IsCurrent);
+        Assert.True(broadcast.CanReserve);
+        using var reservation = Reserve(broadcast, 1);
+
+        broadcast.Dispose();
+        Assert.False(broadcast.IsCurrent);
+
+        using var viewing = registry.Register(channelId, new(Guid.NewGuid()), RelayChannelKind.Viewing);
+        Assert.True(viewing.IsCurrent);
+    }
+
     private static GenesisDownstreamRelayOwnerRegistry.Owner Register(
         GenesisDownstreamRelayOwnerRegistry registry, RelayChannelKind kind) =>
         registry.Register(new(Guid.NewGuid()), new(Guid.NewGuid()), kind);

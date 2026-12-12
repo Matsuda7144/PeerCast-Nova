@@ -281,6 +281,27 @@ public sealed class RelayAdmissionPolicyTests
         Assert.Equal(2, policy.ReservedCount);
     }
 
+    [Fact]
+    public void ActiveBroadcastOwnerCannotBeReplacedByViewingOwner()
+    {
+        using var policy = new RelayAdmissionPolicy();
+        var channelId = new ChannelId(Guid.NewGuid());
+        using var broadcast = policy.OpenChannel(channelId, new(Guid.NewGuid()), RelayChannelKind.Broadcast);
+
+        Assert.Throws<InvalidOperationException>(() =>
+            policy.OpenChannel(channelId, new(Guid.NewGuid()), RelayChannelKind.Viewing));
+
+        Assert.True(broadcast.IsCurrent);
+        Assert.True(broadcast.CanReserve);
+        using var reservation = Reserve(broadcast, 1);
+
+        broadcast.Dispose();
+        Assert.False(broadcast.IsCurrent);
+
+        using var viewing = policy.OpenChannel(channelId, new(Guid.NewGuid()), RelayChannelKind.Viewing);
+        Assert.True(viewing.IsCurrent);
+    }
+
     private static RelayAdmissionPolicy.Channel Open(RelayAdmissionPolicy policy, RelayChannelKind kind) =>
         policy.OpenChannel(new(Guid.NewGuid()), new(Guid.NewGuid()), kind);
 
