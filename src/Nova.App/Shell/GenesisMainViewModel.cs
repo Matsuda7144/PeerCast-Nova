@@ -17,6 +17,7 @@ public sealed partial class GenesisMainViewModel : INotifyPropertyChanged
     internal GenesisGuiNextConnectionSettings? ConnectionSettings { get; set; }
     internal GenesisYellowPageSettingsModel? YellowPageSettings { get; set; }
     internal NovaBackupService? BackupService { get; set; }
+    internal Action<PlaybackSessionRequest>? PlaybackSucceededRecorder { get; set; }
     private readonly IPlaybackSessionController _controller;
     private readonly IGenesisManualRecordingSessionController? _recordingController;
     private readonly IGenesisTimeshiftPlaybackController? _timeshiftController;

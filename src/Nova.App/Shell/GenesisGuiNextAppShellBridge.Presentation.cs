@@ -157,7 +157,7 @@ internal sealed partial class GenesisGuiNextAppShellBridge
         private void SynchronizeDetailsPresentationCore(GenesisGuiNextNativeTabRow? row)
         {
             using var update = _detailsUpdates.Begin(
-                (_tabs.SelectedTab, _tabs.RecordingPageMode, _viewModel.RelaySnapshot,
+                (_tabs.SelectedTab, _tabs.RecordingPageMode, _tabs.PlayingPageMode, _tabs.SelectedFavoriteGroup, _viewModel.RelaySnapshot,
                     GetCurrentRecordingPresentation(), _tabs.RecordingHistoryStatus,
                     _tabs.PublishingConnection.StateText, _tabs.PublishingConnection.Tone, _tabs.PublishingKeyRevealed),
                 control =>
@@ -192,6 +192,28 @@ internal sealed partial class GenesisGuiNextAppShellBridge
             var isHistoryPage = _tabs.IsRecordingHistoryPage;
             var isLogPage = _tabs.SelectedTab == GenesisGuiNextTab.Logs;
             var isPublishingPage = _tabs.SelectedTab == GenesisGuiNextTab.Publishing;
+            var isPlayingPage = _tabs.SelectedTab == GenesisGuiNextTab.Playing;
+            var isWatchHistoryPage = _tabs.IsWatchHistoryPage;
+            var isFavoritesPage = _tabs.SelectedTab == GenesisGuiNextTab.Favorites;
+            _ = PresentVisible(_playingActiveModeButton, isPlayingPage ? ShowWindowShowNoActivate : ShowWindowHide);
+            _ = PresentVisible(_playingHistoryModeButton, isPlayingPage ? ShowWindowShowNoActivate : ShowWindowHide);
+            _ = PresentVisible(_clearWatchHistoryButton, isWatchHistoryPage ? ShowWindowShowNoActivate : ShowWindowHide);
+            _ = PresentEnabled(_clearWatchHistoryButton, isWatchHistoryPage && _tabs.WatchHistory.Count > 0);
+            _ = PresentInvalidation(_playingActiveModeButton, 0, true);
+            _ = PresentInvalidation(_playingHistoryModeButton, 0, true);
+            _ = PresentInvalidation(_clearWatchHistoryButton, 0, true);
+
+            _favoriteGroupFilterLabel = _tabs.SelectedFavoriteGroup switch
+            {
+                null => "グループ: すべて",
+                GenesisGuiNextTabsViewModel.UngroupedFavoriteFilterToken => "グループ: 未分類",
+                var groupName => $"グループ: {groupName}",
+            };
+            _ = PresentText(_favoriteGroupFilterButton, _favoriteGroupFilterLabel);
+            _ = PresentVisible(_favoriteGroupFilterButton, isFavoritesPage ? ShowWindowShowNoActivate : ShowWindowHide);
+            _ = PresentEnabled(_favoriteGroupFilterButton, isFavoritesPage);
+            _ = PresentInvalidation(_favoriteGroupFilterButton, 0, true);
+
             _ = PresentVisible(_publishingFinishButton, isPublishingPage ? ShowWindowShowNoActivate : ShowWindowHide);
             _ = PresentEnabled(_publishingFinishButton, isPublishingPage && _tabs.PublishingCommands.CanFinish);
             _ = PresentInvalidation(_publishingFinishButton, 0, true);

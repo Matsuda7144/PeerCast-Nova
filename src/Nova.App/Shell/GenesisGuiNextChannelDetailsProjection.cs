@@ -17,7 +17,9 @@ internal sealed record GenesisChannelDetailsPresentation(
     string Uptime,
     string YellowPage,
     string ChannelId,
-    string Source)
+    string Source,
+    string? FavoriteGroup = null,
+    string? FavoriteCustomSoundFileName = null)
 {
     internal static GenesisChannelDetailsPresentation Empty { get; } = new(
         IsEmpty: true,
@@ -48,13 +50,17 @@ internal sealed record GenesisChannelDetailsPresentation(
             AddField(fields, "形式", Format);
             AddField(fields, "配信時間", Uptime);
             AddField(fields, "YP", YellowPage);
+            AddField(fields, "グループ", FavoriteGroup ?? string.Empty);
+            AddField(fields, "通知音", FavoriteCustomSoundFileName ?? string.Empty);
             return string.Join("    ", fields);
         }
     }
 
     // Same projection values, arranged for the Modern Channels metadata column.
     public string MetadataLines => IsEmpty ? string.Empty :
-        $"リスナー / リレー: {FormatUnknown(Listeners)} / {FormatUnknown(Relays)}\r\nビットレート: {FormatUnknown(Bitrate)}\r\n形式: {FormatUnknown(Format)}\r\n配信時間: {FormatUnknown(Uptime)}\r\nYP: {FormatUnknown(YellowPage)}";
+        $"リスナー / リレー: {FormatUnknown(Listeners)} / {FormatUnknown(Relays)}\r\nビットレート: {FormatUnknown(Bitrate)}\r\n形式: {FormatUnknown(Format)}\r\n配信時間: {FormatUnknown(Uptime)}\r\nYP: {FormatUnknown(YellowPage)}" +
+        (string.IsNullOrWhiteSpace(FavoriteGroup) ? string.Empty : $"\r\nグループ: {FavoriteGroup}") +
+        (string.IsNullOrWhiteSpace(FavoriteCustomSoundFileName) ? string.Empty : $"\r\n通知音: {FavoriteCustomSoundFileName}");
 
     public string IdentityText
     {
@@ -124,12 +130,19 @@ internal static class GenesisGuiNextChannelDetailsProjection
     {
         // The saved identity still supports removal and selection. Present only
         // the name and availability notice while the favorite or NG channel is unobserved.
-        return row is { IsUnobservedFavorite: true } or { IsUnobservedNg: true }
+        var basePresentation = row is { IsUnobservedFavorite: true } or { IsUnobservedNg: true }
             ? FromChannel(new GenesisChannelItem(
                 row.DisplayChannel.Name,
                 string.Empty,
                 Description: GenesisGuiNextNativeTabProjection.UnobservedFavoriteDescription))
             : FromChannel(row?.DisplayChannel);
+        return row is null || basePresentation.IsEmpty
+            ? basePresentation
+            : basePresentation with
+            {
+                FavoriteGroup = row.FavoriteGroup,
+                FavoriteCustomSoundFileName = row.FavoriteCustomSoundFileName,
+            };
     }
 
     public static GenesisChannelDetailsPresentation FromChannel(GenesisChannelItem? channel)

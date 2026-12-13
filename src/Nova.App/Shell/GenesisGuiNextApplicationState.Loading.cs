@@ -147,6 +147,7 @@ internal sealed partial class GenesisGuiNextApplicationState
         PeerCast.Nova.Network.Publishing.PublishingAnnounceOwner? announceOwner,
         IGenesisNgChannelStore? ngStore,
         IGenesisChannelFilterStore? filterStore,
+        IGenesisWatchHistoryStore? watchHistoryStore = null,
         CancellationToken cancellationToken = default) =>
         LoadCoreAsync(
             favoriteStore,
@@ -160,7 +161,8 @@ internal sealed partial class GenesisGuiNextApplicationState
             cancellationToken,
             announceOwner: announceOwner,
             ngStore: ngStore,
-            filterStore: filterStore);
+            filterStore: filterStore,
+            watchHistoryStore: watchHistoryStore);
 
     private static async ValueTask<GenesisGuiNextApplicationState> LoadCoreAsync(
         IGenesisFavoriteChannelStore favoriteStore,
@@ -175,7 +177,8 @@ internal sealed partial class GenesisGuiNextApplicationState
         Func<string, string?>? readEnvironment = null,
         PeerCast.Nova.Network.Publishing.PublishingAnnounceOwner? announceOwner = null,
         IGenesisNgChannelStore? ngStore = null,
-        IGenesisChannelFilterStore? filterStore = null)
+        IGenesisChannelFilterStore? filterStore = null,
+        IGenesisWatchHistoryStore? watchHistoryStore = null)
     {
         ArgumentNullException.ThrowIfNull(favoriteStore);
         ArgumentNullException.ThrowIfNull(notificationStore);
@@ -310,6 +313,10 @@ internal sealed partial class GenesisGuiNextApplicationState
             loadedConnectionPreferences = GenesisGuiNextConnectionPreferences.Default;
         }
 
+        var loadedWatchHistory = watchHistoryStore is null
+            ? Array.Empty<GenesisWatchHistoryEntry>()
+            : await watchHistoryStore.LoadAsync(cancellationToken).ConfigureAwait(false);
+
         var recordingRuleRepository = (recordingRuleRepositoryFactory ??
             (static () => new GenesisRecordingRuleRepository(path: null)))();
         try
@@ -330,7 +337,9 @@ internal sealed partial class GenesisGuiNextApplicationState
                 yellowPageStore,
                 playbackPreferencesStore,
                 recordingRuleRepository,
-                loadFailures, readEnvironment, announceOwner);
+                loadFailures, readEnvironment, announceOwner,
+                new GenesisWatchHistoryCollection(loadedWatchHistory),
+                watchHistoryStore);
         }
         catch
         {

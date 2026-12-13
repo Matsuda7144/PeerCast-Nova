@@ -201,18 +201,22 @@ internal sealed class GenesisChannelNotificationPublisher :
             _ngChannels?.Snapshot,
             _channelFilters?.Snapshot);
 
-        var playedSoundInGeneration = false;
-        foreach (var notification in notifications)
+        var soundTargetIndex = SelectSoundTargetIndex(notifications, preferences.CustomSoundFilePath);
+        var soundPlayed = false;
+        for (var i = 0; i < notifications.Count; i++)
         {
+            var notification = notifications[i];
             if (cancellationToken.IsCancellationRequested)
             {
                 return;
             }
 
             // 1 回の更新サイクルで複数チャンネルが同時に新着となっても効果音は最大 1 回に抑止する。
-            var effectiveNotification = notification.PlaySound && playedSoundInGeneration
-                ? notification with { PlaySound = false }
-                : notification;
+            // 先頭通知のプレゼンテーションが失敗した場合は後続通知でフォールバック再生する。
+            var shouldPlaySound = notification.PlaySound && !soundPlayed && (soundTargetIndex < 0 || i >= soundTargetIndex);
+            var effectiveNotification = notification.PlaySound == shouldPlaySound
+                ? notification
+                : notification with { PlaySound = shouldPlaySound };
 
             try
             {
@@ -220,7 +224,7 @@ internal sealed class GenesisChannelNotificationPublisher :
                     .ConfigureAwait(false);
                 if (effectiveNotification.PlaySound)
                 {
-                    playedSoundInGeneration = true;
+                    soundPlayed = true;
                 }
             }
             catch (OperationCanceledException)
@@ -234,5 +238,44 @@ internal sealed class GenesisChannelNotificationPublisher :
                 // suppress later activation notifications in the same generation.
             }
         }
+    }
+
+    private static int SelectSoundTargetIndex(
+        IReadOnlyList<GenesisChannelNotification> notifications,
+        string? globalCustomSoundPath)
+    {
+        var normalizedGlobal = GenesisNotificationSoundPath.Normalize(globalCustomSoundPath);
+        var favoriteDefaultIndex = -1;
+        var firstPlayIndex = -1;
+
+        for (var i = 0; i < notifications.Count; i++)
+        {
+            var n = notifications[i];
+            if (!n.PlaySound)
+            {
+                continue;
+            }
+
+            if (firstPlayIndex < 0)
+            {
+                firstPlayIndex = i;
+            }
+
+            if ((n.Reasons & GenesisChannelNotificationReason.FavoriteChannel) != 0)
+            {
+                if (!string.IsNullOrWhiteSpace(n.CustomSoundFilePath) &&
+                    !string.Equals(n.CustomSoundFilePath, normalizedGlobal, StringComparison.OrdinalIgnoreCase))
+                {
+                    return i;
+                }
+
+                if (favoriteDefaultIndex < 0)
+                {
+                    favoriteDefaultIndex = i;
+                }
+            }
+        }
+
+        return favoriteDefaultIndex >= 0 ? favoriteDefaultIndex : firstPlayIndex;
     }
 }

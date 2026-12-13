@@ -51,6 +51,7 @@ internal sealed partial class GenesisGuiNextTabsViewModel
         var newChannels = FilterChannelsByYellowPage(activeNewChannels, stableKeys);
         var notices = FilterNoticesByYellowPage(_notices, _selectedYellowPageId);
         var favorites = FilterFavoritesByYellowPage(_favoriteChannels, stableKeys);
+        favorites = FilterFavoritesByGroup(favorites, _selectedFavoriteGroup);
         var ngChannels = FilterNgByYellowPage(_ngEntries, stableKeys);
 
         _visibleChannels = GenesisChannelSearchFilter.Apply(channels, _searchText);
@@ -61,6 +62,9 @@ internal sealed partial class GenesisGuiNextTabsViewModel
             _searchText);
         _visibleNgChannels = GenesisChannelSearchFilter.ApplyNg(
             ngChannels,
+            _searchText);
+        _visibleWatchHistory = GenesisChannelSearchFilter.ApplyWatchHistory(
+            _watchHistory.Snapshot,
             _searchText);
 
         OnPropertyChanged(nameof(VisibleChannels));
@@ -73,6 +77,8 @@ internal sealed partial class GenesisGuiNextTabsViewModel
         OnPropertyChanged(nameof(VisibleFavoriteChannelCount));
         OnPropertyChanged(nameof(VisibleNgChannels));
         OnPropertyChanged(nameof(VisibleNgChannelCount));
+        OnPropertyChanged(nameof(VisibleWatchHistory));
+        OnPropertyChanged(nameof(FavoriteGroups));
     }
 
     private HashSet<string>? BuildSelectedYellowPageStableKeys()
@@ -208,6 +214,32 @@ internal sealed partial class GenesisGuiNextTabsViewModel
                     stableKeys.Contains(ng.NgChannel.StableKey) ||
                     (ng.CurrentChannel is { } current &&
                         stableKeys.Contains(GenesisChannelIdentity.GetStableKey(current))))
+                .ToArray());
+    }
+
+    private static ReadOnlyCollection<GenesisFavoriteChannelProjectionEntry> FilterFavoritesByGroup(
+        IReadOnlyList<GenesisFavoriteChannelProjectionEntry> favorites,
+        string? selectedGroup)
+    {
+        if (string.IsNullOrWhiteSpace(selectedGroup))
+        {
+            return Array.AsReadOnly(favorites.ToArray());
+        }
+
+        if (string.Equals(selectedGroup, UngroupedFavoriteFilterToken, StringComparison.Ordinal))
+        {
+            return Array.AsReadOnly(
+                favorites
+                    .Where(static entry => string.IsNullOrWhiteSpace(entry.Favorite.Group))
+                    .ToArray());
+        }
+
+        return Array.AsReadOnly(
+            favorites
+                .Where(entry => string.Equals(
+                    entry.Favorite.Group,
+                    selectedGroup,
+                    StringComparison.OrdinalIgnoreCase))
                 .ToArray());
     }
 

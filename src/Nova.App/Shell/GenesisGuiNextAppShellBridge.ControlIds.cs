@@ -18,6 +18,10 @@ internal sealed partial class GenesisGuiNextAppShellBridge
     internal const int DeleteFilterControlId = 1149;
     internal const int MoveFilterUpControlId = 1150;
     internal const int MoveFilterDownControlId = 1151;
+    internal const int PlayingActiveModeControlId = 1152;
+    internal const int PlayingHistoryModeControlId = 1153;
+    internal const int ClearWatchHistoryControlId = 1154;
+    internal const int FavoriteGroupFilterControlId = 1155;
 
     // 統合設定コントローラー用 ID・メッセージ定数
     internal const int GeneralSaveId = 1184;

@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+- **視聴履歴・お気に入りグループ化およびチャンネル別通知音カスタマイズ機能を追加**:
+  - お気に入りチャンネルにグループ名（最大 40 文字）とチャンネル別の通知音ファイルパス（WAV）を設定・永続化（`favorites.json`）できるようにし、カタログ更新時の引き継ぎ・グループ名での検索・お気に入りタブ上のグループ絞り込みドロップダウン／右クリックメニュー設定に対応しました（`GenesisFavoriteChannels` / `GenesisFavoriteGroupDialog`）。
+  - チャンネル別通知音が設定されたお気に入りが新着通知に含まれる場合、グローバル通知音より優先して再生し、同時新着時は個別通知音付きお気に入りの音を優先して 1 サイクル 1 回再生するようにしました（`GenesisChannelNotifications` / `GenesisChannelNotificationPublisher`）。
+  - 再生開始成功時に視聴履歴を自動記録・永続化（`watch-history.json`、最大 100 件・再視聴回数カウント）し、視聴中タブ上部の「視聴中 / 視聴履歴」切替・配信中履歴のワンクリック再視聴・右クリックからの個別削除および全履歴クリアに対応しました（`GenesisWatchHistory` / `GenesisGuiNextTabsViewModel` / `GenesisGuiNextAppShellBridge`）。
+
 - **アプリ内ワンクリック自動更新（SHA-256 検証付き）機能を追加**:
   - 統合設定の「更新」画面に「ダウンロードして更新」ボタンを追加し、GitHub Releases の最新インストーラー（またはポータブル ZIP）と `SHA256SUMS.txt` を取得・ダウンロード進捗表示・SHA-256 整合性検証（定数時間比較）したうえで、確認後にインストーラーを起動して PeerCast-Nova を安全に終了できるようにしました（`NovaReleaseUpdater` / `NovaReleaseUpdateChecker` / `GenesisIntegratedSettingsController`）。
   - 承認済み GitHub リリース／CDN ホストへの HTTPS リダイレクト検証・サイズ上限チェック・ファイル名サニタイズを行い、ハッシュ不一致や未承認リダイレクト時は一時ファイルを即破棄して起動をブロックします。

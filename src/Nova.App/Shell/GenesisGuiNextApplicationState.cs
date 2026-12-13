@@ -28,6 +28,7 @@ internal sealed partial class GenesisGuiNextApplicationState : IAsyncDisposable
     private readonly IGenesisFavoriteChannelStore _favoriteStore;
     private readonly IGenesisNgChannelStore _ngStore;
     private readonly IGenesisChannelFilterStore _filterStore;
+    private readonly IGenesisWatchHistoryStore? _watchHistoryStore;
     private readonly IGenesisChannelNotificationPreferenceStore _notificationStore;
     private readonly IGenesisYellowPageConfigurationStore _yellowPageStore;
     private readonly IGenesisGuiNextPlaybackPreferencesStore _playbackPreferencesStore;
@@ -51,12 +52,15 @@ internal sealed partial class GenesisGuiNextApplicationState : IAsyncDisposable
         GenesisRecordingRuleRepository recordingRuleRepository,
         GenesisGuiNextApplicationStateLoadFailure loadFailures,
         Func<string, string?>? readEnvironment = null,
-        PeerCast.Nova.Network.Publishing.PublishingAnnounceOwner? announceOwner = null)
+        PeerCast.Nova.Network.Publishing.PublishingAnnounceOwner? announceOwner = null,
+        GenesisWatchHistoryCollection? watchHistory = null,
+        IGenesisWatchHistoryStore? watchHistoryStore = null)
     {
         AnnounceOwner = announceOwner ?? new();
         Favorites = favorites;
         NgChannels = ngChannels;
         ChannelFilters = channelFilters;
+        WatchHistory = watchHistory ?? new();
         Notifications = notifications;
         YellowPages = yellowPages;
         Playback = playback;
@@ -71,10 +75,11 @@ internal sealed partial class GenesisGuiNextApplicationState : IAsyncDisposable
         RelayActivation = new GenesisGuiNextRelayActivation(PublicChannels, envSmartRelay);
         ArgumentNullException.ThrowIfNull(recordingRuleRepository);
         _recordingRuleRepository = recordingRuleRepository;
-        Tabs = new(favorites, recordingRuleRepository, ngChannels: ngChannels, channelFilters: channelFilters);
+        Tabs = new(favorites, recordingRuleRepository, ngChannels: ngChannels, channelFilters: channelFilters, watchHistory: WatchHistory);
         _favoriteStore = favoriteStore;
         _ngStore = ngStore;
         _filterStore = filterStore;
+        _watchHistoryStore = watchHistoryStore;
         _notificationStore = notificationStore;
         _yellowPageStore = yellowPageStore;
         _playbackPreferencesStore = playbackPreferencesStore;
@@ -82,6 +87,10 @@ internal sealed partial class GenesisGuiNextApplicationState : IAsyncDisposable
         Favorites.BindPersistence(TryPersistFavorites);
         NgChannels.BindPersistence(TryPersistNgChannels);
         ChannelFilters.BindPersistence(TryPersistChannelFilters);
+        if (watchHistoryStore is not null)
+        {
+            WatchHistory.BindPersistence(TryPersistWatchHistory);
+        }
         Notifications.BindPersistence(TryPersistNotifications);
         YellowPages.BindPersistence(TryPersistYellowPages);
         Playback.BindPersistence(TryPersistPlaybackPreferences);
@@ -117,6 +126,21 @@ internal sealed partial class GenesisGuiNextApplicationState : IAsyncDisposable
     }
 
     public GenesisFavoriteChannelCollection Favorites { get; }
+
+    public GenesisWatchHistoryCollection WatchHistory { get; }
+
+    internal void RecordPlaybackHistory(PlaybackSessionRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        if (request.CatalogChannel is { } channel)
+        {
+            WatchHistory.RecordWatch(channel);
+        }
+        else
+        {
+            WatchHistory.RecordWatch(request.Source, request.ChannelName, request.ChannelId);
+        }
+    }
 
     public GenesisNgChannelCollection NgChannels { get; }
 
@@ -365,6 +389,28 @@ internal sealed partial class GenesisGuiNextApplicationState : IAsyncDisposable
         catch (Exception exception)
         {
             FileNovaLogger.Default.Log(LogLevel.Warning, "Failed to persist yellow page configuration.", exception);
+            return false;
+        }
+    }
+
+    private bool TryPersistWatchHistory(IReadOnlyList<GenesisWatchHistoryEntry> entries)
+    {
+        if (_watchHistoryStore is null)
+        {
+            return true;
+        }
+
+        try
+        {
+            _watchHistoryStore.SaveAsync(entries, CancellationToken.None)
+                .AsTask()
+                .GetAwaiter()
+                .GetResult();
+            return true;
+        }
+        catch (Exception exception)
+        {
+            FileNovaLogger.Default.Log(LogLevel.Warning, "Failed to persist watch history.", exception);
             return false;
         }
     }

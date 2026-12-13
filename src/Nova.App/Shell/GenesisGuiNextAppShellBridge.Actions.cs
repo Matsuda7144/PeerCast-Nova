@@ -66,7 +66,8 @@ internal sealed partial class GenesisGuiNextAppShellBridge
                 _viewModel,
                 _tabs.SelectedTab,
                 selectedRow,
-                _tabs.RecordingPageMode);
+                _tabs.RecordingPageMode,
+                _tabs.PlayingPageMode);
             _ = EnableWindow(
                 _playButton,
                 presentation.IsPlayEnabled && Volatile.Read(ref _playCommandInFlight) == 0);
@@ -94,7 +95,8 @@ internal sealed partial class GenesisGuiNextAppShellBridge
                 _viewModel,
                 _tabs.SelectedTab,
                 selectedRow,
-                _tabs.RecordingPageMode);
+                _tabs.RecordingPageMode,
+                _tabs.PlayingPageMode);
             if (!presentation.IsPlayEnabled || selectedRow is null)
             {
                 Interlocked.Exchange(ref _playCommandInFlight, 0);
@@ -116,7 +118,8 @@ internal sealed partial class GenesisGuiNextAppShellBridge
                         _viewModel,
                         _interaction,
                         _tabs.SelectedTab,
-                        selectedRow)
+                        selectedRow,
+                        _tabs.PlayingPageMode)
                     .ConfigureAwait(false);
             }
             catch (OperationCanceledException)

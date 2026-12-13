@@ -113,7 +113,10 @@ internal sealed class JsonGenesisFavoriteChannelStore : IGenesisFavoriteChannelS
                     GenesisChannelCatalogSanitizer.MaximumDescriptionCharacters ||
                 favorite.Type?.Length > GenesisChannelCatalogSanitizer.MaximumTypeCharacters ||
                 favorite.LastKnownYellowPage?.Length >
-                    GenesisChannelCatalogSanitizer.MaximumYellowPageCharacters)
+                    GenesisChannelCatalogSanitizer.MaximumYellowPageCharacters ||
+                favorite.Group?.Length > GenesisFavoriteChannel.MaximumGroupCharacters ||
+                favorite.CustomNotificationSoundPath?.Length >
+                    GenesisFavoriteChannel.MaximumCustomSoundPathCharacters)
             {
                 throw new InvalidDataException(
                     "Favorite channel store contains invalid metadata.");
@@ -134,7 +137,12 @@ internal sealed class JsonGenesisFavoriteChannelStore : IGenesisFavoriteChannelS
                     "Favorite channel store contains an inconsistent identity.");
             }
 
-            validated.Add(favorite);
+            validated.Add(favorite with
+            {
+                Group = GenesisFavoriteChannel.NormalizeGroup(favorite.Group),
+                CustomNotificationSoundPath =
+                    GenesisFavoriteChannel.NormalizeCustomNotificationSoundPath(favorite.CustomNotificationSoundPath),
+            });
         }
 
         try

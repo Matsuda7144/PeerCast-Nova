@@ -6,6 +6,12 @@ using PeerCast.Nova.Core.Recording;
 
 namespace PeerCast.Nova.App;
 
+internal enum GenesisGuiNextPlayingPageMode
+{
+    Playing = 0,
+    WatchHistory = 1,
+}
+
 internal enum GenesisGuiNextTab
 {
     Channels,
@@ -68,9 +74,12 @@ internal sealed record GenesisGuiNextActiveRecording(
 /// </summary>
 internal sealed partial class GenesisGuiNextTabsViewModel : INotifyPropertyChanged, IAsyncDisposable
 {
+    internal const string UngroupedFavoriteFilterToken = "__UNGROUPED__";
+
     private readonly GenesisFavoriteChannelCollection _favorites;
     private readonly GenesisNgChannelCollection _ngChannels;
     private readonly GenesisChannelFilterCollection _channelFilters;
+    private readonly GenesisWatchHistoryCollection _watchHistory;
     private readonly GenesisRecordingRuleRepository _recordingRuleRepository;
     private readonly object _recordingRulesLifecycleGate = new();
     private ReadOnlyCollection<GenesisChannelItem> _channels =
@@ -93,6 +102,8 @@ internal sealed partial class GenesisGuiNextTabsViewModel : INotifyPropertyChang
         Array.AsReadOnly(Array.Empty<GenesisFavoriteChannelProjectionEntry>());
     private IReadOnlyList<GenesisNgChannelProjectionEntry> _visibleNgChannels =
         Array.AsReadOnly(Array.Empty<GenesisNgChannelProjectionEntry>());
+    private IReadOnlyList<GenesisWatchHistoryEntry> _visibleWatchHistory =
+        Array.AsReadOnly(Array.Empty<GenesisWatchHistoryEntry>());
     private ReadOnlyCollection<GenesisGuiNextChannelFilterRow> _filterRows =
         Array.AsReadOnly(Array.Empty<GenesisGuiNextChannelFilterRow>());
     private Dictionary<string, GenesisChannelFilterEvaluationResult> _filterEvaluations =
@@ -107,6 +118,7 @@ internal sealed partial class GenesisGuiNextTabsViewModel : INotifyPropertyChang
         Array.AsReadOnly(Array.Empty<GenesisGuiNextYellowPageFilterOption>());
     private GenesisChannelPresenceSnapshot? _presence;
     private GenesisGuiNextTab _selectedTab;
+    private GenesisGuiNextPlayingPageMode _playingPageMode = GenesisGuiNextPlayingPageMode.Playing;
     private GenesisGuiNextRecordingPageMode _recordingPageMode =
         GenesisGuiNextRecordingPageMode.ActiveRecordings;
     private IReadOnlyList<GenesisGuiNextRecordingRuleRow> _recordingRuleRows =
@@ -121,6 +133,7 @@ internal sealed partial class GenesisGuiNextTabsViewModel : INotifyPropertyChang
     private string _recordingRuleMutationMessage = string.Empty;
     private string _searchText = string.Empty;
     private string? _selectedYellowPageId;
+    private string? _selectedFavoriteGroup;
 
     public GenesisGuiNextTabsViewModel(
         GenesisFavoriteChannelCollection favorites)
@@ -134,13 +147,16 @@ internal sealed partial class GenesisGuiNextTabsViewModel : INotifyPropertyChang
         IGenesisRecordingLibraryController? recordingLibraryController = null,
         IGenesisRecordingHistoryController? recordingHistoryController = null,
         GenesisNgChannelCollection? ngChannels = null,
-        GenesisChannelFilterCollection? channelFilters = null)
+        GenesisChannelFilterCollection? channelFilters = null,
+        GenesisWatchHistoryCollection? watchHistory = null)
     {
         ArgumentNullException.ThrowIfNull(favorites);
         ArgumentNullException.ThrowIfNull(recordingRuleRepository);
         _favorites = favorites;
         _ngChannels = ngChannels ?? new GenesisNgChannelCollection();
         _channelFilters = channelFilters ?? new GenesisChannelFilterCollection();
+        _watchHistory = watchHistory ?? new GenesisWatchHistoryCollection();
+        _watchHistory.Changed += OnWatchHistoryChanged;
         _recordingRuleRepository = recordingRuleRepository;
         RuleMutations = new(recordingRuleRepository, PublishRecordingRulesSnapshot);
         RuleMutations.AvailabilityChanged += OnRuleMutationAvailabilityChanged;
@@ -211,6 +227,7 @@ internal sealed partial class GenesisGuiNextTabsViewModel : INotifyPropertyChang
         await RuleEditor.DisposeAsync().ConfigureAwait(false);
         await RuleMutations.DisposeAsync().ConfigureAwait(false);
         RuleMutations.AvailabilityChanged -= OnRuleMutationAvailabilityChanged;
+        _watchHistory.Changed -= OnWatchHistoryChanged;
         await drained.ConfigureAwait(false);
         await libraryDrained.ConfigureAwait(false);
         await historyDrained.ConfigureAwait(false);
@@ -258,6 +275,135 @@ internal sealed partial class GenesisGuiNextTabsViewModel : INotifyPropertyChang
             OnPropertyChanged();
             RebuildVisibleChannelViews();
         }
+    }
+
+    public string? SelectedFavoriteGroup
+    {
+        get => _selectedFavoriteGroup;
+        set
+        {
+            var next = string.IsNullOrWhiteSpace(value)
+                ? null
+                : string.Equals(value, UngroupedFavoriteFilterToken, StringComparison.Ordinal)
+                    ? UngroupedFavoriteFilterToken
+                    : GenesisFavoriteChannel.NormalizeGroup(value);
+            if (string.Equals(_selectedFavoriteGroup, next, StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+
+            _selectedFavoriteGroup = next;
+            OnPropertyChanged();
+            RebuildVisibleChannelViews();
+        }
+    }
+
+    public IReadOnlyList<string> FavoriteGroups => _favorites.GetDistinctGroups();
+
+    public GenesisGuiNextPlayingPageMode PlayingPageMode
+    {
+        get => _playingPageMode;
+        set
+        {
+            if (_playingPageMode == value)
+            {
+                return;
+            }
+
+            _playingPageMode = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(IsWatchHistoryPage));
+            OnPropertyChanged(nameof(Playing));
+            OnPropertyChanged(nameof(PlayingCount));
+        }
+    }
+
+    public bool IsWatchHistoryPage =>
+        SelectedTab == GenesisGuiNextTab.Playing &&
+        _playingPageMode == GenesisGuiNextPlayingPageMode.WatchHistory;
+
+    public IReadOnlyList<GenesisWatchHistoryEntry> WatchHistory => _watchHistory.Snapshot;
+
+    public IReadOnlyList<GenesisWatchHistoryEntry> VisibleWatchHistory => _visibleWatchHistory;
+
+    public bool SetFavoriteGroup(GenesisChannelItem channel, string? group)
+    {
+        if (!_favorites.SetGroup(channel, group))
+        {
+            return false;
+        }
+
+        RebuildFavorites();
+        RebuildVisibleChannelViews();
+        OnPropertyChanged(nameof(FavoriteGroups));
+        return true;
+    }
+
+    public bool SetFavoriteGroup(string stableKey, string? group)
+    {
+        if (!_favorites.SetGroup(stableKey, group))
+        {
+            return false;
+        }
+
+        RebuildFavorites();
+        RebuildVisibleChannelViews();
+        OnPropertyChanged(nameof(FavoriteGroups));
+        return true;
+    }
+
+    public bool SetFavoriteCustomNotificationSound(GenesisChannelItem channel, string? soundPath)
+    {
+        if (!_favorites.SetCustomNotificationSound(channel, soundPath))
+        {
+            return false;
+        }
+
+        RebuildFavorites();
+        RebuildVisibleChannelViews();
+        return true;
+    }
+
+    public bool SetFavoriteCustomNotificationSound(string stableKey, string? soundPath)
+    {
+        if (!_favorites.SetCustomNotificationSound(stableKey, soundPath))
+        {
+            return false;
+        }
+
+        RebuildFavorites();
+        RebuildVisibleChannelViews();
+        return true;
+    }
+
+    public GenesisFavoriteChannel? FindManualFavorite(GenesisChannelItem channel) =>
+        _favorites.Find(channel);
+
+    public bool RemoveWatchHistory(string stableKey) =>
+        _watchHistory.Remove(stableKey);
+
+    public bool ClearWatchHistory() =>
+        _watchHistory.Clear();
+
+    internal void RecordPlaybackHistory(PlaybackSessionRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        if (request.CatalogChannel is { } channel)
+        {
+            _watchHistory.RecordWatch(channel);
+        }
+        else
+        {
+            _watchHistory.RecordWatch(request.Source, request.ChannelName, request.ChannelId);
+        }
+    }
+
+    private void OnWatchHistoryChanged()
+    {
+        _visibleWatchHistory = GenesisChannelSearchFilter.ApplyWatchHistory(_watchHistory.Snapshot, _searchText);
+        OnPropertyChanged(nameof(WatchHistory));
+        OnPropertyChanged(nameof(VisibleWatchHistory));
+        OnPropertyChanged(nameof(Playing));
     }
 
     public IReadOnlyList<GenesisChannelItem> Channels => _channels;

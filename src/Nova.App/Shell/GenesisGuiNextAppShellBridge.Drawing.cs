@@ -54,6 +54,39 @@ internal sealed partial class GenesisGuiNextAppShellBridge
             }
 
             if (IsOwnerDrawButton(drawItem.ControlType) &&
+                drawItem.ControlId == PlayingActiveModeControlId)
+            {
+                return DrawRecordingModeButton(
+                    drawItem,
+                    "視聴中",
+                    _tabs.PlayingPageMode == GenesisGuiNextPlayingPageMode.Playing);
+            }
+
+            if (IsOwnerDrawButton(drawItem.ControlType) &&
+                drawItem.ControlId == PlayingHistoryModeControlId)
+            {
+                return DrawRecordingModeButton(
+                    drawItem,
+                    "視聴履歴",
+                    _tabs.PlayingPageMode == GenesisGuiNextPlayingPageMode.WatchHistory);
+            }
+
+            if (IsOwnerDrawButton(drawItem.ControlType) &&
+                drawItem.ControlId == ClearWatchHistoryControlId)
+            {
+                return DrawRecordingModeButton(drawItem, "履歴クリア", false);
+            }
+
+            if (IsOwnerDrawButton(drawItem.ControlType) &&
+                drawItem.ControlId == FavoriteGroupFilterControlId)
+            {
+                return DrawRecordingModeButton(
+                    drawItem,
+                    _favoriteGroupFilterLabel,
+                    !string.IsNullOrWhiteSpace(_tabs.SelectedFavoriteGroup));
+            }
+
+            if (IsOwnerDrawButton(drawItem.ControlType) &&
                 drawItem.ControlId == RecordingRulesModeControlId)
             {
                 return DrawRecordingModeButton(

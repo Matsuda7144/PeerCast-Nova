@@ -136,6 +136,52 @@ internal sealed partial class GenesisGuiNextAppShellBridge
                 return;
             }
 
+            if (lParam == _playingActiveModeButton && commandId == PlayingActiveModeControlId)
+            {
+                if (_tabs.SelectedTab == GenesisGuiNextTab.Playing)
+                {
+                    _tabs.PlayingPageMode = GenesisGuiNextPlayingPageMode.Playing;
+                    SynchronizeNativeSelection();
+                    SynchronizePlaybackButtonPresentation();
+                }
+
+                return;
+            }
+
+            if (lParam == _playingHistoryModeButton && commandId == PlayingHistoryModeControlId)
+            {
+                if (_tabs.SelectedTab == GenesisGuiNextTab.Playing)
+                {
+                    _tabs.PlayingPageMode = GenesisGuiNextPlayingPageMode.WatchHistory;
+                    SynchronizeNativeSelection();
+                    SynchronizePlaybackButtonPresentation();
+                }
+
+                return;
+            }
+
+            if (lParam == _clearWatchHistoryButton && commandId == ClearWatchHistoryControlId)
+            {
+                if (_tabs.IsWatchHistoryPage && _tabs.WatchHistory.Count > 0)
+                {
+                    _ = _tabs.ClearWatchHistory();
+                    SynchronizeNativeSelection();
+                    SynchronizePlaybackButtonPresentation();
+                }
+
+                return;
+            }
+
+            if (lParam == _favoriteGroupFilterButton && commandId == FavoriteGroupFilterControlId)
+            {
+                if (_tabs.SelectedTab == GenesisGuiNextTab.Favorites)
+                {
+                    ShowFavoriteGroupFilterMenu();
+                }
+
+                return;
+            }
+
             if (lParam == _recordingRulesModeButton &&
                 commandId == RecordingRulesModeControlId)
             {
@@ -322,6 +368,85 @@ internal sealed partial class GenesisGuiNextAppShellBridge
                         _ = GenesisAboutButtonBridge.TryShowForOwner(_owner);
                     }
                 }
+            }
+        }
+
+        private void ShowFavoriteGroupFilterMenu()
+        {
+            if (_favoriteGroupFilterButton == 0 || !GetWindowRect(_favoriteGroupFilterButton, out var rect))
+            {
+                return;
+            }
+
+            var menu = CreatePopupMenu();
+            if (menu == 0)
+            {
+                return;
+            }
+
+            try
+            {
+                const uint menuFlagString = 0x0000u;
+                const uint menuFlagChecked = 0x0008u;
+                const uint menuFlagSeparator = 0x0800u;
+                const uint tpmReturnCmd = 0x0100u;
+                const uint tpmLeftAlign = 0x0000u;
+                const uint allGroupsId = 1u;
+                const uint ungroupedId = 2u;
+                const uint groupBaseId = 100u;
+
+                var currentGroup = _tabs.SelectedFavoriteGroup;
+                var allFlags = menuFlagString | (currentGroup is null ? menuFlagChecked : 0u);
+                _ = AppendMenuW(menu, allFlags, allGroupsId, "すべて表示");
+
+                var groups = _tabs.FavoriteGroups;
+                if (groups.Count > 0)
+                {
+                    _ = AppendMenuW(menu, menuFlagSeparator, 0u, string.Empty);
+                    for (var i = 0; i < groups.Count; i++)
+                    {
+                        var groupName = groups[i];
+                        var flags = menuFlagString | (string.Equals(currentGroup, groupName, StringComparison.OrdinalIgnoreCase) ? menuFlagChecked : 0u);
+                        _ = AppendMenuW(menu, flags, groupBaseId + (uint)i, groupName);
+                    }
+                }
+
+                _ = AppendMenuW(menu, menuFlagSeparator, 0u, string.Empty);
+                var ungroupedFlags = menuFlagString | (string.Equals(currentGroup, GenesisGuiNextTabsViewModel.UngroupedFavoriteFilterToken, StringComparison.Ordinal) ? menuFlagChecked : 0u);
+                _ = AppendMenuW(menu, ungroupedFlags, ungroupedId, "未分類のみ");
+
+                var selected = TrackPopupMenuEx(menu, tpmReturnCmd | tpmLeftAlign, rect.Left, rect.Bottom, _owner, 0);
+                if (selected == 0)
+                {
+                    return;
+                }
+
+                var selectedId = unchecked((uint)selected);
+                string? nextGroup;
+                if (selectedId == allGroupsId)
+                {
+                    nextGroup = null;
+                }
+                else if (selectedId == ungroupedId)
+                {
+                    nextGroup = GenesisGuiNextTabsViewModel.UngroupedFavoriteFilterToken;
+                }
+                else if (selectedId >= groupBaseId && (int)(selectedId - groupBaseId) < groups.Count)
+                {
+                    nextGroup = groups[(int)(selectedId - groupBaseId)];
+                }
+                else
+                {
+                    return;
+                }
+
+                _tabs.SelectedFavoriteGroup = nextGroup;
+                SynchronizeNativeSelection();
+                SynchronizePlaybackButtonPresentation();
+            }
+            finally
+            {
+                _ = DestroyMenu(menu);
             }
         }
     }

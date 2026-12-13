@@ -99,15 +99,15 @@ internal static class GenesisChannelNotificationProjection
         ArgumentNullException.ThrowIfNull(favorites);
         ArgumentNullException.ThrowIfNull(preferences);
 
-        var favoriteKeys = new HashSet<string>(StringComparer.Ordinal);
-        var favoriteNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var favoriteByKey = new Dictionary<string, GenesisFavoriteChannel>(StringComparer.Ordinal);
+        var favoriteByName = new Dictionary<string, GenesisFavoriteChannel>(StringComparer.OrdinalIgnoreCase);
         foreach (var favorite in favorites)
         {
             ArgumentNullException.ThrowIfNull(favorite);
-            favoriteKeys.Add(favorite.StableKey);
+            favoriteByKey.TryAdd(favorite.StableKey, favorite);
             if (GenesisFavoriteChannel.NormalizeMatchName(favorite.Name) is { } normalizedName)
             {
-                favoriteNames.Add(normalizedName);
+                favoriteByName.TryAdd(normalizedName, favorite);
             }
         }
 
@@ -134,10 +134,14 @@ internal static class GenesisChannelNotificationProjection
                 continue;
             }
 
-            var isManualFavorite =
-                favoriteKeys.Contains(transition.Entry.StableKey) ||
-                (GenesisFavoriteChannel.NormalizeMatchName(transition.Entry.Channel.Name) is { } channelName &&
-                    favoriteNames.Contains(channelName));
+            GenesisFavoriteChannel? matchedFavorite = null;
+            if (!favoriteByKey.TryGetValue(transition.Entry.StableKey, out matchedFavorite) &&
+                GenesisFavoriteChannel.NormalizeMatchName(transition.Entry.Channel.Name) is { } channelName)
+            {
+                _ = favoriteByName.TryGetValue(channelName, out matchedFavorite);
+            }
+
+            var isManualFavorite = matchedFavorite is not null;
 
             var isManualNg =
                 ngKeys.Contains(transition.Entry.StableKey) ||
@@ -182,11 +186,15 @@ internal static class GenesisChannelNotificationProjection
                 continue;
             }
 
+            var customSoundPath =
+                GenesisFavoriteChannel.NormalizeCustomNotificationSoundPath(matchedFavorite?.CustomNotificationSoundPath) ??
+                GenesisNotificationSoundPath.Normalize(preferences.CustomSoundFilePath);
+
             notifications.Add(new(
                 transition.Entry.Channel,
                 reasons,
                 preferences.PlaySound,
-                GenesisNotificationSoundPath.Normalize(preferences.CustomSoundFilePath)));
+                customSoundPath));
         }
 
         return Array.AsReadOnly(notifications.ToArray());

@@ -23,7 +23,10 @@ internal sealed record GenesisGuiNextNativeTabRow(
     GenesisGuiNextChannelFilterRow? ChannelFilter = null,
     bool IsUnobservedNg = false,
     int? TextColorRef = null,
-    int? BackgroundColorRef = null)
+    int? BackgroundColorRef = null,
+    GenesisWatchHistoryEntry? WatchHistory = null,
+    string? FavoriteGroup = null,
+    string? FavoriteCustomSoundFileName = null)
 {
     public bool IsInteractive => InteractiveChannel is not null && RecordingRule is null && Suppression is null && RecordingLibrary is null && RecordingHistory is null && Log is null && Publishing is null && ChannelFilter is null;
 
@@ -72,7 +75,9 @@ internal static class GenesisGuiNextNativeTabProjection
             GenesisGuiNextTab.Favorites => ProjectFavorites(tabs.VisibleFavoriteChannels, tabs),
             GenesisGuiNextTab.Ng => ProjectNg(tabs.VisibleNgChannels, tabs),
             GenesisGuiNextTab.Filters => ProjectFilters(tabs.FilterRows),
-            GenesisGuiNextTab.Playing => ProjectPlaying(tabs.Playing),
+            GenesisGuiNextTab.Playing => tabs.PlayingPageMode == GenesisGuiNextPlayingPageMode.WatchHistory
+                ? ProjectWatchHistory(tabs.VisibleWatchHistory, tabs.Channels, tabs)
+                : ProjectPlaying(tabs.Playing),
             GenesisGuiNextTab.Publishing => Array.AsReadOnly(tabs.PublishingRows.Select(static row =>
                 new GenesisGuiNextNativeTabRow(new(string.Empty, string.Empty), null, Publishing: row)).ToArray()),
             GenesisGuiNextTab.Logs => Array.AsReadOnly(tabs.LogRows.Select(static row =>
@@ -178,6 +183,11 @@ internal static class GenesisGuiNextNativeTabProjection
             favorites
                 .Select(favorite =>
                 {
+                    var saved = favorite.Favorite;
+                    var group = GenesisFavoriteChannel.NormalizeGroup(saved.Group);
+                    var soundFileName = string.IsNullOrWhiteSpace(saved.CustomNotificationSoundPath)
+                        ? null
+                        : Path.GetFileName(saved.CustomNotificationSoundPath);
                     if (favorite.CurrentChannel is { } currentChannel)
                     {
                         var eval = tabs?.EvaluateChannelFilter(currentChannel) ?? GenesisChannelFilterEvaluationResult.None;
@@ -185,10 +195,11 @@ internal static class GenesisGuiNextNativeTabProjection
                             currentChannel,
                             currentChannel,
                             TextColorRef: eval.TextColorRef,
-                            BackgroundColorRef: eval.BackgroundColorRef);
+                            BackgroundColorRef: eval.BackgroundColorRef,
+                            FavoriteGroup: group,
+                            FavoriteCustomSoundFileName: soundFileName);
                     }
 
-                    var saved = favorite.Favorite;
                     // Retain the original source and channel ID for favorite identity and
                     // removal, but do not present last-known metadata as current details.
                     return new GenesisGuiNextNativeTabRow(
@@ -199,7 +210,9 @@ internal static class GenesisGuiNextNativeTabProjection
                             ChannelId: saved.ChannelId),
                         InteractiveChannel: null,
                         StableSelectionKey: saved.StableKey,
-                        IsUnobservedFavorite: true);
+                        IsUnobservedFavorite: true,
+                        FavoriteGroup: group,
+                        FavoriteCustomSoundFileName: soundFileName);
                 })
                 .ToArray());
 
@@ -270,6 +283,74 @@ internal static class GenesisGuiNextNativeTabProjection
                         InteractiveChannel: null);
                 })
                 .ToArray());
+
+    private static ReadOnlyCollection<GenesisGuiNextNativeTabRow> ProjectWatchHistory(
+        IReadOnlyList<GenesisWatchHistoryEntry> historyEntries,
+        IReadOnlyList<GenesisChannelItem> liveChannels,
+        GenesisGuiNextTabsViewModel tabs)
+    {
+        var liveByKey = new Dictionary<string, GenesisChannelItem>(StringComparer.Ordinal);
+        var liveByName = new Dictionary<string, GenesisChannelItem>(StringComparer.OrdinalIgnoreCase);
+        for (var i = 0; i < liveChannels.Count; i++)
+        {
+            var ch = liveChannels[i];
+            liveByKey.TryAdd(GenesisChannelIdentity.GetStableKey(ch), ch);
+            if (GenesisFavoriteChannel.NormalizeMatchName(ch.Name) is { } name)
+            {
+                liveByName.TryAdd(name, ch);
+            }
+        }
+
+        var rows = new GenesisGuiNextNativeTabRow[historyEntries.Count];
+        for (var i = 0; i < historyEntries.Count; i++)
+        {
+            var entry = historyEntries[i];
+            GenesisChannelItem? live = null;
+            if (!liveByKey.TryGetValue(entry.StableKey, out live) &&
+                GenesisFavoriteChannel.NormalizeMatchName(entry.ChannelName) is { } normalizedName)
+            {
+                _ = liveByName.TryGetValue(normalizedName, out live);
+            }
+
+            var watchedLocal = entry.LastWatchedAtUtc.ToLocalTime();
+            var watchSummary = $"最終視聴: {watchedLocal:MM/dd HH:mm} · {entry.WatchCount} 回";
+            if (live is not null)
+            {
+                var eval = tabs.EvaluateChannelFilter(live);
+                var desc = string.IsNullOrWhiteSpace(live.DetailsText)
+                    ? $"配信中 · {watchSummary}"
+                    : $"配信中 · {watchSummary} · {live.DetailsText}";
+                var display = live with { Description = desc };
+                rows[i] = new GenesisGuiNextNativeTabRow(
+                    display,
+                    live,
+                    StableSelectionKey: entry.StableKey,
+                    TextColorRef: eval.TextColorRef,
+                    BackgroundColorRef: eval.BackgroundColorRef,
+                    WatchHistory: entry);
+            }
+            else
+            {
+                var display = new GenesisChannelItem(
+                    entry.ChannelName,
+                    entry.Source,
+                    Description: $"未配信 · {watchSummary}",
+                    Type: entry.Type,
+                    ChannelId: entry.ChannelId)
+                {
+                    Genre = entry.Genre,
+                    YellowPage = entry.YellowPage,
+                };
+                rows[i] = new GenesisGuiNextNativeTabRow(
+                    display,
+                    InteractiveChannel: null,
+                    StableSelectionKey: entry.StableKey,
+                    WatchHistory: entry);
+            }
+        }
+
+        return Array.AsReadOnly(rows);
+    }
 
     private static ReadOnlyCollection<GenesisGuiNextNativeTabRow>
         ProjectActiveRecordings(

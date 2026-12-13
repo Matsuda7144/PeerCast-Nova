@@ -49,6 +49,11 @@ internal sealed partial class GenesisGuiNextAppShellBridge
         private readonly nint _moveFilterUpButton;
         private readonly nint _moveFilterDownButton;
         private string _toggleFilterLabel = "有効化";
+        private readonly nint _playingActiveModeButton;
+        private readonly nint _playingHistoryModeButton;
+        private readonly nint _clearWatchHistoryButton;
+        private readonly nint _favoriteGroupFilterButton;
+        private string _favoriteGroupFilterLabel = "グループ: すべて";
         private readonly nint _detailsDescription;
         private readonly nint _detailsMetadata;
         private readonly nint _detailsIdentity;
@@ -177,6 +182,22 @@ internal sealed partial class GenesisGuiNextAppShellBridge
             ApplyDefaultFont(_deleteFilterButton);
             ApplyDefaultFont(_moveFilterUpButton);
             ApplyDefaultFont(_moveFilterDownButton);
+            _playingActiveModeButton = CreateRecordingModeButton("視聴中", detailsPane,
+                PlayingActiveModeControlId, 12, GetModuleHandleW(null));
+            _playingHistoryModeButton = CreateRecordingModeButton("視聴履歴", detailsPane,
+                PlayingHistoryModeControlId, 86, GetModuleHandleW(null));
+            _clearWatchHistoryButton = CreateRecordingModeButton("履歴クリア", detailsPane,
+                ClearWatchHistoryControlId, 160, GetModuleHandleW(null));
+            _favoriteGroupFilterButton = CreateRecordingModeButton("グループ: すべて", detailsPane,
+                FavoriteGroupFilterControlId, 310, GetModuleHandleW(null));
+            ApplyDefaultFont(_playingActiveModeButton);
+            ApplyDefaultFont(_playingHistoryModeButton);
+            ApplyDefaultFont(_clearWatchHistoryButton);
+            ApplyDefaultFont(_favoriteGroupFilterButton);
+            _ = ShowWindow(_playingActiveModeButton, ShowWindowHide);
+            _ = ShowWindow(_playingHistoryModeButton, ShowWindowHide);
+            _ = ShowWindow(_clearWatchHistoryButton, ShowWindowHide);
+            _ = ShowWindow(_favoriteGroupFilterButton, ShowWindowHide);
             _detailsDescription = detailsDescription;
             _detailsMetadata = detailsMetadata;
             _detailsIdentity = detailsIdentity;
@@ -231,6 +252,7 @@ internal sealed partial class GenesisGuiNextAppShellBridge
             InitializeHoverTooltip();
             _publishing.AttachEditor();
             _tabs.SetPublishingDispatcher(PostPublishingUi);
+            _viewModel.PlaybackSucceededRecorder = request => _tabs.RecordPlaybackHistory(request);
             _tabs.PropertyChanged += OnTabsPropertyChanged;
             _viewModel.PropertyChanged += OnViewModelPropertyChanged;
         }
