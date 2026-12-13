@@ -19,6 +19,7 @@ internal sealed record LibMpvPlaybackWindowOptions
     public bool IsTimeshift { get; init; }
     public bool SupportsClipExport { get; init; }
     public string? ClipOutputDirectory { get; init; }
+    public bool InitialLightTheme { get; init; }
 }
 
 internal sealed record LibMpvClipExportResult(
@@ -108,6 +109,7 @@ internal sealed partial class LibMpvPlaybackWindowHost : IAsyncDisposable
     private const uint WindowMessageBbsPostCompleted = 0x8002;
     private const uint WindowMessageApplyAutoScale = 0x8003;
     private const uint WindowMessageTimeshiftInvalidate = 0x8004;
+    private const uint WindowMessageThemeChanged = 0x8005;
 
     private const int GwlStyle = -16;
     private const nint HwndTopMost = -1;
@@ -281,6 +283,15 @@ internal sealed partial class LibMpvPlaybackWindowHost : IAsyncDisposable
     private nint _selectedBrush;
     private nint _hoverBrush;
     private nint _accentBrush;
+    private bool _bbsIsLightTheme;
+    private LibMpvPlaybackBbsThemePalette _bbsPalette;
+    private nint _bbsPanelBrush;
+    private nint _bbsInputBrush;
+    private nint _bbsBorderBrush;
+    private nint _bbsSeparatorBrush;
+    private nint _bbsSelectedBrush;
+    private nint _bbsHoverBrush;
+    private nint _bbsAccentBrush;
     private bool _stopRequested;
     private bool _disposed;
     private bool _bbsUseSage = true;
@@ -341,6 +352,8 @@ internal sealed partial class LibMpvPlaybackWindowHost : IAsyncDisposable
     public LibMpvPlaybackWindowHost(LibMpvPlaybackWindowOptions? options = null)
     {
         _options = options is null ? new() : options with { };
+        _bbsIsLightTheme = _options.InitialLightTheme;
+        _bbsPalette = LibMpvPlaybackBbsThemePalette.For(_bbsIsLightTheme);
         var initialState = (_options.InitialWindowState ?? LibMpvPlaybackWindowState.Default with
         {
             VideoWidth = _options.VideoWidth,
@@ -780,12 +793,12 @@ internal sealed partial class LibMpvPlaybackWindowHost : IAsyncDisposable
                     instance,
                     0);
                 var initialNgFilter = WindowState.CreateBbsNgFilter();
-                _bbsPopup = new LibMpvPlaybackBbsPopup(instance, window);
+                _bbsPopup = new LibMpvPlaybackBbsPopup(instance, window, embedded: false, isLightTheme: _bbsIsLightTheme);
                 _bbsPopup.UpdatePosts(_options.BbsSession.Snapshot.Posts, initialNgFilter, _options.BbsSession.Snapshot.StatusMessage);
                 _bbsPopup.PostQuoteRequested += post => InsertBbsQuote(post.Number);
                 _bbsPopup.UrlOpenRequested += OpenExternalBbsUrl;
                 _bbsPopup.ContextMenuRequested += post => ShowBbsThreadMenuAtCursor(window, post);
-                _bbsSidePanel = new LibMpvPlaybackBbsPopup(instance, window, embedded: true);
+                _bbsSidePanel = new LibMpvPlaybackBbsPopup(instance, window, embedded: true, isLightTheme: _bbsIsLightTheme);
                 _bbsSidePanel.UpdatePosts(_options.BbsSession.Snapshot.Posts, initialNgFilter, _options.BbsSession.Snapshot.StatusMessage);
                 _bbsSidePanel.PostQuoteRequested += post => InsertBbsQuote(post.Number);
                 _bbsSidePanel.UrlOpenRequested += OpenExternalBbsUrl;
@@ -1046,6 +1059,20 @@ internal sealed partial class LibMpvPlaybackWindowHost : IAsyncDisposable
         }
     }
 
+    public void SetLightTheme(bool isLightTheme)
+    {
+        nint window;
+        lock (_sync)
+        {
+            window = _window;
+        }
+
+        if (window != 0 && IsWindow(window))
+        {
+            _ = PostMessageW(window, WindowMessageThemeChanged, isLightTheme ? (nuint)1 : 0, 0);
+        }
+    }
+
     private void CreateThemeBrushes()
     {
         _panelBrush = CreateSolidBrush(ColorPanel);
@@ -1055,6 +1082,14 @@ internal sealed partial class LibMpvPlaybackWindowHost : IAsyncDisposable
         _selectedBrush = CreateSolidBrush(ColorSelected);
         _hoverBrush = CreateSolidBrush(ColorHover);
         _accentBrush = CreateSolidBrush(ColorAccent);
+
+        _bbsPanelBrush = CreateSolidBrush(_bbsPalette.BarPanel);
+        _bbsInputBrush = CreateSolidBrush(_bbsPalette.BarInput);
+        _bbsBorderBrush = CreateSolidBrush(_bbsPalette.BarBorder);
+        _bbsSeparatorBrush = CreateSolidBrush(_bbsPalette.BarSeparator);
+        _bbsSelectedBrush = CreateSolidBrush(_bbsPalette.BarSelected);
+        _bbsHoverBrush = CreateSolidBrush(_bbsPalette.BarHover);
+        _bbsAccentBrush = CreateSolidBrush(_bbsPalette.BarAccent);
     }
 
     private void DestroyThemeBrushes()
@@ -1066,6 +1101,14 @@ internal sealed partial class LibMpvPlaybackWindowHost : IAsyncDisposable
         DeleteBrush(ref _selectedBrush);
         DeleteBrush(ref _hoverBrush);
         DeleteBrush(ref _accentBrush);
+
+        DeleteBrush(ref _bbsPanelBrush);
+        DeleteBrush(ref _bbsInputBrush);
+        DeleteBrush(ref _bbsBorderBrush);
+        DeleteBrush(ref _bbsSeparatorBrush);
+        DeleteBrush(ref _bbsSelectedBrush);
+        DeleteBrush(ref _bbsHoverBrush);
+        DeleteBrush(ref _bbsAccentBrush);
     }
 
     private static void DeleteBrush(ref nint brush)

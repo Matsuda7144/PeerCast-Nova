@@ -381,11 +381,11 @@ internal sealed partial class LibMpvPlaybackWindowHost
                 if (wParam != 0 && lParam == _bbsInputEdit && _bbsInputEdit != 0)
                 {
                     var hdc = (nint)wParam;
-                    _ = SetBkColor(hdc, ColorInput);
-                    _ = SetTextColor(hdc, ColorText);
-                    if (_inputBrush != 0)
+                    _ = SetBkColor(hdc, _bbsPalette.BarInput);
+                    _ = SetTextColor(hdc, _bbsPalette.BarText);
+                    if (_bbsInputBrush != 0)
                     {
-                        return _inputBrush;
+                        return _bbsInputBrush;
                     }
                 }
 
@@ -477,6 +477,10 @@ internal sealed partial class LibMpvPlaybackWindowHost
 
             case WindowMessageTimeshiftInvalidate:
                 _ = InvalidateRect(window, 0, false);
+                return 0;
+
+            case WindowMessageThemeChanged:
+                ApplyBbsThemeOnUiThread(wParam != 0);
                 return 0;
 
             case WindowMessageClose:

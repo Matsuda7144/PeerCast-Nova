@@ -61,24 +61,96 @@ internal sealed partial class LibMpvPlaybackWindowHost
             : snapshot.FormatThreadBarText();
     }
 
+    private void ApplyBbsThemeOnUiThread(bool isLightTheme)
+    {
+        if (_bbsIsLightTheme == isLightTheme)
+        {
+            return;
+        }
+
+        var nextPalette = LibMpvPlaybackBbsThemePalette.For(isLightTheme);
+        var nextPanel = CreateSolidBrush(nextPalette.BarPanel);
+        var nextInput = CreateSolidBrush(nextPalette.BarInput);
+        var nextBorder = CreateSolidBrush(nextPalette.BarBorder);
+        var nextSeparator = CreateSolidBrush(nextPalette.BarSeparator);
+        var nextSelected = CreateSolidBrush(nextPalette.BarSelected);
+        var nextHover = CreateSolidBrush(nextPalette.BarHover);
+        var nextAccent = CreateSolidBrush(nextPalette.BarAccent);
+
+        if (OperatingSystem.IsWindows() &&
+            (nextPanel == 0 ||
+             nextInput == 0 ||
+             nextBorder == 0 ||
+             nextSeparator == 0 ||
+             nextSelected == 0 ||
+             nextHover == 0 ||
+             nextAccent == 0))
+        {
+            DeleteBrush(ref nextPanel);
+            DeleteBrush(ref nextInput);
+            DeleteBrush(ref nextBorder);
+            DeleteBrush(ref nextSeparator);
+            DeleteBrush(ref nextSelected);
+            DeleteBrush(ref nextHover);
+            DeleteBrush(ref nextAccent);
+            return;
+        }
+
+        DeleteBrush(ref _bbsPanelBrush);
+        DeleteBrush(ref _bbsInputBrush);
+        DeleteBrush(ref _bbsBorderBrush);
+        DeleteBrush(ref _bbsSeparatorBrush);
+        DeleteBrush(ref _bbsSelectedBrush);
+        DeleteBrush(ref _bbsHoverBrush);
+        DeleteBrush(ref _bbsAccentBrush);
+
+        _bbsPanelBrush = nextPanel;
+        _bbsInputBrush = nextInput;
+        _bbsBorderBrush = nextBorder;
+        _bbsSeparatorBrush = nextSeparator;
+        _bbsSelectedBrush = nextSelected;
+        _bbsHoverBrush = nextHover;
+        _bbsAccentBrush = nextAccent;
+        _bbsIsLightTheme = isLightTheme;
+        _bbsPalette = nextPalette;
+
+        _bbsPopup?.SetLightTheme(isLightTheme);
+        _bbsSidePanel?.SetLightTheme(isLightTheme);
+
+        if (_bbsThreadBar != 0 && IsWindow(_bbsThreadBar))
+        {
+            _ = InvalidateRect(_bbsThreadBar, 0, true);
+        }
+
+        if (_bbsInputEdit != 0 && IsWindow(_bbsInputEdit))
+        {
+            _ = InvalidateRect(_bbsInputEdit, 0, true);
+        }
+
+        if (_bbsSendButton != 0 && IsWindow(_bbsSendButton))
+        {
+            _ = InvalidateRect(_bbsSendButton, 0, true);
+        }
+    }
+
     private void DrawBbsThreadBar(nint drawItemPointer)
     {
         var item = Marshal.PtrToStructure<DrawItemStruct>(drawItemPointer);
         var pressed = (item.ItemState & OdsSelected) != 0;
         var hovered = _bbsPopup is { IsVisible: true };
-        var fillBrush = pressed || hovered ? _hoverBrush : _panelBrush;
+        var fillBrush = pressed || hovered ? _bbsHoverBrush : _bbsPanelBrush;
         var rect = item.ItemRect;
         if (fillBrush != 0)
         {
             _ = FillRect(item.DeviceContext, ref rect, fillBrush);
         }
 
-        if (_separatorBrush != 0 && rect.Bottom > rect.Top)
+        if (_bbsSeparatorBrush != 0 && rect.Bottom > rect.Top)
         {
             var topLine = new WindowRectangle { Left = rect.Left, Top = rect.Top, Right = rect.Right, Bottom = rect.Top + 1 };
             var bottomLine = new WindowRectangle { Left = rect.Left, Top = rect.Bottom - 1, Right = rect.Right, Bottom = rect.Bottom };
-            _ = FillRect(item.DeviceContext, ref topLine, _separatorBrush);
-            _ = FillRect(item.DeviceContext, ref bottomLine, _separatorBrush);
+            _ = FillRect(item.DeviceContext, ref topLine, _bbsSeparatorBrush);
+            _ = FillRect(item.DeviceContext, ref bottomLine, _bbsSeparatorBrush);
         }
 
         var font = GetStockObject(StockDefaultGuiFont);
@@ -86,7 +158,7 @@ internal sealed partial class LibMpvPlaybackWindowHost
         try
         {
             _ = SetBkMode(item.DeviceContext, BkModeTransparent);
-            _ = SetTextColor(item.DeviceContext, hovered ? ColorAccent : ColorText);
+            _ = SetTextColor(item.DeviceContext, hovered ? _bbsPalette.BarAccent : _bbsPalette.BarText);
             var text = HasBbs ? FormatThreadBarDisplayText(_options.BbsSession!.Snapshot) : string.Empty;
             var textRect = new WindowRectangle
             {
@@ -111,8 +183,8 @@ internal sealed partial class LibMpvPlaybackWindowHost
         var item = Marshal.PtrToStructure<DrawItemStruct>(drawItemPointer);
         var pressed = (item.ItemState & OdsSelected) != 0;
         var focused = (item.ItemState & OdsFocus) != 0;
-        var fillBrush = pressed ? _hoverBrush : _bbsPosting ? _selectedBrush : _inputBrush;
-        var borderBrush = pressed || focused || _bbsPosting ? _accentBrush : _borderBrush;
+        var fillBrush = pressed ? _bbsHoverBrush : _bbsPosting ? _bbsSelectedBrush : _bbsInputBrush;
+        var borderBrush = pressed || focused || _bbsPosting ? _bbsAccentBrush : _bbsBorderBrush;
 
         var rect = item.ItemRect;
         if (fillBrush != 0)
@@ -130,7 +202,7 @@ internal sealed partial class LibMpvPlaybackWindowHost
         try
         {
             _ = SetBkMode(item.DeviceContext, BkModeTransparent);
-            _ = SetTextColor(item.DeviceContext, _bbsPosting ? ColorSecondaryText : ColorText);
+            _ = SetTextColor(item.DeviceContext, _bbsPosting ? _bbsPalette.BarSecondaryText : _bbsPalette.BarText);
             var text = _bbsPosting ? "…" : "▶";
             _ = DrawTextW(item.DeviceContext, text, text.Length, ref rect, DrawTextSingleLineCenter);
         }
