@@ -1,4 +1,5 @@
 using PeerCast.Nova.Playback;
+using PeerCast.Nova.Windows;
 
 namespace PeerCast.Nova.App;
 
@@ -15,6 +16,8 @@ internal sealed record DailyPlaybackPlayerSource(
     public Func<bool>? TimeshiftRecordingActiveProvider { get; init; }
     public Func<uint, string>? TimeshiftSeekUrlBuilder { get; init; }
     public Func<string>? TimeshiftLiveUrlBuilder { get; init; }
+    public Func<TimeSpan, TimeSpan, CancellationToken, ValueTask<LibMpvClipExportResult>>? ClipExportHandler { get; init; }
+    public string? ClipOutputDirectory { get; init; }
 }
 
 internal interface IDailyPlaybackPlayerLauncher

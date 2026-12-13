@@ -109,6 +109,33 @@ internal sealed partial class LibMpvPlaybackWindowHost
             return true;
         }
 
+        if (SupportsClipExport)
+        {
+            if (virtualKey == VirtualKeyI)
+            {
+                SetClipStartAtCurrentPosition(window);
+                return true;
+            }
+
+            if (virtualKey == VirtualKeyO)
+            {
+                SetClipEndAtCurrentPosition(window);
+                return true;
+            }
+
+            if (virtualKey == VirtualKeyE)
+            {
+                RequestClipExport(window);
+                return true;
+            }
+
+            if (virtualKey == VirtualKeyX)
+            {
+                ClearClipSelection(window);
+                return true;
+            }
+        }
+
         var changed = virtualKey switch
         {
             VirtualKeyUp => _audio.AdjustVolume(LibMpvPlaybackAudioState.VolumeStep),

@@ -1,4 +1,5 @@
 using PeerCast.Nova.Core.Channels;
+using PeerCast.Nova.Core.Media;
 using PeerCast.Nova.Playback;
 using PeerCast.Nova.Windows;
 
@@ -85,6 +86,7 @@ internal sealed partial class NovaDailyHttpFlvPlaybackController
 
             var host = _timeshiftHttpHost;
             var streamUrl = host.RegisterSession(liveHandle);
+            var logicalFinalPath = liveHandle.GetSnapshot().FinalPath;
             var source = new DailyPlaybackPlayerSource(
                 streamUrl,
                 string.Empty,
@@ -97,6 +99,17 @@ internal sealed partial class NovaDailyHttpFlvPlaybackController
                 TimeshiftRecordingActiveProvider = () => !liveHandle.GetSnapshot().IsClosed,
                 TimeshiftSeekUrlBuilder = ms => host.BuildSeekUrl(liveHandle.SessionId, ms),
                 TimeshiftLiveUrlBuilder = () => host.BuildLiveUrl(liveHandle.SessionId),
+                ClipOutputDirectory = GenesisRecordingRemuxService.ResolveClipOutputDirectory(logicalFinalPath),
+                ClipExportHandler = (start, end, ct) => ExportClipAsync(
+                    () =>
+                    {
+                        var snap = liveHandle.GetSnapshot();
+                        return snap.CurrentPath ?? snap.FinalPath;
+                    },
+                    logicalFinalPath,
+                    start,
+                    end,
+                    ct),
             };
 
             IDailyPlaybackPlayerLifetime player;
@@ -220,9 +233,10 @@ internal sealed partial class NovaDailyHttpFlvPlaybackController
                 }
             }
 
-            var container = string.Equals(Path.GetExtension(normalizedPath), ".mp4", StringComparison.OrdinalIgnoreCase)
-                ? PlaybackMediaContainer.FragmentedMp4
-                : PlaybackMediaContainer.FlashVideo;
+            var isFlv = !string.Equals(Path.GetExtension(normalizedPath), ".mp4", StringComparison.OrdinalIgnoreCase);
+            var container = isFlv
+                ? PlaybackMediaContainer.FlashVideo
+                : PlaybackMediaContainer.FragmentedMp4;
             var title = string.IsNullOrWhiteSpace(displayTitle)
                 ? Path.GetFileName(normalizedPath)
                 : displayTitle.Trim();
@@ -235,6 +249,10 @@ internal sealed partial class NovaDailyHttpFlvPlaybackController
             {
                 IsLocalRecordedFile = true,
                 TimeshiftRecordingActiveProvider = static () => false,
+                ClipOutputDirectory = isFlv ? GenesisRecordingRemuxService.ResolveClipOutputDirectory(normalizedPath) : null,
+                ClipExportHandler = isFlv
+                    ? (start, end, ct) => ExportClipAsync(() => normalizedPath, normalizedPath, start, end, ct)
+                    : null,
             };
 
             IDailyPlaybackPlayerLifetime player;
@@ -443,5 +461,34 @@ internal sealed partial class NovaDailyHttpFlvPlaybackController
             _timeshiftGate.Release();
             _timeshiftGate.Dispose();
         }
+    }
+
+    private async ValueTask<LibMpvClipExportResult> ExportClipAsync(
+        Func<string?> resolveReadPath,
+        string logicalSourcePath,
+        TimeSpan start,
+        TimeSpan end,
+        CancellationToken cancellationToken)
+    {
+        lock (_stateGate)
+        {
+            if (_disposed)
+            {
+                return new(false, Message: "アプリ終了中のためクリップを書き出せません。");
+            }
+        }
+
+        var result = await _recordingComposition.RemuxService.ExportClipToMp4Async(
+            resolveReadPath,
+            logicalSourcePath,
+            new FlvToMp4TrimRange(start, end),
+            cancellationToken).ConfigureAwait(false);
+
+        return new LibMpvClipExportResult(
+            result.Succeeded,
+            result.DestinationPath,
+            result.Duration,
+            result.OutputBytes,
+            result.Message);
     }
 }

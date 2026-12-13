@@ -40,6 +40,7 @@ internal sealed class GenesisRecordingRemuxService : IAsyncDisposable
 
     private readonly Func<IReadOnlyList<RecordingLiveFileHandle>> _getActiveLiveHandles;
     private readonly Func<string, string, IProgress<FlvToMp4RemuxProgress>?, CancellationToken, Task<FlvToMp4RemuxResult>> _remuxFileAsync;
+    private readonly Func<string, string, FlvToMp4TrimRange?, IProgress<FlvToMp4RemuxProgress>?, CancellationToken, Task<FlvToMp4RemuxResult>> _remuxFileWithTrimAsync;
     private readonly Func<IReadOnlyCollection<string>>? _getProtectedPlaybackPaths;
     private readonly INovaLogger _logger;
     private readonly CancellationTokenSource _shutdown = new();
@@ -54,11 +55,13 @@ internal sealed class GenesisRecordingRemuxService : IAsyncDisposable
         Func<IReadOnlyList<RecordingLiveFileHandle>> getActiveLiveHandles,
         Func<string, string, IProgress<FlvToMp4RemuxProgress>?, CancellationToken, Task<FlvToMp4RemuxResult>>? remuxFileAsync = null,
         Func<IReadOnlyCollection<string>>? getProtectedPlaybackPaths = null,
-        INovaLogger? logger = null)
+        INovaLogger? logger = null,
+        Func<string, string, FlvToMp4TrimRange?, IProgress<FlvToMp4RemuxProgress>?, CancellationToken, Task<FlvToMp4RemuxResult>>? remuxFileWithTrimAsync = null)
     {
         ArgumentNullException.ThrowIfNull(getActiveLiveHandles);
         _getActiveLiveHandles = getActiveLiveHandles;
         _remuxFileAsync = remuxFileAsync ?? FlvToMp4Remuxer.RemuxFileAsync;
+        _remuxFileWithTrimAsync = remuxFileWithTrimAsync ?? FlvToMp4Remuxer.RemuxFileAsync;
         _getProtectedPlaybackPaths = getProtectedPlaybackPaths;
         _logger = logger ?? FileNovaLogger.Default;
     }
@@ -190,14 +193,7 @@ internal sealed class GenesisRecordingRemuxService : IAsyncDisposable
                     SourceDeleted: sourceDeleted);
             }
 
-            var mappedStatus = remuxResult.Status switch
-            {
-                FlvToMp4RemuxStatus.SourceNotFound => GenesisRecordingRemuxStatus.NotFound,
-                FlvToMp4RemuxStatus.UnsupportedCodec => GenesisRecordingRemuxStatus.UnsupportedCodec,
-                FlvToMp4RemuxStatus.InvalidFlv or FlvToMp4RemuxStatus.NoMediaSamples => GenesisRecordingRemuxStatus.InvalidFlv,
-                FlvToMp4RemuxStatus.Cancelled => GenesisRecordingRemuxStatus.Cancelled,
-                _ => GenesisRecordingRemuxStatus.Failed,
-            };
+            var mappedStatus = MapRemuxFailureStatus(remuxResult.Status);
 
             _logger.Log(
                 LogLevel.Warning,
@@ -231,6 +227,157 @@ internal sealed class GenesisRecordingRemuxService : IAsyncDisposable
             }
         }
     }
+
+    internal async ValueTask<GenesisRecordingRemuxResult> ExportClipToMp4Async(
+        Func<string?> resolveReadPath,
+        string logicalSourcePath,
+        FlvToMp4TrimRange trimRange,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(resolveReadPath);
+
+        if (!trimRange.IsValid)
+        {
+            return new(
+                GenesisRecordingRemuxStatus.InvalidTarget,
+                Message: "切り出し区間が不正です。開始時刻より後の終了時刻を指定してください。");
+        }
+
+        if (!GenesisRecordingLibraryKnownRootRegistry.TryNormalize(logicalSourcePath, out var normalizedLogicalPath) ||
+            normalizedLogicalPath is null ||
+            !string.Equals(Path.GetExtension(normalizedLogicalPath), ".flv", StringComparison.OrdinalIgnoreCase))
+        {
+            return new(
+                GenesisRecordingRemuxStatus.InvalidTarget,
+                Message: "無劣化 MP4 クリップ切り出しは .flv 録画のみ対応しています。");
+        }
+
+        var outputDirectory = ResolveClipOutputDirectory(normalizedLogicalPath);
+        if (string.IsNullOrEmpty(outputDirectory))
+        {
+            return new(
+                GenesisRecordingRemuxStatus.InvalidTarget,
+                Message: "クリップの保存先フォルダーを特定できませんでした。");
+        }
+
+        var readPath = resolveReadPath();
+        if (!GenesisRecordingLibraryKnownRootRegistry.TryNormalize(readPath, out var normalizedReadPath) ||
+            normalizedReadPath is null ||
+            !File.Exists(normalizedReadPath))
+        {
+            return new(
+                GenesisRecordingRemuxStatus.NotFound,
+                Message: $"読み取り元の録画ファイルが見つかりません:\n{readPath ?? logicalSourcePath}");
+        }
+
+        try
+        {
+            var attrs = File.GetAttributes(normalizedReadPath);
+            if ((attrs & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0)
+            {
+                return new(
+                    GenesisRecordingRemuxStatus.InvalidTarget,
+                    Message: "フォルダーまたはシンボリックリンクからはクリップを切り出せません。");
+            }
+        }
+        catch (Exception exception) when (IsSafeIoFailure(exception))
+        {
+            return new(
+                GenesisRecordingRemuxStatus.Failed,
+                Message: $"ファイル状態を確認できませんでした:\n{exception.Message}");
+        }
+
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _shutdown.Token);
+        var token = linked.Token;
+
+        lock (_gate)
+        {
+            if (_disposeTask is not null || _shutdown.IsCancellationRequested)
+            {
+                return new(
+                    GenesisRecordingRemuxStatus.Failed,
+                    Message: "アプリ終了中のためクリップ書き出しを開始できません。");
+            }
+        }
+
+        Task<FlvToMp4RemuxResult>? runningTask = null;
+        try
+        {
+            Directory.CreateDirectory(outputDirectory);
+            var destinationPath = ResolveUniqueClipMp4Path(
+                outputDirectory,
+                Path.GetFileName(normalizedLogicalPath),
+                trimRange.Start,
+                trimRange.End);
+
+            runningTask = Task.Run(
+                () => _remuxFileWithTrimAsync(normalizedReadPath, destinationPath, trimRange, null, token),
+                CancellationToken.None);
+
+            lock (_gate)
+            {
+                _activeTasks.Add(runningTask);
+            }
+
+            var remuxResult = await runningTask.ConfigureAwait(false);
+            if (remuxResult.Succeeded)
+            {
+                var finalOutput = remuxResult.OutputPath ?? destinationPath;
+                _logger.Log(
+                    LogLevel.Information,
+                    string.Create(
+                        CultureInfo.InvariantCulture,
+                        $"録画区間を無劣化 MP4 クリップとして書き出しました: {normalizedReadPath} [{trimRange.Start:hh\\:mm\\:ss} - {trimRange.End:hh\\:mm\\:ss}] -> {finalOutput} ({remuxResult.OutputBytes:N0} B)"));
+                return new(
+                    GenesisRecordingRemuxStatus.Succeeded,
+                    DestinationPath: finalOutput,
+                    Duration: remuxResult.Duration,
+                    OutputBytes: remuxResult.OutputBytes,
+                    Message: $"無劣化 MP4 クリップを保存しました: {Path.GetFileName(finalOutput)}");
+            }
+
+            var mappedStatus = MapRemuxFailureStatus(remuxResult.Status);
+            _logger.Log(
+                LogLevel.Warning,
+                $"無劣化 MP4 クリップ書き出しに失敗しました ({mappedStatus}): {normalizedReadPath} - {remuxResult.ErrorMessage}");
+            return new(
+                mappedStatus,
+                Message: remuxResult.ErrorMessage ?? "クリップの書き出しに失敗しました。");
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            return new(
+                GenesisRecordingRemuxStatus.Cancelled,
+                Message: "クリップ書き出しがキャンセルされました。");
+        }
+        catch (Exception exception) when (IsSafeIoFailure(exception))
+        {
+            _logger.Log(LogLevel.Warning, $"クリップ書き出しで入出力エラーが発生しました: {normalizedReadPath}", exception);
+            return new(
+                GenesisRecordingRemuxStatus.Failed,
+                Message: $"クリップ書き出しに失敗しました:\n{exception.Message}");
+        }
+        finally
+        {
+            if (runningTask is not null)
+            {
+                lock (_gate)
+                {
+                    _activeTasks.Remove(runningTask);
+                }
+            }
+        }
+    }
+
+    private static GenesisRecordingRemuxStatus MapRemuxFailureStatus(FlvToMp4RemuxStatus status) => status switch
+    {
+        FlvToMp4RemuxStatus.SourceNotFound => GenesisRecordingRemuxStatus.NotFound,
+        FlvToMp4RemuxStatus.UnsupportedCodec => GenesisRecordingRemuxStatus.UnsupportedCodec,
+        FlvToMp4RemuxStatus.InvalidRange => GenesisRecordingRemuxStatus.InvalidTarget,
+        FlvToMp4RemuxStatus.InvalidFlv or FlvToMp4RemuxStatus.NoMediaSamples => GenesisRecordingRemuxStatus.InvalidFlv,
+        FlvToMp4RemuxStatus.Cancelled => GenesisRecordingRemuxStatus.Cancelled,
+        _ => GenesisRecordingRemuxStatus.Failed,
+    };
 
     /// <summary>
     /// 録画完了後の自動無劣化 MP4 変換をバックグラウンドで開始する。
@@ -461,9 +608,65 @@ internal sealed class GenesisRecordingRemuxService : IAsyncDisposable
         }
     }
 
-    internal static string ResolveUniqueMp4Path(string directory, string sourceFileName)
+    internal static string? ResolveClipOutputDirectory(string? logicalSourcePath)
     {
-        var stem = Path.GetFileNameWithoutExtension(sourceFileName);
+        if (string.IsNullOrWhiteSpace(logicalSourcePath))
+        {
+            return null;
+        }
+
+        var directory = Path.GetDirectoryName(logicalSourcePath);
+        if (string.IsNullOrEmpty(directory))
+        {
+            return null;
+        }
+
+        var folderName = Path.GetFileName(Path.TrimEndingDirectorySeparator(directory));
+        if (string.Equals(folderName, DefaultRecordingFilePathProvider.TimeshiftSubdirectoryName, StringComparison.OrdinalIgnoreCase))
+        {
+            var parent = Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(directory));
+            if (!string.IsNullOrEmpty(parent))
+            {
+                return parent;
+            }
+        }
+
+        return directory;
+    }
+
+    internal static string FormatClipTimestampForFileName(TimeSpan time)
+    {
+        var clamped = time < TimeSpan.Zero ? TimeSpan.Zero : time;
+        var totalSeconds = (long)Math.Floor(clamped.TotalSeconds);
+        var hours = totalSeconds / 3600;
+        var minutes = (totalSeconds % 3600) / 60;
+        var seconds = totalSeconds % 60;
+        return hours > 0
+            ? string.Create(CultureInfo.InvariantCulture, $"{hours}h{minutes:D2}m{seconds:D2}s")
+            : string.Create(CultureInfo.InvariantCulture, $"{minutes:D2}m{seconds:D2}s");
+    }
+
+    internal static string ResolveUniqueClipMp4Path(
+        string directory,
+        string logicalSourceFileName,
+        TimeSpan start,
+        TimeSpan end)
+    {
+        var baseName = Path.GetFileNameWithoutExtension(logicalSourceFileName);
+        if (baseName.EndsWith(".flv", StringComparison.OrdinalIgnoreCase))
+        {
+            baseName = Path.GetFileNameWithoutExtension(baseName);
+        }
+
+        var stem = $"{baseName}_clip_{FormatClipTimestampForFileName(start)}-{FormatClipTimestampForFileName(end)}";
+        return ResolveUniqueStemMp4Path(directory, stem);
+    }
+
+    internal static string ResolveUniqueMp4Path(string directory, string sourceFileName) =>
+        ResolveUniqueStemMp4Path(directory, Path.GetFileNameWithoutExtension(sourceFileName));
+
+    private static string ResolveUniqueStemMp4Path(string directory, string stem)
+    {
         var candidate = Path.Combine(directory, stem + ".mp4");
         if (!File.Exists(candidate))
         {

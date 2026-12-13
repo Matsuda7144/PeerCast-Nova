@@ -125,6 +125,55 @@ internal sealed partial class LibMpvPlaybackWindowHost
             _ = AppendMenuW(menu, MenuFlagSeparator, 0, string.Empty);
             _ = AppendMenuW(menu, MenuFlagString, MenuCmdScreenshot, "スナップショットを保存 (S)");
             _ = AppendMenuW(menu, MenuFlagString, MenuCmdOpenScreenshotFolder, "スナップショットフォルダを開く");
+            if (SupportsClipExport)
+            {
+                double? clipStart;
+                double? clipEnd;
+                bool exporting;
+                lock (_timeshiftSync)
+                {
+                    clipStart = _clipStartSeconds;
+                    clipEnd = _clipEndSeconds;
+                    exporting = _clipExportInProgress;
+                }
+
+                var clipMenu = CreatePopupMenu();
+                if (clipMenu != 0)
+                {
+                    var startLabel = clipStart is { } s
+                        ? $"開始点を現在位置に設定 (I) [現在: {FormatTimeshiftClock(s)}]"
+                        : "開始点を現在位置に設定 (I)";
+                    var endLabel = clipEnd is { } e
+                        ? $"終了点を現在位置に設定 (O) [現在: {FormatTimeshiftClock(e)}]"
+                        : "終了点を現在位置に設定 (O)";
+                    var hasValidRange = clipStart is { } cs && clipEnd is { } ce && ce > cs;
+                    var exportLabel = exporting
+                        ? "クリップ書き出し中…"
+                        : "選択区間を無劣化 MP4 で書き出し (E)";
+
+                    _ = AppendMenuW(clipMenu, MenuFlagString, MenuCmdClipSetStart, startLabel);
+                    _ = AppendMenuW(clipMenu, MenuFlagString, MenuCmdClipSetEnd, endLabel);
+                    _ = AppendMenuW(clipMenu, MenuFlagSeparator, 0, string.Empty);
+                    _ = AppendMenuW(
+                        clipMenu,
+                        MenuFlagString | (hasValidRange && !exporting ? 0 : MenuFlagGrayed),
+                        MenuCmdClipExport,
+                        exportLabel);
+                    _ = AppendMenuW(
+                        clipMenu,
+                        MenuFlagString | (clipStart is not null || clipEnd is not null ? 0 : MenuFlagGrayed),
+                        MenuCmdClipClear,
+                        "選択区間をクリア (X)");
+                    _ = AppendMenuW(clipMenu, MenuFlagSeparator, 0, string.Empty);
+                    _ = AppendMenuW(
+                        clipMenu,
+                        MenuFlagString | (!string.IsNullOrWhiteSpace(_options.ClipOutputDirectory) ? 0 : MenuFlagGrayed),
+                        MenuCmdClipOpenFolder,
+                        "クリップ保存先フォルダを開く");
+                    _ = AppendMenuW(menu, MenuFlagPopup, (nuint)clipMenu, "クリップ切り出し (無劣化 MP4)");
+                }
+            }
+
             _ = AppendMenuW(menu, MenuFlagSeparator, 0, string.Empty);
 
             var adjustMenu = CreatePopupMenu();
@@ -444,6 +493,36 @@ internal sealed partial class LibMpvPlaybackWindowHost
                     break;
                 case MenuCmdOpenScreenshotFolder:
                     OpenScreenshotFolder();
+                    break;
+                case MenuCmdClipSetStart:
+                    if (SupportsClipExport)
+                    {
+                        SetClipStartAtCurrentPosition(window);
+                    }
+                    break;
+                case MenuCmdClipSetEnd:
+                    if (SupportsClipExport)
+                    {
+                        SetClipEndAtCurrentPosition(window);
+                    }
+                    break;
+                case MenuCmdClipExport:
+                    if (SupportsClipExport)
+                    {
+                        RequestClipExport(window);
+                    }
+                    break;
+                case MenuCmdClipClear:
+                    if (SupportsClipExport)
+                    {
+                        ClearClipSelection(window);
+                    }
+                    break;
+                case MenuCmdClipOpenFolder:
+                    if (SupportsClipExport)
+                    {
+                        OpenClipOutputFolder();
+                    }
                     break;
                 case MenuCmdBrightUp:
                     ApplyVideoAdjustment(_videoAdjustment with { Brightness = _videoAdjustment.Brightness + LibMpvVideoAdjustment.Step }, "明るさ");

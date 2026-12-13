@@ -477,6 +477,127 @@ public sealed class FlvToMp4RemuxerTests : IDisposable
         }
     }
 
+    [Fact]
+    public async Task Trims_avc_and_aac_to_requested_range_snapping_to_preceding_keyframe()
+    {
+        var avcC = AvcSpsParserTests.BuildAvcC(AvcSpsParserTests.BuildSpsNal(100, 1280, 720));
+        var k0 = new byte[] { 0x00, 0x00, 0x00, 0x02, 0x65, 0x01 };
+        var p1 = new byte[] { 0x00, 0x00, 0x00, 0x02, 0x41, 0x02 };
+        var k2 = new byte[] { 0x00, 0x00, 0x00, 0x02, 0x65, 0x03 };
+        var p3 = new byte[] { 0x00, 0x00, 0x00, 0x02, 0x41, 0x04 };
+        var k4 = new byte[] { 0x00, 0x00, 0x00, 0x02, 0x65, 0x05 };
+        var a0 = new byte[] { 0x21, 0x00, 0x01 };
+        var a1 = new byte[] { 0x21, 0x00, 0x02 };
+        var a2 = new byte[] { 0x21, 0x00, 0x03 };
+        var a3 = new byte[] { 0x21, 0x00, 0x04 };
+        var a4 = new byte[] { 0x21, 0x00, 0x05 };
+
+        var flv = BuildFlv(true, true, tags =>
+        {
+            tags.Add(BuildVideoSeqHeaderTag(1000, avcC));
+            tags.Add(BuildAudioSeqHeaderTag(1000, AacConfig48kStereo));
+            tags.Add(BuildVideoNaluTag(1000, 0, true, k0));
+            tags.Add(BuildAudioRawTag(1000, a0));
+            tags.Add(BuildVideoNaluTag(2000, 0, false, p1));
+            tags.Add(BuildAudioRawTag(2000, a1));
+            tags.Add(BuildVideoNaluTag(3000, 0, true, k2));
+            tags.Add(BuildAudioRawTag(3000, a2));
+            tags.Add(BuildVideoNaluTag(4500, 0, false, p3));
+            tags.Add(BuildAudioRawTag(4500, a3));
+            tags.Add(BuildVideoNaluTag(7000, 0, true, k4));
+            tags.Add(BuildAudioRawTag(7000, a4));
+        });
+
+        // 相対 2.5s〜5.0s 指定 → 直前のキーフレーム k2 (相対 2.0s) にスナップし、k2, p3 と a2, a3 を抽出
+        var range = new FlvToMp4TrimRange(TimeSpan.FromMilliseconds(2500), TimeSpan.FromMilliseconds(5000));
+        using var output = new MemoryStream();
+        var result = await FlvToMp4Remuxer.RemuxStreamAsync(new MemoryStream(flv), output, range);
+
+        Assert.True(result.Succeeded);
+        Assert.Equal(2, result.VideoSampleCount);
+        Assert.Equal(2, result.AudioSampleCount);
+
+        var mp4 = output.ToArray();
+        var moov = ParseBoxes(mp4, 0, mp4.Length)[1];
+        var traks = ParseBoxes(mp4, moov.PayloadOffset, moov.EndOffset).Where(static b => b.Type == "trak").ToArray();
+        Assert.Equal([k2, p3], ExtractTrackSamples(mp4, FindDescendantBox(mp4, traks[0], "stbl")));
+        Assert.Equal([a2, a3], ExtractTrackSamples(mp4, FindDescendantBox(mp4, traks[1], "stbl")));
+    }
+
+    [Fact]
+    public async Task Trims_enhanced_av1_with_opus_and_audio_only_and_rejects_invalid_or_empty_range()
+    {
+        var av1C = Av1ConfigParserTests.BuildAv1C(Av1ConfigParserTests.BuildSequenceHeaderObu(1280, 720, reducedStillPictureHeader: true));
+        var opusHead = BuildOpusHead(channels: 2, preSkip: 312, inputSampleRate: 48_000, outputGain: 0, mappingFamily: 0);
+        var av1K0 = new byte[] { 0x10, 0x01 };
+        var av1K1 = new byte[] { 0x10, 0x02 };
+        var av1K2 = new byte[] { 0x10, 0x03 };
+        var op0 = new byte[] { 0xFC, 0x01 };
+        var op1 = new byte[] { 0xFC, 0x02 };
+        var op2 = new byte[] { 0xFC, 0x03 };
+
+        var enhancedFlv = BuildFlv(true, true, tags =>
+        {
+            tags.Add(BuildExVideoTag(0, EnhancedVideoFrameType.KeyFrame, EnhancedVideoPacketType.SequenceStart, "av01", av1C));
+            tags.Add(BuildExAudioTag(0, EnhancedAudioPacketType.SequenceStart, "Opus", opusHead));
+            tags.Add(BuildExVideoTag(0, EnhancedVideoFrameType.KeyFrame, EnhancedVideoPacketType.CodedFramesX, "av01", av1K0));
+            tags.Add(BuildExAudioTag(0, EnhancedAudioPacketType.CodedFrames, "Opus", op0));
+            tags.Add(BuildExVideoTag(2000, EnhancedVideoFrameType.KeyFrame, EnhancedVideoPacketType.CodedFramesX, "av01", av1K1));
+            tags.Add(BuildExAudioTag(2000, EnhancedAudioPacketType.CodedFrames, "Opus", op1));
+            tags.Add(BuildExVideoTag(5000, EnhancedVideoFrameType.KeyFrame, EnhancedVideoPacketType.CodedFramesX, "av01", av1K2));
+            tags.Add(BuildExAudioTag(5000, EnhancedAudioPacketType.CodedFrames, "Opus", op2));
+        });
+
+        using (var outEnh = new MemoryStream())
+        {
+            var res = await FlvToMp4Remuxer.RemuxStreamAsync(
+                new MemoryStream(enhancedFlv),
+                outEnh,
+                new FlvToMp4TrimRange(TimeSpan.FromMilliseconds(2000), TimeSpan.FromMilliseconds(4000)));
+            Assert.True(res.Succeeded);
+            Assert.Equal(1, res.VideoSampleCount);
+            Assert.Equal(1, res.AudioSampleCount);
+        }
+
+        // 音声のみ FLV のトリミング
+        var audioOnlyFlv = BuildFlv(true, false, tags =>
+        {
+            tags.Add(BuildAudioSeqHeaderTag(0, AacConfig48kStereo));
+            tags.Add(BuildAudioRawTag(0, [0x21, 0x01]));
+            tags.Add(BuildAudioRawTag(1500, [0x21, 0x02]));
+            tags.Add(BuildAudioRawTag(3500, [0x21, 0x03]));
+        });
+        using (var outAudio = new MemoryStream())
+        {
+            var res = await FlvToMp4Remuxer.RemuxStreamAsync(
+                new MemoryStream(audioOnlyFlv),
+                outAudio,
+                new FlvToMp4TrimRange(TimeSpan.FromMilliseconds(1000), TimeSpan.FromMilliseconds(2000)));
+            Assert.True(res.Succeeded);
+            Assert.Equal(0, res.VideoSampleCount);
+            Assert.Equal(1, res.AudioSampleCount);
+        }
+
+        // 不正区間・範囲外
+        using (var outInvalid = new MemoryStream())
+        {
+            var invalid = await FlvToMp4Remuxer.RemuxStreamAsync(
+                new MemoryStream(enhancedFlv),
+                outInvalid,
+                new FlvToMp4TrimRange(TimeSpan.FromSeconds(3), TimeSpan.FromSeconds(1)));
+            Assert.Equal(FlvToMp4RemuxStatus.InvalidRange, invalid.Status);
+        }
+
+        using (var outEmpty = new MemoryStream())
+        {
+            var empty = await FlvToMp4Remuxer.RemuxStreamAsync(
+                new MemoryStream(audioOnlyFlv),
+                outEmpty,
+                new FlvToMp4TrimRange(TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(20)));
+            Assert.Equal(FlvToMp4RemuxStatus.NoMediaSamples, empty.Status);
+        }
+    }
+
     public void Dispose()
     {
         if (Directory.Exists(_directory))
