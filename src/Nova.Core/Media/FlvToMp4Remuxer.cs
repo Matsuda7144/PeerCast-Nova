@@ -42,7 +42,7 @@ public sealed record FlvToMp4RemuxResult(
 }
 
 /// <summary>
-/// 外部ツール（FFmpeg 等）を使わず、FLV ファイル（H.264/AVC + AAC または MP3）を
+/// 外部ツール（FFmpeg 等）を使わず、FLV ファイル（H.264/AVC・HEVC・AV1・VP9・VVC + AAC・MP3・Opus・FLAC）を
 /// 再エンコードなし（無劣化）で FastStart 対応 MP4（ISO BMFF）へ変換する純 C# リマキサー。
 /// </summary>
 public static partial class FlvToMp4Remuxer
@@ -55,8 +55,9 @@ public static partial class FlvToMp4Remuxer
     private const int PreviousTagSizeLength = 4;
     private const int MaximumFlvHeaderOffset = 64 * 1024;
     private const int MaximumScriptDataBytes = 1024 * 1024;
-    private const int MaximumAvcConfigBytes = 64 * 1024;
+    private const int MaximumCodecConfigBytes = 64 * 1024;
     private const int MaximumAacConfigBytes = 64;
+    private const int EnhancedHeaderProbeBytes = 512;
     private const int CopyBufferSize = 64 * 1024;
     private const uint MediaTimescale = 1_000;
 
@@ -242,11 +243,35 @@ public static partial class FlvToMp4Remuxer
         short MediaRateInteger,
         short MediaRateFraction);
 
+    private enum VideoTrackCodec
+    {
+        Avc = 0,
+        Hevc = 1,
+        Av1 = 2,
+        Vp9 = 3,
+        Vvc = 4,
+    }
+
+    private sealed record VideoTrackSpec(
+        VideoTrackCodec Codec,
+        byte[] ConfigBytes,
+        int Width,
+        int Height);
+
+    private enum AudioTrackCodec
+    {
+        Aac = 0,
+        Mp3 = 1,
+        Opus = 2,
+        Flac = 3,
+    }
+
     private sealed record AudioTrackSpec(
-        bool IsAac,
+        AudioTrackCodec Codec,
         byte[] ConfigBytes,
         int SampleRate,
         int ChannelCount,
+        int SampleSizeBits,
         byte Mp3ObjectTypeIndication);
 
     private sealed class PreparedTrack(
@@ -272,18 +297,14 @@ public static partial class FlvToMp4Remuxer
             bool succeeded,
             FlvToMp4RemuxResult? errorResult,
             List<RawSample> videoSamples,
-            byte[]? avcConfig,
-            int width,
-            int height,
+            VideoTrackSpec? videoSpec,
             List<RawSample> audioSamples,
             AudioTrackSpec? audioSpec)
         {
             Succeeded = succeeded;
             ErrorResult = errorResult;
             VideoSamples = videoSamples;
-            AvcConfig = avcConfig;
-            Width = width;
-            Height = height;
+            VideoSpec = videoSpec;
             AudioSamples = audioSamples;
             AudioSpec = audioSpec;
         }
@@ -291,22 +312,18 @@ public static partial class FlvToMp4Remuxer
         public bool Succeeded { get; }
         public FlvToMp4RemuxResult? ErrorResult { get; }
         public List<RawSample> VideoSamples { get; }
-        public byte[]? AvcConfig { get; }
-        public int Width { get; }
-        public int Height { get; }
+        public VideoTrackSpec? VideoSpec { get; }
         public List<RawSample> AudioSamples { get; }
         public AudioTrackSpec? AudioSpec { get; }
 
         public static ScanOutcome Fail(FlvToMp4RemuxResult error) =>
-            new(false, error, [], null, 0, 0, [], null);
+            new(false, error, [], null, [], null);
 
         public static ScanOutcome Success(
             List<RawSample> videoSamples,
-            byte[]? avcConfig,
-            int width,
-            int height,
+            VideoTrackSpec? videoSpec,
             List<RawSample> audioSamples,
             AudioTrackSpec? audioSpec) =>
-            new(true, null, videoSamples, avcConfig, width, height, audioSamples, audioSpec);
+            new(true, null, videoSamples, videoSpec, audioSamples, audioSpec);
     }
 }

@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- **無劣化 MP4 変換（および録画完了後の自動 MP4 変換）の Enhanced FLV 対応**:
+  - 純 C# FLV → MP4 リマキサー（`FlvToMp4Remuxer`）および解像度パーサー（`HevcSpsParser` / `Av1ConfigParser`）を拡張し、Enhanced RTMP v2 / Enhanced FLV 形式で録画された HEVC（`hvc1`）・AV1（`av01`）・VP9（`vp09`）・VVC（`vvc1`）・Opus（`Opus`）・FLAC（`fLaC`）・Enhanced AVC/AAC/MP3 の無劣化 MP4 リマックスに対応しました（FFmpeg 不要・従来の H.264/AVC + AAC/MP3 互換維持）。
+
 ## [0.6.0] - 2026-12-12
 
 - **自局配信チャンネルの再生・録画時に配信が停止・YP から消失する不具合と、YP サーバー側の一時 TCP 切断時の自動再接続を修正**:

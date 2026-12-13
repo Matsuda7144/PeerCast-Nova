@@ -45,25 +45,33 @@ public static partial class FlvToMp4Remuxer
 
         source.Seek(firstTagOffset, SeekOrigin.Begin);
 
-        byte[]? avcConfig = null;
-        byte[]? aacConfig = null;
-        int aacSampleRate = 0;
-        int aacChannels = 0;
-        int mp3SampleRate = 0;
-        int mp3Channels = 0;
-        bool mp3ObjectTypeIsMpeg2 = false;
+        VideoTrackCodec? selectedVideoCodec = null;
+        byte? selectedVideoTrackId = null;
+        byte[]? videoConfig = null;
+        string? unsupportedVideoCodecName = null;
+
+        AudioTrackCodec? selectedAudioCodec = null;
+        byte? selectedAudioTrackId = null;
+        byte[]? audioConfig = null;
+        var audioSampleRate = 0;
+        var audioChannels = 0;
+        var audioSampleSizeBits = 16;
+        var mp3ObjectTypeIsMpeg2 = false;
+        string? unsupportedAudioCodecName = null;
+
         int? metadataWidth = null;
         int? metadataHeight = null;
-        int? unsupportedVideoCodec = null;
-        bool hasEnhancedFlvVideo = false;
-        int? unsupportedAudioCodec = null;
 
         var videoSamples = new List<RawSample>();
-        var aacSamples = new List<RawSample>();
-        var mp3Samples = new List<RawSample>();
+        var audioSamples = new List<RawSample>();
+        var classicMp3Samples = new List<RawSample>();
+        var classicMp3SampleRate = 0;
+        var classicMp3Channels = 0;
+        var classicMp3ObjectTypeIsMpeg2 = false;
 
         var tagHeader = new byte[TagHeaderLength];
         var smallBuffer = new byte[8];
+        var headerProbeBuffer = new byte[EnhancedHeaderProbeBytes];
         var lastReportedBytes = 0L;
 
         while (source.Position < totalBytes)
@@ -108,96 +116,142 @@ public static partial class FlvToMp4Remuxer
                     }
                 }
             }
-            else if (tagType == VideoTagType)
+            else if (tagType == VideoTagType && dataSize >= 1)
             {
-                if (dataSize >= 1)
+                if (!await ReadExactlyAsync(source, smallBuffer.AsMemory(0, 1), cancellationToken).ConfigureAwait(false))
                 {
-                    if (!await ReadExactlyAsync(source, smallBuffer.AsMemory(0, 1), cancellationToken).ConfigureAwait(false))
+                    break;
+                }
+
+                var firstByte = smallBuffer[0];
+                if ((firstByte & 0x80) != 0)
+                {
+                    var probeLength = Math.Min(dataSize, EnhancedHeaderProbeBytes);
+                    headerProbeBuffer[0] = firstByte;
+                    if (probeLength > 1 &&
+                        !await ReadExactlyAsync(source, headerProbeBuffer.AsMemory(1, probeLength - 1), cancellationToken).ConfigureAwait(false))
                     {
                         break;
                     }
 
-                    var firstByte = smallBuffer[0];
-                    if ((firstByte & 0x80) != 0)
+                    if (!EnhancedFlvHeaderParser.TryParseExVideoHeader(headerProbeBuffer.AsSpan(0, probeLength), out var exVideo))
                     {
-                        hasEnhancedFlvVideo = true;
+                        unsupportedVideoCodecName ??= "Enhanced FLV マルチトラックまたは不正ヘッダ";
                     }
-                    else
+                    else if (exVideo.IsCommand || exVideo.IsMetadata || exVideo.IsSequenceEnd)
                     {
-                        var frameType = (firstByte >> 4) & 0x0F;
-                        var codecId = firstByte & 0x0F;
-                        if (codecId == 7)
+                        // 制御・メタデータ・終了タグはサンプルとしてスキップする。
+                    }
+                    else if (exVideo.IsMultitrack && exVideo.MultitrackType is not EnhancedMultitrackType.OneTrack)
+                    {
+                        unsupportedVideoCodecName ??= "Enhanced FLV マルチトラック";
+                    }
+                    else if (MapVideoFourCc(exVideo.FourCc) is not { } mappedCodec)
+                    {
+                        unsupportedVideoCodecName ??= $"Enhanced FLV ({FormatFourCc(exVideo.FourCc)})";
+                    }
+                    else if (exVideo.IsSequenceHeader)
+                    {
+                        if (exVideo.PacketType != EnhancedVideoPacketType.SequenceStart)
                         {
-                            if (dataSize >= 5)
+                            unsupportedVideoCodecName ??= "Enhanced FLV (MPEG-2 TS SequenceStart)";
+                        }
+                        else if ((selectedVideoCodec is null || (selectedVideoCodec == mappedCodec && videoConfig is null)) &&
+                                 (selectedVideoTrackId is null || selectedVideoTrackId == exVideo.TrackId))
+                        {
+                            var configLength = dataSize - exVideo.PayloadOffset;
+                            if (configLength is > 0 and <= MaximumCodecConfigBytes)
                             {
-                                if (!await ReadExactlyAsync(source, smallBuffer.AsMemory(0, 4), cancellationToken).ConfigureAwait(false))
+                                var candidate = await ReadPayloadSliceAsync(
+                                    source,
+                                    headerProbeBuffer,
+                                    probeLength,
+                                    bodyOffset,
+                                    exVideo.PayloadOffset,
+                                    configLength,
+                                    cancellationToken).ConfigureAwait(false);
+                                if (candidate is null)
                                 {
                                     break;
                                 }
 
-                                var avcPacketType = smallBuffer[0];
-                                var ctsMs = ReadSignedInt24(smallBuffer.AsSpan(1, 3));
-                                var payloadSize = dataSize - 5;
-
-                                if (avcPacketType == 0)
+                                if (TryNormalizeVideoConfig(mappedCodec, candidate, out var normalizedConfig))
                                 {
-                                    if (avcConfig is null && payloadSize is >= 7 and <= MaximumAvcConfigBytes)
-                                    {
-                                        var candidate = new byte[payloadSize];
-                                        if (!await ReadExactlyAsync(source, candidate, cancellationToken).ConfigureAwait(false))
-                                        {
-                                            break;
-                                        }
-
-                                        if (candidate[0] == 1)
-                                        {
-                                            avcConfig = candidate;
-                                        }
-                                    }
-                                }
-                                else if (avcPacketType == 1 && avcConfig is not null && payloadSize > 0)
-                                {
-                                    videoSamples.Add(new RawSample(
-                                        bodyOffset + 5,
-                                        payloadSize,
-                                        rawDtsMs,
-                                        ctsMs,
-                                        frameType == 1));
+                                    selectedVideoCodec = mappedCodec;
+                                    selectedVideoTrackId = exVideo.TrackId;
+                                    videoConfig = normalizedConfig;
                                 }
                             }
                         }
-                        else if (frameType != 5)
+                    }
+                    else if (exVideo.IsMediaFrame &&
+                             videoConfig is not null &&
+                             selectedVideoCodec == mappedCodec &&
+                             selectedVideoTrackId == exVideo.TrackId)
+                    {
+                        var hasCts = exVideo.PacketType == EnhancedVideoPacketType.CodedFrames &&
+                                     EnhancedFlvHeaderParser.VideoFourCcUsesCompositionTimeOffset(exVideo.FourCc);
+                        var ctsMs = 0;
+                        var sampleRelOffset = exVideo.PayloadOffset;
+                        var validFrame = true;
+
+                        if (hasCts)
                         {
-                            unsupportedVideoCodec ??= codecId;
+                            if (dataSize - sampleRelOffset < 3)
+                            {
+                                validFrame = false;
+                            }
+                            else if (sampleRelOffset + 3 <= probeLength)
+                            {
+                                ctsMs = ReadSignedInt24(headerProbeBuffer.AsSpan(sampleRelOffset, 3));
+                                sampleRelOffset += 3;
+                            }
+                            else
+                            {
+                                source.Seek(bodyOffset + sampleRelOffset, SeekOrigin.Begin);
+                                if (!await ReadExactlyAsync(source, smallBuffer.AsMemory(0, 3), cancellationToken).ConfigureAwait(false))
+                                {
+                                    break;
+                                }
+
+                                ctsMs = ReadSignedInt24(smallBuffer.AsSpan(0, 3));
+                                sampleRelOffset += 3;
+                            }
+                        }
+
+                        var payloadSize = dataSize - sampleRelOffset;
+                        if (validFrame && payloadSize > 0)
+                        {
+                            videoSamples.Add(new RawSample(
+                                bodyOffset + sampleRelOffset,
+                                payloadSize,
+                                rawDtsMs,
+                                ctsMs,
+                                exVideo.IsKeyFrame));
                         }
                     }
                 }
-            }
-            else if (tagType == AudioTagType)
-            {
-                if (dataSize >= 1)
+                else
                 {
-                    if (!await ReadExactlyAsync(source, smallBuffer.AsMemory(0, 1), cancellationToken).ConfigureAwait(false))
+                    var frameType = (firstByte >> 4) & 0x0F;
+                    var codecId = firstByte & 0x0F;
+                    if (codecId == 7)
                     {
-                        break;
-                    }
-
-                    var firstByte = smallBuffer[0];
-                    var soundFormat = (firstByte >> 4) & 0x0F;
-                    if (soundFormat == 10)
-                    {
-                        if (dataSize >= 2)
+                        if (dataSize >= 5 &&
+                            (selectedVideoCodec is null || (selectedVideoCodec == VideoTrackCodec.Avc && selectedVideoTrackId is null)))
                         {
-                            if (!await ReadExactlyAsync(source, smallBuffer.AsMemory(0, 1), cancellationToken).ConfigureAwait(false))
+                            if (!await ReadExactlyAsync(source, smallBuffer.AsMemory(0, 4), cancellationToken).ConfigureAwait(false))
                             {
                                 break;
                             }
 
-                            var aacPacketType = smallBuffer[0];
-                            var payloadSize = dataSize - 2;
-                            if (aacPacketType == 0)
+                            var avcPacketType = smallBuffer[0];
+                            var ctsMs = ReadSignedInt24(smallBuffer.AsSpan(1, 3));
+                            var payloadSize = dataSize - 5;
+
+                            if (avcPacketType == 0)
                             {
-                                if (aacConfig is null && payloadSize is >= 2 and <= MaximumAacConfigBytes)
+                                if (videoConfig is null && payloadSize is >= 7 and <= MaximumCodecConfigBytes)
                                 {
                                     var candidate = new byte[payloadSize];
                                     if (!await ReadExactlyAsync(source, candidate, cancellationToken).ConfigureAwait(false))
@@ -205,54 +259,233 @@ public static partial class FlvToMp4Remuxer
                                         break;
                                     }
 
-                                    if (TryParseAacConfig(candidate, out var rate, out var channels))
+                                    if (candidate[0] == 1)
                                     {
-                                        aacConfig = candidate;
-                                        aacSampleRate = rate;
-                                        aacChannels = channels;
+                                        selectedVideoCodec = VideoTrackCodec.Avc;
+                                        selectedVideoTrackId = null;
+                                        videoConfig = candidate;
                                     }
                                 }
                             }
-                            else if (aacPacketType == 1 && aacConfig is not null && payloadSize > 0)
+                            else if (avcPacketType == 1 && videoConfig is not null && payloadSize > 0)
                             {
-                                aacSamples.Add(new RawSample(
-                                    bodyOffset + 2,
+                                videoSamples.Add(new RawSample(
+                                    bodyOffset + 5,
                                     payloadSize,
                                     rawDtsMs,
-                                    0,
-                                    true));
+                                    ctsMs,
+                                    frameType == 1));
                             }
                         }
                     }
-                    else if (soundFormat == 2)
+                    else if (frameType != 5)
                     {
-                        var payloadSize = dataSize - 1;
-                        if (payloadSize > 0)
+                        unsupportedVideoCodecName ??= DescribeFlvVideoCodec(codecId);
+                    }
+                }
+            }
+            else if (tagType == AudioTagType && dataSize >= 1)
+            {
+                if (!await ReadExactlyAsync(source, smallBuffer.AsMemory(0, 1), cancellationToken).ConfigureAwait(false))
+                {
+                    break;
+                }
+
+                var firstByte = smallBuffer[0];
+                var soundFormat = (firstByte >> 4) & 0x0F;
+                if (soundFormat == 9)
+                {
+                    var probeLength = Math.Min(dataSize, EnhancedHeaderProbeBytes);
+                    headerProbeBuffer[0] = firstByte;
+                    if (probeLength > 1 &&
+                        !await ReadExactlyAsync(source, headerProbeBuffer.AsMemory(1, probeLength - 1), cancellationToken).ConfigureAwait(false))
+                    {
+                        break;
+                    }
+
+                    if (!EnhancedFlvHeaderParser.TryParseExAudioHeader(headerProbeBuffer.AsSpan(0, probeLength), out var exAudio))
+                    {
+                        unsupportedAudioCodecName ??= "Enhanced FLV マルチトラックまたは不正ヘッダ";
+                    }
+                    else if (exAudio.IsMultichannelConfig || exAudio.IsSequenceEnd)
+                    {
+                        // マルチチャンネル設定・終了タグはサンプルとしてスキップする。
+                    }
+                    else if (exAudio.IsMultitrack && exAudio.MultitrackType is not EnhancedMultitrackType.OneTrack)
+                    {
+                        unsupportedAudioCodecName ??= "Enhanced FLV マルチトラック";
+                    }
+                    else if (MapAudioFourCc(exAudio.FourCc) is not { } mappedCodec)
+                    {
+                        unsupportedAudioCodecName ??= $"Enhanced FLV ({FormatFourCc(exAudio.FourCc)})";
+                    }
+                    else if (exAudio.IsSequenceHeader)
+                    {
+                        if ((selectedAudioCodec is null || (selectedAudioCodec == mappedCodec && audioConfig is null)) &&
+                            (selectedAudioTrackId is null || selectedAudioTrackId == exAudio.TrackId))
                         {
-                            if (mp3SampleRate == 0 && payloadSize >= 4)
+                            var configLength = dataSize - exAudio.PayloadOffset;
+                            if (configLength is > 0 and <= MaximumCodecConfigBytes)
                             {
-                                if (await ReadExactlyAsync(source, smallBuffer.AsMemory(0, 4), cancellationToken).ConfigureAwait(false))
+                                var candidate = await ReadPayloadSliceAsync(
+                                    source,
+                                    headerProbeBuffer,
+                                    probeLength,
+                                    bodyOffset,
+                                    exAudio.PayloadOffset,
+                                    configLength,
+                                    cancellationToken).ConfigureAwait(false);
+                                if (candidate is null)
                                 {
-                                    TryParseMp3Header(smallBuffer.AsSpan(0, 4), firstByte, out mp3SampleRate, out mp3Channels, out mp3ObjectTypeIsMpeg2);
+                                    break;
+                                }
+
+                                if (TryNormalizeAudioConfig(
+                                    mappedCodec,
+                                    candidate,
+                                    out var normalizedConfig,
+                                    out var parsedRate,
+                                    out var parsedChannels,
+                                    out var parsedBits))
+                                {
+                                    selectedAudioCodec = mappedCodec;
+                                    selectedAudioTrackId = exAudio.TrackId;
+                                    audioConfig = normalizedConfig;
+                                    audioSampleRate = parsedRate;
+                                    audioChannels = parsedChannels;
+                                    audioSampleSizeBits = parsedBits;
                                 }
                             }
-                            else if (mp3SampleRate == 0)
+                        }
+                    }
+                    else if (exAudio.IsMediaFrame)
+                    {
+                        var payloadSize = dataSize - exAudio.PayloadOffset;
+                        if (payloadSize > 0)
+                        {
+                            if (mappedCodec == AudioTrackCodec.Mp3 &&
+                                selectedAudioCodec is null &&
+                                selectedAudioTrackId is null)
                             {
-                                FallbackFlvAudioFormat(firstByte, out mp3SampleRate, out mp3Channels);
+                                selectedAudioCodec = AudioTrackCodec.Mp3;
+                                selectedAudioTrackId = exAudio.TrackId;
+                                audioConfig = [];
+                                audioSampleSizeBits = 16;
                             }
 
-                            mp3Samples.Add(new RawSample(
-                                bodyOffset + 1,
+                            if (selectedAudioCodec == mappedCodec && selectedAudioTrackId == exAudio.TrackId)
+                            {
+                                if (mappedCodec == AudioTrackCodec.Mp3 && audioSampleRate == 0)
+                                {
+                                    if (payloadSize >= 4)
+                                    {
+                                        var mp3Head = await ReadPayloadSliceAsync(
+                                            source,
+                                            headerProbeBuffer,
+                                            probeLength,
+                                            bodyOffset,
+                                            exAudio.PayloadOffset,
+                                            4,
+                                            cancellationToken).ConfigureAwait(false);
+                                        if (mp3Head is not null)
+                                        {
+                                            TryParseMp3Header(mp3Head, firstByte, out audioSampleRate, out audioChannels, out mp3ObjectTypeIsMpeg2);
+                                        }
+                                    }
+
+                                    if (audioSampleRate == 0)
+                                    {
+                                        audioSampleRate = 44_100;
+                                        audioChannels = 2;
+                                    }
+                                }
+
+                                var ready = mappedCodec == AudioTrackCodec.Mp3 ? audioSampleRate > 0 : audioConfig is not null;
+                                if (ready)
+                                {
+                                    audioSamples.Add(new RawSample(
+                                        bodyOffset + exAudio.PayloadOffset,
+                                        payloadSize,
+                                        rawDtsMs,
+                                        0,
+                                        true));
+                                }
+                            }
+                        }
+                    }
+                }
+                else if (soundFormat == 10)
+                {
+                    if (dataSize >= 2 &&
+                        (selectedAudioCodec is null || (selectedAudioCodec == AudioTrackCodec.Aac && selectedAudioTrackId is null)))
+                    {
+                        if (!await ReadExactlyAsync(source, smallBuffer.AsMemory(0, 1), cancellationToken).ConfigureAwait(false))
+                        {
+                            break;
+                        }
+
+                        var aacPacketType = smallBuffer[0];
+                        var payloadSize = dataSize - 2;
+                        if (aacPacketType == 0)
+                        {
+                            if (audioConfig is null && payloadSize is >= 2 and <= MaximumAacConfigBytes)
+                            {
+                                var candidate = new byte[payloadSize];
+                                if (!await ReadExactlyAsync(source, candidate, cancellationToken).ConfigureAwait(false))
+                                {
+                                    break;
+                                }
+
+                                if (TryParseAacConfig(candidate, out var rate, out var channels))
+                                {
+                                    selectedAudioCodec = AudioTrackCodec.Aac;
+                                    selectedAudioTrackId = null;
+                                    audioConfig = candidate;
+                                    audioSampleRate = rate;
+                                    audioChannels = channels;
+                                    audioSampleSizeBits = 16;
+                                }
+                            }
+                        }
+                        else if (aacPacketType == 1 && audioConfig is not null && payloadSize > 0)
+                        {
+                            audioSamples.Add(new RawSample(
+                                bodyOffset + 2,
                                 payloadSize,
                                 rawDtsMs,
                                 0,
                                 true));
                         }
                     }
-                    else
+                }
+                else if (soundFormat == 2)
+                {
+                    var payloadSize = dataSize - 1;
+                    if (payloadSize > 0)
                     {
-                        unsupportedAudioCodec ??= soundFormat;
+                        if (classicMp3SampleRate == 0 && payloadSize >= 4)
+                        {
+                            if (await ReadExactlyAsync(source, smallBuffer.AsMemory(0, 4), cancellationToken).ConfigureAwait(false))
+                            {
+                                TryParseMp3Header(smallBuffer.AsSpan(0, 4), firstByte, out classicMp3SampleRate, out classicMp3Channels, out classicMp3ObjectTypeIsMpeg2);
+                            }
+                        }
+                        else if (classicMp3SampleRate == 0)
+                        {
+                            FallbackFlvAudioFormat(firstByte, out classicMp3SampleRate, out classicMp3Channels);
+                        }
+
+                        classicMp3Samples.Add(new RawSample(
+                            bodyOffset + 1,
+                            payloadSize,
+                            rawDtsMs,
+                            0,
+                            true));
                     }
+                }
+                else
+                {
+                    unsupportedAudioCodecName ??= DescribeFlvAudioCodec(soundFormat);
                 }
             }
 
@@ -269,29 +502,27 @@ public static partial class FlvToMp4Remuxer
             }
         }
 
-        var hasVideo = videoSamples.Count > 0 && avcConfig is not null;
-        var useAac = aacSamples.Count > 0 && aacConfig is not null;
-        var useMp3 = !useAac && mp3Samples.Count > 0 && mp3SampleRate > 0;
-        var hasAudio = useAac || useMp3;
+        var hasVideo = videoSamples.Count > 0 && videoConfig is not null && selectedVideoCodec is not null;
+        var usePrimaryAudio = audioSamples.Count > 0 && selectedAudioCodec is not null &&
+            (selectedAudioCodec == AudioTrackCodec.Mp3 ? audioSampleRate > 0 : audioConfig is not null);
+        var useClassicMp3 = !usePrimaryAudio && selectedAudioCodec is null &&
+            classicMp3Samples.Count > 0 && classicMp3SampleRate > 0;
+        var hasAudio = usePrimaryAudio || useClassicMp3;
 
         if (!hasVideo && !hasAudio)
         {
-            if (hasEnhancedFlvVideo || unsupportedVideoCodec is not null)
+            if (unsupportedVideoCodecName is not null)
             {
-                var name = hasEnhancedFlvVideo
-                    ? "Enhanced FLV (HEVC/AV1 等)"
-                    : DescribeFlvVideoCodec(unsupportedVideoCodec!.Value);
                 return ScanOutcome.Fail(new(
                     FlvToMp4RemuxStatus.UnsupportedCodec,
-                    ErrorMessage: $"非対応の映像コーデック（{name}）のため無劣化 MP4 変換できません。H.264/AVC の FLV のみ対応しています。"));
+                    ErrorMessage: $"非対応の映像コーデック（{unsupportedVideoCodecName}）のため無劣化 MP4 変換できません。H.264/AVC・HEVC・AV1・VP9・VVC の FLV に対応しています。"));
             }
 
-            if (unsupportedAudioCodec is not null)
+            if (unsupportedAudioCodecName is not null)
             {
-                var name = DescribeFlvAudioCodec(unsupportedAudioCodec.Value);
                 return ScanOutcome.Fail(new(
                     FlvToMp4RemuxStatus.UnsupportedCodec,
-                    ErrorMessage: $"非対応の音声コーデック（{name}）のため無劣化 MP4 変換できません。AAC または MP3 の FLV のみ対応しています。"));
+                    ErrorMessage: $"非対応の音声コーデック（{unsupportedAudioCodecName}）のため無劣化 MP4 変換できません。AAC・MP3・Opus・FLAC の FLV に対応しています。"));
             }
 
             return ScanOutcome.Fail(new(
@@ -299,60 +530,227 @@ public static partial class FlvToMp4Remuxer
                 ErrorMessage: "変換可能な映像・音声サンプルが見つかりませんでした。"));
         }
 
-        if (!hasVideo && (hasEnhancedFlvVideo || unsupportedVideoCodec is not null))
+        if (!hasVideo && unsupportedVideoCodecName is not null)
         {
-            var name = hasEnhancedFlvVideo
-                ? "Enhanced FLV (HEVC/AV1 等)"
-                : DescribeFlvVideoCodec(unsupportedVideoCodec!.Value);
             return ScanOutcome.Fail(new(
                 FlvToMp4RemuxStatus.UnsupportedCodec,
-                ErrorMessage: $"非対応の映像コーデック（{name}）が含まれているため無劣化 MP4 変換できません。"));
+                ErrorMessage: $"非対応の映像コーデック（{unsupportedVideoCodecName}）が含まれているため無劣化 MP4 変換できません。"));
         }
 
-        if (!hasAudio && unsupportedAudioCodec is not null)
+        if (!hasAudio && unsupportedAudioCodecName is not null)
         {
-            var name = DescribeFlvAudioCodec(unsupportedAudioCodec.Value);
             return ScanOutcome.Fail(new(
                 FlvToMp4RemuxStatus.UnsupportedCodec,
-                ErrorMessage: $"非対応の音声コーデック（{name}）が含まれているため無劣化 MP4 変換できません。"));
+                ErrorMessage: $"非対応の音声コーデック（{unsupportedAudioCodecName}）が含まれているため無劣化 MP4 変換できません。"));
         }
 
-        var width = 0;
-        var height = 0;
+        VideoTrackSpec? videoSpec = null;
         if (hasVideo)
         {
-            if (!AvcSpsParser.TryParseDimensionsFromAvcC(avcConfig, out width, out height))
-            {
-                if (metadataWidth is > 0 and <= 16_384 && metadataHeight is > 0 and <= 16_384)
-                {
-                    width = metadataWidth.Value;
-                    height = metadataHeight.Value;
-                }
-                else
-                {
-                    width = 1280;
-                    height = 720;
-                }
-            }
+            var (width, height) = ResolveVideoDimensions(
+                selectedVideoCodec!.Value,
+                videoConfig!,
+                metadataWidth,
+                metadataHeight);
+            videoSpec = new VideoTrackSpec(selectedVideoCodec.Value, videoConfig!, width, height);
         }
 
-        var selectedAudioSamples = useAac ? aacSamples : useMp3 ? mp3Samples : [];
-        var audioSpec = hasAudio
-            ? new AudioTrackSpec(
-                IsAac: useAac,
-                ConfigBytes: useAac ? aacConfig! : [],
-                SampleRate: useAac ? aacSampleRate : mp3SampleRate,
-                ChannelCount: useAac ? aacChannels : mp3Channels,
-                Mp3ObjectTypeIndication: mp3ObjectTypeIsMpeg2 ? (byte)0x69 : (byte)0x6B)
-            : null;
+        var selectedAudioSamples = usePrimaryAudio ? audioSamples : useClassicMp3 ? classicMp3Samples : [];
+        AudioTrackSpec? audioSpec = null;
+        if (usePrimaryAudio)
+        {
+            audioSpec = new AudioTrackSpec(
+                Codec: selectedAudioCodec!.Value,
+                ConfigBytes: audioConfig ?? [],
+                SampleRate: audioSampleRate,
+                ChannelCount: audioChannels,
+                SampleSizeBits: audioSampleSizeBits,
+                Mp3ObjectTypeIndication: mp3ObjectTypeIsMpeg2 ? (byte)0x69 : (byte)0x6B);
+        }
+        else if (useClassicMp3)
+        {
+            audioSpec = new AudioTrackSpec(
+                Codec: AudioTrackCodec.Mp3,
+                ConfigBytes: [],
+                SampleRate: classicMp3SampleRate,
+                ChannelCount: classicMp3Channels,
+                SampleSizeBits: 16,
+                Mp3ObjectTypeIndication: classicMp3ObjectTypeIsMpeg2 ? (byte)0x69 : (byte)0x6B);
+        }
 
         return ScanOutcome.Success(
             hasVideo ? videoSamples : [],
-            avcConfig,
-            width,
-            height,
+            videoSpec,
             selectedAudioSamples,
             audioSpec);
+    }
+
+    private static VideoTrackCodec? MapVideoFourCc(uint fourCc) => fourCc switch
+    {
+        EnhancedFlvHeaderParser.FourCcAvc1 => VideoTrackCodec.Avc,
+        EnhancedFlvHeaderParser.FourCcHvc1 => VideoTrackCodec.Hevc,
+        EnhancedFlvHeaderParser.FourCcAv01 => VideoTrackCodec.Av1,
+        EnhancedFlvHeaderParser.FourCcVp09 => VideoTrackCodec.Vp9,
+        EnhancedFlvHeaderParser.FourCcVvc1 => VideoTrackCodec.Vvc,
+        _ => null,
+    };
+
+    private static AudioTrackCodec? MapAudioFourCc(uint fourCc) => fourCc switch
+    {
+        EnhancedFlvHeaderParser.FourCcMp4a => AudioTrackCodec.Aac,
+        EnhancedFlvHeaderParser.FourCcMp3 => AudioTrackCodec.Mp3,
+        EnhancedFlvHeaderParser.FourCcOpus => AudioTrackCodec.Opus,
+        EnhancedFlvHeaderParser.FourCcFlac => AudioTrackCodec.Flac,
+        _ => null,
+    };
+
+    private static bool TryNormalizeVideoConfig(
+        VideoTrackCodec codec,
+        byte[] candidate,
+        out byte[] normalizedConfig)
+    {
+        normalizedConfig = [];
+        switch (codec)
+        {
+            case VideoTrackCodec.Avc:
+                if (candidate.Length >= 7 && candidate[0] == 1)
+                {
+                    normalizedConfig = candidate;
+                    return true;
+                }
+
+                return false;
+
+            case VideoTrackCodec.Hevc:
+                if (candidate.Length >= 23 && candidate[0] == 1)
+                {
+                    normalizedConfig = candidate;
+                    return true;
+                }
+
+                return false;
+
+            case VideoTrackCodec.Av1:
+                if (candidate.Length >= 4 && candidate[0] == 0x81)
+                {
+                    normalizedConfig = candidate;
+                    return true;
+                }
+
+                return false;
+
+            case VideoTrackCodec.Vp9:
+                return TryNormalizeVp9Config(candidate, out normalizedConfig);
+
+            case VideoTrackCodec.Vvc:
+                if (candidate.Length >= 5 && (candidate[0] & 0xF8) == 0xF8)
+                {
+                    normalizedConfig = candidate;
+                    return true;
+                }
+
+                return false;
+
+            default:
+                return false;
+        }
+    }
+
+    private static bool TryNormalizeAudioConfig(
+        AudioTrackCodec codec,
+        byte[] candidate,
+        out byte[] normalizedConfig,
+        out int sampleRate,
+        out int channels,
+        out int bitsPerSample)
+    {
+        normalizedConfig = [];
+        sampleRate = 0;
+        channels = 0;
+        bitsPerSample = 16;
+
+        switch (codec)
+        {
+            case AudioTrackCodec.Aac:
+                if (candidate.Length <= MaximumAacConfigBytes &&
+                    TryParseAacConfig(candidate, out sampleRate, out channels))
+                {
+                    normalizedConfig = candidate;
+                    return true;
+                }
+
+                return false;
+
+            case AudioTrackCodec.Opus:
+                if (TryParseOpusConfig(candidate, out normalizedConfig, out channels))
+                {
+                    sampleRate = 48_000;
+                    bitsPerSample = 16;
+                    return true;
+                }
+
+                return false;
+
+            case AudioTrackCodec.Flac:
+                return TryParseFlacConfig(candidate, out normalizedConfig, out sampleRate, out channels, out bitsPerSample);
+
+            default:
+                return false;
+        }
+    }
+
+    private static (int Width, int Height) ResolveVideoDimensions(
+        VideoTrackCodec codec,
+        byte[] config,
+        int? metadataWidth,
+        int? metadataHeight)
+    {
+        var parsed = codec switch
+        {
+            VideoTrackCodec.Avc => AvcSpsParser.TryParseDimensionsFromAvcC(config, out var w, out var h)
+                ? (Success: true, Width: w, Height: h)
+                : default,
+            VideoTrackCodec.Hevc => HevcSpsParser.TryParseDimensionsFromHvcC(config, out var w, out var h)
+                ? (Success: true, Width: w, Height: h)
+                : default,
+            VideoTrackCodec.Av1 => Av1ConfigParser.TryParseDimensionsFromAv1C(config, out var w, out var h)
+                ? (Success: true, Width: w, Height: h)
+                : default,
+            _ => default,
+        };
+
+        if (parsed.Success)
+        {
+            return (parsed.Width, parsed.Height);
+        }
+
+        if (metadataWidth is > 0 and <= 16_384 && metadataHeight is > 0 and <= 16_384)
+        {
+            return (metadataWidth.Value, metadataHeight.Value);
+        }
+
+        return (1280, 720);
+    }
+
+    private static async ValueTask<byte[]?> ReadPayloadSliceAsync(
+        Stream source,
+        byte[] probeBuffer,
+        int probeLength,
+        long bodyOffset,
+        int relativeOffset,
+        int length,
+        CancellationToken cancellationToken)
+    {
+        if (relativeOffset + length <= probeLength)
+        {
+            return probeBuffer.AsSpan(relativeOffset, length).ToArray();
+        }
+
+        var buffer = new byte[length];
+        source.Seek(bodyOffset + relativeOffset, SeekOrigin.Begin);
+        return await ReadExactlyAsync(source, buffer, cancellationToken).ConfigureAwait(false)
+            ? buffer
+            : null;
     }
 
     private static string DescribeFlvVideoCodec(int codecId) => codecId switch

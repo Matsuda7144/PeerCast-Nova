@@ -318,4 +318,244 @@ public static partial class FlvToMp4Remuxer
 
         return true;
     }
+
+    private static bool TryNormalizeVp9Config(ReadOnlySpan<byte> config, out byte[] vpccRecord)
+    {
+        vpccRecord = [];
+        if (config.Length >= 8)
+        {
+            var initSize = BinaryPrimitives.ReadUInt16BigEndian(config.Slice(6, 2));
+            if (config.Length == 8 + initSize)
+            {
+                vpccRecord = config.ToArray();
+                return true;
+            }
+        }
+
+        if (config.Length >= 12 &&
+            config[0] == 1 &&
+            config[1] == 0 &&
+            config[2] == 0 &&
+            config[3] == 0)
+        {
+            var initSize = BinaryPrimitives.ReadUInt16BigEndian(config.Slice(10, 2));
+            if (config.Length == 12 + initSize)
+            {
+                vpccRecord = config[4..].ToArray();
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool TryParseOpusConfig(
+        ReadOnlySpan<byte> config,
+        out byte[] dOpsPayload,
+        out int channels)
+    {
+        dOpsPayload = [];
+        channels = 0;
+
+        if (config.Length >= 19 && config[..8].SequenceEqual("OpusHead"u8))
+        {
+            if (config[8] != 1)
+            {
+                return false;
+            }
+
+            var outputChannelCount = config[9];
+            if (outputChannelCount == 0)
+            {
+                return false;
+            }
+
+            var preSkip = BinaryPrimitives.ReadUInt16LittleEndian(config.Slice(10, 2));
+            var inputSampleRate = BinaryPrimitives.ReadUInt32LittleEndian(config.Slice(12, 4));
+            var outputGain = BinaryPrimitives.ReadInt16LittleEndian(config.Slice(16, 2));
+            var mappingFamily = config[18];
+
+            if (mappingFamily == 0)
+            {
+                if (config.Length != 19)
+                {
+                    return false;
+                }
+
+                dOpsPayload = new byte[11];
+                dOpsPayload[0] = 0;
+                dOpsPayload[1] = outputChannelCount;
+                BinaryPrimitives.WriteUInt16BigEndian(dOpsPayload.AsSpan(2, 2), preSkip);
+                BinaryPrimitives.WriteUInt32BigEndian(dOpsPayload.AsSpan(4, 4), inputSampleRate);
+                BinaryPrimitives.WriteInt16BigEndian(dOpsPayload.AsSpan(8, 2), outputGain);
+                dOpsPayload[10] = 0;
+                channels = outputChannelCount;
+                return true;
+            }
+
+            if (config.Length != 21 + outputChannelCount)
+            {
+                return false;
+            }
+
+            dOpsPayload = new byte[13 + outputChannelCount];
+            dOpsPayload[0] = 0;
+            dOpsPayload[1] = outputChannelCount;
+            BinaryPrimitives.WriteUInt16BigEndian(dOpsPayload.AsSpan(2, 2), preSkip);
+            BinaryPrimitives.WriteUInt32BigEndian(dOpsPayload.AsSpan(4, 4), inputSampleRate);
+            BinaryPrimitives.WriteInt16BigEndian(dOpsPayload.AsSpan(8, 2), outputGain);
+            dOpsPayload[10] = mappingFamily;
+            dOpsPayload[11] = config[19];
+            dOpsPayload[12] = config[20];
+            config.Slice(21, outputChannelCount).CopyTo(dOpsPayload.AsSpan(13));
+            channels = outputChannelCount;
+            return true;
+        }
+
+        if (config.Length >= 11 && config[0] == 0 && config[1] >= 1)
+        {
+            var outputChannelCount = config[1];
+            var mappingFamily = config[10];
+            var expectedLength = mappingFamily == 0 ? 11 : 13 + outputChannelCount;
+            if (config.Length == expectedLength)
+            {
+                dOpsPayload = config.ToArray();
+                channels = outputChannelCount;
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool TryParseFlacConfig(
+        ReadOnlySpan<byte> config,
+        out byte[] dfLaPayload,
+        out int sampleRate,
+        out int channels,
+        out int bitsPerSample)
+    {
+        dfLaPayload = [];
+        sampleRate = 0;
+        channels = 0;
+        bitsPerSample = 0;
+
+        if (config.Length == 34)
+        {
+            if (!TryParseFlacStreamInfo(config, out sampleRate, out channels, out bitsPerSample))
+            {
+                return false;
+            }
+
+            dfLaPayload = new byte[38];
+            dfLaPayload[0] = 0x80;
+            dfLaPayload[1] = 0x00;
+            dfLaPayload[2] = 0x00;
+            dfLaPayload[3] = 0x22;
+            config.CopyTo(dfLaPayload.AsSpan(4));
+            return true;
+        }
+
+        ReadOnlySpan<byte> blocks;
+        if (config.Length >= 42 && config[..4].SequenceEqual("fLaC"u8))
+        {
+            blocks = config[4..];
+        }
+        else if (config.Length >= 38 &&
+                 (config[0] & 0x7F) == 0 &&
+                 ((config[1] << 16) | (config[2] << 8) | config[3]) == 34)
+        {
+            blocks = config;
+        }
+        else
+        {
+            return false;
+        }
+
+        var offset = 0;
+        var blockIndex = 0;
+        var lastHeaderOffset = -1;
+        while (offset < blocks.Length)
+        {
+            if (blocks.Length - offset < 4)
+            {
+                return false;
+            }
+
+            var blockHeader = blocks[offset];
+            var blockType = blockHeader & 0x7F;
+            var blockLength = (blocks[offset + 1] << 16) | (blocks[offset + 2] << 8) | blocks[offset + 3];
+            if (blockType == 127 || blocks.Length - (offset + 4) < blockLength)
+            {
+                return false;
+            }
+
+            if (blockIndex == 0)
+            {
+                if (blockType != 0 || blockLength != 34)
+                {
+                    return false;
+                }
+
+                if (!TryParseFlacStreamInfo(blocks.Slice(offset + 4, 34), out sampleRate, out channels, out bitsPerSample))
+                {
+                    return false;
+                }
+            }
+
+            lastHeaderOffset = offset;
+            offset += 4 + blockLength;
+            blockIndex++;
+        }
+
+        if (offset != blocks.Length || lastHeaderOffset < 0)
+        {
+            return false;
+        }
+
+        dfLaPayload = blocks.ToArray();
+        dfLaPayload[lastHeaderOffset] |= 0x80;
+        return true;
+    }
+
+    private static bool TryParseFlacStreamInfo(
+        ReadOnlySpan<byte> streamInfo,
+        out int sampleRate,
+        out int channels,
+        out int bitsPerSample)
+    {
+        sampleRate = 0;
+        channels = 0;
+        bitsPerSample = 0;
+        if (streamInfo.Length != 34)
+        {
+            return false;
+        }
+
+        var packed = BinaryPrimitives.ReadUInt32BigEndian(streamInfo.Slice(10, 4));
+        sampleRate = (int)(packed >> 12);
+        channels = (int)(((packed >> 9) & 0x07) + 1);
+        bitsPerSample = (int)(((packed >> 4) & 0x1F) + 1);
+        return sampleRate > 0 && channels is >= 1 and <= 8 && bitsPerSample is >= 4 and <= 32;
+    }
+
+    private static string FormatFourCc(uint fourCc)
+    {
+        Span<char> chars =
+        [
+            (char)((fourCc >> 24) & 0xFF),
+            (char)((fourCc >> 16) & 0xFF),
+            (char)((fourCc >> 8) & 0xFF),
+            (char)(fourCc & 0xFF),
+        ];
+        foreach (var c in chars)
+        {
+            if (c is < ' ' or > '~')
+            {
+                return $"0x{fourCc:X8}";
+            }
+        }
+
+        return new string(chars);
+    }
 }

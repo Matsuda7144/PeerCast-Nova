@@ -4,14 +4,23 @@ namespace PeerCast.Nova.Core.Media;
 
 public static partial class FlvToMp4Remuxer
 {
-    private static byte[] BuildFtypBox()
+    private static byte[] BuildFtypBox(VideoTrackSpec? videoSpec)
     {
+        var codecBrand = videoSpec?.Codec switch
+        {
+            VideoTrackCodec.Hevc => "hvc1",
+            VideoTrackCodec.Av1 => "av01",
+            VideoTrackCodec.Vp9 => "vp09",
+            VideoTrackCodec.Vvc => "vvc1",
+            _ => "avc1",
+        };
+
         var payload = new byte[24];
         WriteFourCc(payload, 0, "isom");
         BinaryPrimitives.WriteUInt32BigEndian(payload.AsSpan(4, 4), 512);
         WriteFourCc(payload, 8, "isom");
         WriteFourCc(payload, 12, "iso2");
-        WriteFourCc(payload, 16, "avc1");
+        WriteFourCc(payload, 16, codecBrand);
         WriteFourCc(payload, 20, "mp41");
         return Box("ftyp", payload);
     }
@@ -37,9 +46,7 @@ public static partial class FlvToMp4Remuxer
         {
             children.Add(BuildVideoTrackBox(
                 videoTrackId.Value,
-                scan.AvcConfig!,
-                scan.Width,
-                scan.Height,
+                scan.VideoSpec!,
                 videoTrack,
                 mdatDataStartOffset,
                 useCo64));
@@ -86,20 +93,18 @@ public static partial class FlvToMp4Remuxer
 
     private static byte[] BuildVideoTrackBox(
         uint trackId,
-        byte[] avcConfig,
-        int width,
-        int height,
+        VideoTrackSpec spec,
         PreparedTrack track,
         ulong mdatDataStartOffset,
         bool useCo64)
     {
         var trackDurationMs = track.StartOffsetMs + track.MediaDurationMs;
-        var tkhd = BuildTkhdBox(trackId, trackDurationMs, isAudio: false, width, height);
+        var tkhd = BuildTkhdBox(trackId, trackDurationMs, isAudio: false, spec.Width, spec.Height);
         var edts = BuildEdtsBoxIfNeeded(track, isVideo: true);
         var mdhd = BuildMdhdBox(track.MediaDurationMs);
         var hdlr = BuildHdlrBox("vide", "VideoHandler\0"u8);
 
-        var stsd = BuildSingleStsdBox(BuildAvc1SampleEntry(avcConfig, width, height));
+        var stsd = BuildSingleStsdBox(BuildVideoSampleEntry(spec));
         var stts = BuildSttsBox(track.Samples);
         var ctts = track.HasNonZeroCts ? BuildCttsBox(track.Samples, track.HasNegativeCts) : null;
         var stss = track.AllSync ? null : BuildStssBox(track.Samples);
@@ -146,7 +151,7 @@ public static partial class FlvToMp4Remuxer
         var mdhd = BuildMdhdBox(track.MediaDurationMs);
         var hdlr = BuildHdlrBox("soun", "SoundHandler\0"u8);
 
-        var stsd = BuildSingleStsdBox(BuildMp4aSampleEntry(spec));
+        var stsd = BuildSingleStsdBox(BuildAudioSampleEntry(spec));
         var stts = BuildSttsBox(track.Samples);
         var stsc = BuildStscBox();
         var stsz = BuildStszBox(track.Samples);
@@ -294,7 +299,21 @@ public static partial class FlvToMp4Remuxer
         return FullBox("stsd", 0, 0, UInt32Bytes(1), sampleEntry);
     }
 
-    private static byte[] BuildAvc1SampleEntry(byte[] avcConfig, int width, int height)
+    private static byte[] BuildVideoSampleEntry(VideoTrackSpec spec)
+    {
+        var visual = BuildVisualSampleEntryHeader(spec.Width, spec.Height);
+        return spec.Codec switch
+        {
+            VideoTrackCodec.Avc => Box("avc1", visual, Box("avcC", spec.ConfigBytes)),
+            VideoTrackCodec.Hevc => Box("hvc1", visual, Box("hvcC", spec.ConfigBytes)),
+            VideoTrackCodec.Av1 => Box("av01", visual, Box("av1C", spec.ConfigBytes)),
+            VideoTrackCodec.Vp9 => Box("vp09", visual, FullBox("vpcC", 1, 0, spec.ConfigBytes)),
+            VideoTrackCodec.Vvc => Box("vvc1", visual, Box("vvcC", spec.ConfigBytes)),
+            _ => throw new NotSupportedException($"未対応の映像コーデックです: {spec.Codec}"),
+        };
+    }
+
+    private static byte[] BuildVisualSampleEntryHeader(int width, int height)
     {
         var visual = new byte[78];
         BinaryPrimitives.WriteUInt16BigEndian(visual.AsSpan(6, 2), 1);
@@ -305,24 +324,58 @@ public static partial class FlvToMp4Remuxer
         BinaryPrimitives.WriteUInt16BigEndian(visual.AsSpan(40, 2), 1);
         BinaryPrimitives.WriteUInt16BigEndian(visual.AsSpan(74, 2), 0x0018);
         BinaryPrimitives.WriteUInt16BigEndian(visual.AsSpan(76, 2), 0xFFFF);
-        return Box("avc1", visual, Box("avcC", avcConfig));
+        return visual;
     }
+
+    private static byte[] BuildAudioSampleEntry(AudioTrackSpec spec) => spec.Codec switch
+    {
+        AudioTrackCodec.Aac or AudioTrackCodec.Mp3 => BuildMp4aSampleEntry(spec),
+        AudioTrackCodec.Opus => BuildOpusSampleEntry(spec),
+        AudioTrackCodec.Flac => BuildFlacSampleEntry(spec),
+        _ => throw new NotSupportedException($"未対応の音声コーデックです: {spec.Codec}"),
+    };
 
     private static byte[] BuildMp4aSampleEntry(AudioTrackSpec spec)
     {
+        var audio = BuildAudioSampleEntryHeader(
+            channelCount: Math.Clamp(spec.ChannelCount, 1, 8),
+            sampleSizeBits: 16,
+            sampleRate: Math.Clamp(spec.SampleRate, 1, ushort.MaxValue));
+        return Box("mp4a", audio, BuildEsdsBox(spec));
+    }
+
+    private static byte[] BuildOpusSampleEntry(AudioTrackSpec spec)
+    {
+        var audio = BuildAudioSampleEntryHeader(
+            channelCount: Math.Clamp(spec.ChannelCount, 1, 255),
+            sampleSizeBits: 16,
+            sampleRate: 48_000);
+        return Box("Opus", audio, Box("dOps", spec.ConfigBytes));
+    }
+
+    private static byte[] BuildFlacSampleEntry(AudioTrackSpec spec)
+    {
+        var audio = BuildAudioSampleEntryHeader(
+            channelCount: Math.Clamp(spec.ChannelCount, 1, 8),
+            sampleSizeBits: Math.Clamp(spec.SampleSizeBits, 8, 32),
+            sampleRate: Math.Clamp(spec.SampleRate, 1, ushort.MaxValue));
+        return Box("fLaC", audio, FullBox("dfLa", 0, 0, spec.ConfigBytes));
+    }
+
+    private static byte[] BuildAudioSampleEntryHeader(int channelCount, int sampleSizeBits, int sampleRate)
+    {
         var audio = new byte[28];
         BinaryPrimitives.WriteUInt16BigEndian(audio.AsSpan(6, 2), 1);
-        BinaryPrimitives.WriteUInt16BigEndian(audio.AsSpan(16, 2), (ushort)Math.Clamp(spec.ChannelCount, 1, 8));
-        BinaryPrimitives.WriteUInt16BigEndian(audio.AsSpan(18, 2), 16);
-        var clampedRate = (uint)Math.Clamp(spec.SampleRate, 1, ushort.MaxValue);
-        BinaryPrimitives.WriteUInt32BigEndian(audio.AsSpan(24, 4), clampedRate << 16);
-        return Box("mp4a", audio, BuildEsdsBox(spec));
+        BinaryPrimitives.WriteUInt16BigEndian(audio.AsSpan(16, 2), (ushort)channelCount);
+        BinaryPrimitives.WriteUInt16BigEndian(audio.AsSpan(18, 2), (ushort)sampleSizeBits);
+        BinaryPrimitives.WriteUInt32BigEndian(audio.AsSpan(24, 4), (uint)sampleRate << 16);
+        return audio;
     }
 
     private static byte[] BuildEsdsBox(AudioTrackSpec spec)
     {
         byte[] decoderConfigPayload;
-        if (spec.IsAac)
+        if (spec.Codec == AudioTrackCodec.Aac)
         {
             var decoderSpecific = BuildDescriptor(0x05, spec.ConfigBytes);
             decoderConfigPayload = new byte[13 + decoderSpecific.Length];
