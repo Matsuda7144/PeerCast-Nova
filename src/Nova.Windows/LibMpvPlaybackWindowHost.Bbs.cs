@@ -31,8 +31,16 @@ internal sealed partial class LibMpvPlaybackWindowHost
         }
 
         var snapshot = _options.BbsSession!.Snapshot;
-        _bbsPopup?.UpdatePosts(snapshot.Posts, snapshot.StatusMessage);
-        _bbsSidePanel?.UpdatePosts(snapshot.Posts, snapshot.StatusMessage);
+        var ngFilter = WindowState.CreateBbsNgFilter();
+        _bbsPopup?.UpdatePosts(snapshot.Posts, ngFilter, snapshot.StatusMessage);
+        _bbsSidePanel?.UpdatePosts(snapshot.Posts, ngFilter, snapshot.StatusMessage);
+        if (snapshot.NextThreadCandidate is { } candidate &&
+            !string.Equals(_notifiedNextThreadKey, candidate.Key, StringComparison.Ordinal))
+        {
+            _notifiedNextThreadKey = candidate.Key;
+            OsdMessageRequested?.Invoke($"次スレ候補を検出: {candidate.Title} ({candidate.PostCount})", 4500);
+        }
+
         if (_bbsThreadBar != 0)
         {
             var displayText = FormatThreadBarDisplayText(snapshot);
@@ -341,6 +349,45 @@ internal sealed partial class LibMpvPlaybackWindowHost
         }
     }
 
+    private void InsertBbsQuote(int postNumber)
+    {
+        if (!HasBbs || _bbsInputEdit == 0 || postNumber <= 0)
+        {
+            return;
+        }
+
+        var next = BbsPostTextAnalyzer.FormatQuoteInsertion(ReadBbsInputText(), postNumber);
+        _ = SetWindowTextW(_bbsInputEdit, next);
+        _ = SetFocus(_bbsInputEdit);
+        _ = SendMessageW(_bbsInputEdit, EditSetSelMessage, (nuint)next.Length, next.Length);
+    }
+
+    private void OpenExternalBbsUrl(string rawUrl)
+    {
+        var safeUrl = NormalizeExternalWebUrl(rawUrl);
+        if (safeUrl is null)
+        {
+            return;
+        }
+
+        try
+        {
+            _ = Process.Start(new ProcessStartInfo(safeUrl) { UseShellExecute = true });
+        }
+        catch
+        {
+        }
+    }
+
+    private void ApplyBbsNgMutation(
+        Func<LibMpvPlaybackWindowState, LibMpvPlaybackWindowState> mutator,
+        string osdMessage)
+    {
+        UpdateSavedWindowState(mutator);
+        SyncBbsControls();
+        OsdMessageRequested?.Invoke(osdMessage, 2000);
+    }
+
     private void ShowBbsThreadMenu(nint window)
     {
         if (!HasBbs || _bbsThreadBar == 0)
@@ -355,17 +402,17 @@ internal sealed partial class LibMpvPlaybackWindowHost
         ShowBbsThreadMenuAt(window, anchor, alignBottom: !sidePanelActive);
     }
 
-    private void ShowBbsThreadMenuAtCursor(nint window)
+    private void ShowBbsThreadMenuAtCursor(nint window, BbsPost? targetPost = null)
     {
         if (!HasBbs || !GetCursorPos(out var cursor))
         {
             return;
         }
 
-        ShowBbsThreadMenuAt(window, cursor, alignBottom: false);
+        ShowBbsThreadMenuAt(window, cursor, alignBottom: false, targetPost);
     }
 
-    private void ShowBbsThreadMenuAt(nint window, WindowPoint anchor, bool alignBottom)
+    private void ShowBbsThreadMenuAt(nint window, WindowPoint anchor, bool alignBottom, BbsPost? targetPost = null)
     {
         if (!HasBbs)
         {
@@ -383,6 +430,68 @@ internal sealed partial class LibMpvPlaybackWindowHost
 
         try
         {
+            var postAnchors = targetPost is not null
+                ? BbsPostTextAnalyzer.ExtractAnchorNumbers(targetPost.Body)
+                : [];
+            var postUrls = targetPost is not null
+                ? BbsPostTextAnalyzer.ExtractWebUrls(targetPost.Body, maxCount: 6)
+                : [];
+            var ngSuggestion = targetPost is not null
+                ? BbsPostTextAnalyzer.ExtractNgWordSuggestion(targetPost.Body)
+                : null;
+            var hasValidTargetId = targetPost is not null &&
+                !string.IsNullOrWhiteSpace(targetPost.Id) &&
+                !string.Equals(targetPost.Id, "???", StringComparison.Ordinal);
+
+            if (targetPost is not null)
+            {
+                _ = AppendMenuW(menu, MenuFlagString, MenuCmdQuotePost, $">>{targetPost.Number} を引用して返信");
+                if (postAnchors.Count > 0)
+                {
+                    var anchorLabel = string.Join(", ", postAnchors.Take(3).Select(static n => $">>{n}"));
+                    _ = AppendMenuW(menu, MenuFlagString, MenuCmdPreviewAnchors, $"アンカー参照を表示 ({anchorLabel})");
+                }
+
+                for (var i = 0; i < postUrls.Count; i++)
+                {
+                    var url = postUrls[i];
+                    var displayUrl = url.Length > 48 ? string.Concat(url.AsSpan(0, 45), "...") : url;
+                    _ = AppendMenuW(
+                        menu,
+                        MenuFlagString,
+                        MenuCmdOpenPostUrlBase + (uint)i,
+                        $"URL を開く: {displayUrl.Replace("&", "&&", StringComparison.Ordinal)}");
+                }
+
+                if (hasValidTargetId)
+                {
+                    _ = AppendMenuW(
+                        menu,
+                        MenuFlagString,
+                        MenuCmdAddNgId,
+                        $"ID:{targetPost.Id.Replace("&", "&&", StringComparison.Ordinal)} を NG に追加");
+                }
+
+                if (!string.IsNullOrWhiteSpace(ngSuggestion))
+                {
+                    _ = AppendMenuW(
+                        menu,
+                        MenuFlagString,
+                        MenuCmdAddNgWordFromPost,
+                        $"「{ngSuggestion.Replace("&", "&&", StringComparison.Ordinal)}」を NG ワードに追加");
+                }
+
+                _ = AppendMenuW(menu, MenuFlagSeparator, 0, string.Empty);
+            }
+
+            if (snapshot.NextThreadCandidate is { } nextThread)
+            {
+                var nextLabel = $"★ 次スレ候補へ移動: {nextThread.Title} ({nextThread.PostCount})"
+                    .Replace("&", "&&", StringComparison.Ordinal);
+                _ = AppendMenuW(menu, MenuFlagString, MenuCmdSelectNextThread, nextLabel);
+                _ = AppendMenuW(menu, MenuFlagSeparator, 0, string.Empty);
+            }
+
             var threads = snapshot.Threads.Take(20).ToArray();
             for (var i = 0; i < threads.Length; i++)
             {
@@ -403,9 +512,71 @@ internal sealed partial class LibMpvPlaybackWindowHost
             }
 
             _ = AppendMenuW(menu, MenuFlagString, MenuCmdRefresh, "掲示板を更新");
+            _ = AppendMenuW(menu, MenuFlagString, MenuCmdRefreshThreads, "スレッド一覧・次スレを再検索");
             _ = AppendMenuW(menu, MenuFlagString | (_bbsUseSage ? MenuFlagChecked : 0), MenuCmdToggleSage, "sage で書き込む");
             _ = AppendMenuW(menu, MenuFlagString | (BbsCommentOverlayEnabled ? MenuFlagChecked : 0), MenuCmdToggleBbsCommentOverlay, "新着コメントを映像上に表示");
             _ = AppendMenuW(menu, MenuFlagString | (BbsSidePanelEnabled ? MenuFlagChecked : 0), MenuCmdToggleBbsSidePanel, "掲示板を横に常に表示 (C)");
+
+            var currentState = WindowState;
+            var ngWords = (currentState.BbsNgWords ?? []).Take(64).ToArray();
+            var ngIds = (currentState.BbsNgIds ?? []).Take(64).ToArray();
+            var inputNgCandidate = BbsNgFilter.NormalizeEntry(ReadBbsInputText());
+            var ngSubMenu = CreatePopupMenu();
+            if (ngSubMenu != 0)
+            {
+                if (inputNgCandidate is not null)
+                {
+                    var shortInput = inputNgCandidate.Length > 24
+                        ? string.Concat(inputNgCandidate.AsSpan(0, 21), "...")
+                        : inputNgCandidate;
+                    _ = AppendMenuW(
+                        ngSubMenu,
+                        MenuFlagString,
+                        MenuCmdAddNgWordFromInput,
+                        $"入力欄「{shortInput.Replace("&", "&&", StringComparison.Ordinal)}」を NG ワードに追加");
+                    if (ngWords.Length > 0 || ngIds.Length > 0)
+                    {
+                        _ = AppendMenuW(ngSubMenu, MenuFlagSeparator, 0, string.Empty);
+                    }
+                }
+
+                for (var i = 0; i < ngWords.Length; i++)
+                {
+                    _ = AppendMenuW(
+                        ngSubMenu,
+                        MenuFlagString,
+                        MenuCmdRemoveNgWordBase + (uint)i,
+                        $"解除 (ワード): {ngWords[i].Replace("&", "&&", StringComparison.Ordinal)}");
+                }
+
+                for (var i = 0; i < ngIds.Length; i++)
+                {
+                    _ = AppendMenuW(
+                        ngSubMenu,
+                        MenuFlagString,
+                        MenuCmdRemoveNgIdBase + (uint)i,
+                        $"解除 (ID): {ngIds[i].Replace("&", "&&", StringComparison.Ordinal)}");
+                }
+
+                if (ngWords.Length > 0 || ngIds.Length > 0)
+                {
+                    _ = AppendMenuW(ngSubMenu, MenuFlagSeparator, 0, string.Empty);
+                    _ = AppendMenuW(ngSubMenu, MenuFlagString, MenuCmdClearAllNg, "すべての NG を解除");
+                }
+                else if (inputNgCandidate is null)
+                {
+                    _ = AppendMenuW(ngSubMenu, MenuFlagString | MenuFlagGrayed, 0, "(登録なし)");
+                }
+
+                var ngMenuLabel = ngWords.Length + ngIds.Length > 0
+                    ? $"NG フィルタ管理 ({ngWords.Length + ngIds.Length})"
+                    : "NG フィルタ管理";
+                if (!AppendMenuW(menu, MenuFlagString | MenuFlagPopup, (nuint)ngSubMenu, ngMenuLabel))
+                {
+                    _ = DestroyMenu(ngSubMenu);
+                }
+            }
+
             _ = AppendMenuW(menu, MenuFlagString, MenuCmdOpenBrowser, "ブラウザで開く");
 
             var trackFlags = TrackPopupReturnCmd | (alignBottom ? TrackPopupBottomAlign : 0u);
@@ -413,6 +584,72 @@ internal sealed partial class LibMpvPlaybackWindowHost
             if (selected == MenuCmdRefresh)
             {
                 BackgroundTaskRunner.Run(() => bbs.RefreshAsync(), "LibMpvPlaybackWindowHost.RefreshBbsMenu");
+            }
+            else if (selected == MenuCmdRefreshThreads)
+            {
+                BackgroundTaskRunner.Run(() => bbs.RefreshThreadsAsync(), "LibMpvPlaybackWindowHost.RefreshBbsThreads");
+            }
+            else if (selected == MenuCmdSelectNextThread && snapshot.NextThreadCandidate is { } nextCandidate)
+            {
+                var nextKey = nextCandidate.Key;
+                _notifiedNextThreadKey = null;
+                BackgroundTaskRunner.Run(() => bbs.SelectThreadAsync(nextKey), "LibMpvPlaybackWindowHost.SelectNextBbsThread");
+            }
+            else if (selected == MenuCmdQuotePost && targetPost is not null)
+            {
+                InsertBbsQuote(targetPost.Number);
+            }
+            else if (selected == MenuCmdPreviewAnchors && targetPost is not null)
+            {
+                if (IsBbsSidePanelActive && _bbsSidePanel is not null)
+                {
+                    _bbsSidePanel.ShowAnchorPreview(targetPost);
+                }
+                else
+                {
+                    ShowBbsPopup();
+                    _bbsPopup?.ShowAnchorPreview(targetPost);
+                }
+            }
+            else if (selected == MenuCmdAddNgId && hasValidTargetId)
+            {
+                var targetId = targetPost!.Id;
+                ApplyBbsNgMutation(s => s.WithAddedBbsNgId(targetId), $"NG ID を追加: {targetId}");
+            }
+            else if (selected == MenuCmdAddNgWordFromPost && !string.IsNullOrWhiteSpace(ngSuggestion))
+            {
+                ApplyBbsNgMutation(s => s.WithAddedBbsNgWord(ngSuggestion), $"NG ワードを追加: {ngSuggestion}");
+            }
+            else if (selected == MenuCmdAddNgWordFromInput && inputNgCandidate is not null)
+            {
+                if (_bbsInputEdit != 0)
+                {
+                    _ = SetWindowTextW(_bbsInputEdit, string.Empty);
+                }
+
+                ApplyBbsNgMutation(s => s.WithAddedBbsNgWord(inputNgCandidate), $"NG ワードを追加: {inputNgCandidate}");
+            }
+            else if (selected == MenuCmdClearAllNg)
+            {
+                ApplyBbsNgMutation(static s => s.WithoutAllBbsNgRules(), "すべての NG 設定を解除しました");
+            }
+            else if (selected >= MenuCmdOpenPostUrlBase &&
+                     selected < MenuCmdOpenPostUrlBase + (uint)postUrls.Count)
+            {
+                var urlIndex = (int)(selected - MenuCmdOpenPostUrlBase);
+                OpenExternalBbsUrl(postUrls[urlIndex]);
+            }
+            else if (selected >= MenuCmdRemoveNgWordBase &&
+                     selected < MenuCmdRemoveNgWordBase + (uint)ngWords.Length)
+            {
+                var word = ngWords[(int)(selected - MenuCmdRemoveNgWordBase)];
+                ApplyBbsNgMutation(s => s.WithoutBbsNgWord(word), $"NG ワードを解除: {word}");
+            }
+            else if (selected >= MenuCmdRemoveNgIdBase &&
+                     selected < MenuCmdRemoveNgIdBase + (uint)ngIds.Length)
+            {
+                var id = ngIds[(int)(selected - MenuCmdRemoveNgIdBase)];
+                ApplyBbsNgMutation(s => s.WithoutBbsNgId(id), $"NG ID を解除: {id}");
             }
             else if (selected == MenuCmdToggleSage)
             {
@@ -429,26 +666,15 @@ internal sealed partial class LibMpvPlaybackWindowHost
             }
             else if (selected == MenuCmdOpenBrowser)
             {
-                var safeUrl = NormalizeExternalWebUrl(snapshot.Target.ThreadUrl ?? snapshot.Target.BoardUrl);
-                if (safeUrl is not null)
-                {
-                    try
-                    {
-                        _ = Process.Start(new ProcessStartInfo(safeUrl) { UseShellExecute = true });
-                    }
-                    catch
-                    {
-                    }
-                }
+                OpenExternalBbsUrl(snapshot.Target.ThreadUrl ?? snapshot.Target.BoardUrl);
             }
-            else if (selected >= MenuCmdThreadBase)
+            else if (selected >= MenuCmdThreadBase &&
+                     selected < MenuCmdThreadBase + (uint)threads.Length)
             {
                 var threadIndex = (int)(selected - MenuCmdThreadBase);
-                if (threadIndex >= 0 && threadIndex < threads.Length)
-                {
-                    var key = threads[threadIndex].Key;
-                    BackgroundTaskRunner.Run(() => bbs.SelectThreadAsync(key), "LibMpvPlaybackWindowHost.SelectBbsThread");
-                }
+                var key = threads[threadIndex].Key;
+                _notifiedNextThreadKey = null;
+                BackgroundTaskRunner.Run(() => bbs.SelectThreadAsync(key), "LibMpvPlaybackWindowHost.SelectBbsThread");
             }
         }
         finally

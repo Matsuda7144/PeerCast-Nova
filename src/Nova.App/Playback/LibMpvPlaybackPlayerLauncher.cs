@@ -13,6 +13,7 @@ internal interface ILibMpvPlaybackWindow : IAsyncDisposable
     bool RestoredChannelVolume => false;
     PlaybackBbsSession? BbsSession => null;
     bool BbsCommentOverlayEnabled => true;
+    BbsNgFilter BbsNgFilter => BbsNgFilter.Empty;
     event Action<LibMpvPlaybackAudioState>? AudioStateChanged;
     event Action<LibMpvLoudnessNormalizationMode>? LoudnessNormalizationChanged { add { } remove { } }
     event Action? ScreenshotRequested { add { } remove { } }
@@ -120,6 +121,21 @@ internal sealed class LibMpvPlaybackPlayerLauncher : IDailyPlaybackPlayerLaunche
 
     internal static bool ShouldShowBbsPostOsd(bool overlayEnabled, int postCount) =>
         overlayEnabled && postCount > 0;
+
+    internal static BbsPost? SelectBbsPostForOsd(
+        bool overlayEnabled,
+        IReadOnlyList<BbsPost> posts,
+        BbsNgFilter? ngFilter)
+    {
+        if (!ShouldShowBbsPostOsd(overlayEnabled, posts.Count))
+        {
+            return null;
+        }
+
+        return ngFilter is { IsEmpty: false }
+            ? ngFilter.FindLatestVisiblePost(posts)
+            : posts[^1];
+    }
 
     internal static bool IsLibraryPath(string path) =>
         Path.IsPathFullyQualified(path) &&
@@ -371,6 +387,7 @@ internal sealed class LibMpvPlaybackPlayerLauncher : IDailyPlaybackPlayerLaunche
         public bool RestoredChannelVolume => _host.RestoredChannelVolume;
         public PlaybackBbsSession? BbsSession => _bbsSession;
         public bool BbsCommentOverlayEnabled => _host.BbsCommentOverlayEnabled;
+        public BbsNgFilter BbsNgFilter => _host.CurrentBbsNgFilter;
         public event Action<LibMpvPlaybackAudioState>? AudioStateChanged;
         public event Action<LibMpvLoudnessNormalizationMode>? LoudnessNormalizationChanged;
         public event Action? ScreenshotRequested;
@@ -615,9 +632,9 @@ internal sealed class LibMpvPlaybackPlayerLauncher : IDailyPlaybackPlayerLaunche
 
             void OnBbsNewPostsReceived(IReadOnlyList<BbsPost> posts)
             {
-                if (ShouldShowBbsPostOsd(window.BbsCommentOverlayEnabled, posts.Count))
+                if (SelectBbsPostForOsd(window.BbsCommentOverlayEnabled, posts, window.BbsNgFilter) is { } post)
                 {
-                    client.ShowOsdText(LibMpvPlaybackClient.FormatLatestPostOsdAss(posts[^1]), 6000);
+                    client.ShowOsdText(LibMpvPlaybackClient.FormatLatestPostOsdAss(post), 6000);
                 }
             }
 

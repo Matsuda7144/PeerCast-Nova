@@ -1,3 +1,5 @@
+using PeerCast.Nova.Playback.Bbs;
+
 namespace PeerCast.Nova.Windows;
 
 internal sealed record LibMpvPlaybackWindowState(
@@ -24,7 +26,9 @@ internal sealed record LibMpvPlaybackWindowState(
     int? MiniPlayerLeft = null,
     int? MiniPlayerTop = null,
     int MiniPlayerWidth = LibMpvPlaybackWindowState.DefaultMiniPlayerWidth,
-    int MiniPlayerHeight = LibMpvPlaybackWindowState.DefaultMiniPlayerHeight)
+    int MiniPlayerHeight = LibMpvPlaybackWindowState.DefaultMiniPlayerHeight,
+    List<string>? BbsNgWords = null,
+    List<string>? BbsNgIds = null)
 {
     public const int MinVideoWidth = 160;
     public const int MinVideoHeight = 90;
@@ -201,6 +205,75 @@ internal sealed record LibMpvPlaybackWindowState(
     public LibMpvPlaybackWindowState WithoutAllChannelVolumes() =>
         ChannelVolumes is null or { Count: 0 } ? this : this with { ChannelVolumes = null };
 
+    public BbsNgFilter CreateBbsNgFilter() => BbsNgFilter.Create(BbsNgWords, BbsNgIds);
+
+    public LibMpvPlaybackWindowState WithAddedBbsNgWord(string? word)
+    {
+        var normalized = BbsNgFilter.NormalizeEntry(word);
+        if (normalized is null)
+        {
+            return this;
+        }
+
+        var next = BbsNgWords is { Count: > 0 } ? new List<string>(BbsNgWords) : [];
+        next.RemoveAll(existing => string.Equals(existing, normalized, StringComparison.OrdinalIgnoreCase));
+        next.Add(normalized);
+        return this with { BbsNgWords = BbsNgFilter.NormalizeList(next, ignoreCase: true) };
+    }
+
+    public LibMpvPlaybackWindowState WithoutBbsNgWord(string? word)
+    {
+        var normalized = BbsNgFilter.NormalizeEntry(word);
+        if (normalized is null || BbsNgWords is null or { Count: 0 })
+        {
+            return this;
+        }
+
+        var next = new List<string>(BbsNgWords);
+        if (next.RemoveAll(existing => string.Equals(existing, normalized, StringComparison.OrdinalIgnoreCase)) == 0)
+        {
+            return this;
+        }
+
+        return this with { BbsNgWords = BbsNgFilter.NormalizeList(next, ignoreCase: true) };
+    }
+
+    public LibMpvPlaybackWindowState WithAddedBbsNgId(string? id)
+    {
+        var normalized = BbsNgFilter.NormalizeEntry(id);
+        if (normalized is null || string.Equals(normalized, "???", StringComparison.Ordinal))
+        {
+            return this;
+        }
+
+        var next = BbsNgIds is { Count: > 0 } ? new List<string>(BbsNgIds) : [];
+        next.RemoveAll(existing => string.Equals(existing, normalized, StringComparison.Ordinal));
+        next.Add(normalized);
+        return this with { BbsNgIds = BbsNgFilter.NormalizeList(next, ignoreCase: false) };
+    }
+
+    public LibMpvPlaybackWindowState WithoutBbsNgId(string? id)
+    {
+        var normalized = BbsNgFilter.NormalizeEntry(id);
+        if (normalized is null || BbsNgIds is null or { Count: 0 })
+        {
+            return this;
+        }
+
+        var next = new List<string>(BbsNgIds);
+        if (next.RemoveAll(existing => string.Equals(existing, normalized, StringComparison.Ordinal)) == 0)
+        {
+            return this;
+        }
+
+        return this with { BbsNgIds = BbsNgFilter.NormalizeList(next, ignoreCase: false) };
+    }
+
+    public LibMpvPlaybackWindowState WithoutAllBbsNgRules() =>
+        BbsNgWords is null or { Count: 0 } && BbsNgIds is null or { Count: 0 }
+            ? this
+            : this with { BbsNgWords = null, BbsNgIds = null };
+
     public LibMpvPlaybackWindowState Normalized() => this with
     {
         VideoWidth = Math.Clamp(VideoWidth, MinVideoWidth, MaxVideoWidth),
@@ -220,6 +293,8 @@ internal sealed record LibMpvPlaybackWindowState(
         BbsSidePanelWidth = Math.Clamp(BbsSidePanelWidth, MinBbsSidePanelWidth, MaxBbsSidePanelWidth),
         MiniPlayerWidth = Math.Clamp(MiniPlayerWidth, MinMiniPlayerWidth, MaxMiniPlayerWidth),
         MiniPlayerHeight = Math.Clamp(MiniPlayerHeight, MinMiniPlayerHeight, MaxMiniPlayerHeight),
+        BbsNgWords = BbsNgFilter.NormalizeList(BbsNgWords, ignoreCase: true),
+        BbsNgIds = BbsNgFilter.NormalizeList(BbsNgIds, ignoreCase: false),
     };
 
     public bool Equals(LibMpvPlaybackWindowState? other)
@@ -257,7 +332,9 @@ internal sealed record LibMpvPlaybackWindowState(
                MiniPlayerLeft == other.MiniPlayerLeft &&
                MiniPlayerTop == other.MiniPlayerTop &&
                MiniPlayerWidth == other.MiniPlayerWidth &&
-               MiniPlayerHeight == other.MiniPlayerHeight;
+               MiniPlayerHeight == other.MiniPlayerHeight &&
+               AreStringListsEqual(BbsNgWords, other.BbsNgWords, StringComparison.OrdinalIgnoreCase) &&
+               AreStringListsEqual(BbsNgIds, other.BbsNgIds, StringComparison.Ordinal);
     }
 
     public override int GetHashCode()
@@ -300,6 +377,22 @@ internal sealed record LibMpvPlaybackWindowState(
             {
                 hash.Add(pair.Key, StringComparer.Ordinal);
                 hash.Add(pair.Value);
+            }
+        }
+
+        if (BbsNgWords is not null)
+        {
+            foreach (var word in BbsNgWords)
+            {
+                hash.Add(word, StringComparer.OrdinalIgnoreCase);
+            }
+        }
+
+        if (BbsNgIds is not null)
+        {
+            foreach (var id in BbsNgIds)
+            {
+                hash.Add(id, StringComparer.Ordinal);
             }
         }
 
@@ -349,6 +442,32 @@ internal sealed record LibMpvPlaybackWindowState(
         {
             if (!right.TryGetValue(key, out var otherValue) ||
                 !string.Equals(value, otherValue, StringComparison.Ordinal))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static bool AreStringListsEqual(
+        List<string>? left,
+        List<string>? right,
+        StringComparison comparison)
+    {
+        if (ReferenceEquals(left, right))
+        {
+            return true;
+        }
+
+        if (left is null || right is null || left.Count != right.Count)
+        {
+            return false;
+        }
+
+        for (var i = 0; i < left.Count; i++)
+        {
+            if (!string.Equals(left[i], right[i], comparison))
             {
                 return false;
             }
