@@ -522,7 +522,9 @@ internal sealed class GenesisChannelDirectContextMenuBridge : IAsyncDisposable
                 GenesisChannelContextMenuNgPresentation.Resolve(
                     _guiNextTabs,
                     row),
-                row.IsInteractive);
+                row.IsInteractive,
+                GenesisChannelFavoriteMenuHelper.CanConfigureFavorite(_guiNextTabs, row),
+                row.WatchHistory is not null);
             ProcessCommand(command, row, owner, actions);
         }
 
@@ -599,7 +601,9 @@ internal sealed class GenesisChannelDirectContextMenuBridge : IAsyncDisposable
                 GenesisChannelContextMenuNgPresentation.Resolve(
                     _guiNextTabs,
                     row),
-                row.IsInteractive);
+                row.IsInteractive,
+                GenesisChannelFavoriteMenuHelper.CanConfigureFavorite(_guiNextTabs, row),
+                row.WatchHistory is not null);
             ProcessCommand(command, row, owner, actions);
         }
 
@@ -764,6 +768,22 @@ internal sealed class GenesisChannelDirectContextMenuBridge : IAsyncDisposable
                 _guiNextTabs is not null)
             {
                 _ = GenesisGuiNextFavoriteToggle.Apply(_guiNextTabs, row);
+            }
+            else if (command == GenesisChannelContextMenuCommand.SetFavoriteGroup &&
+                _guiNextTabs is not null)
+            {
+                GenesisChannelFavoriteMenuHelper.PromptAndSetFavoriteGroup(owner, _guiNextTabs, row);
+            }
+            else if (command == GenesisChannelContextMenuCommand.SetFavoriteNotificationSound &&
+                _guiNextTabs is not null)
+            {
+                GenesisChannelFavoriteMenuHelper.PromptAndSetCustomNotificationSound(owner, _guiNextTabs, row);
+            }
+            else if (command == GenesisChannelContextMenuCommand.RemoveWatchHistory &&
+                _guiNextTabs is not null &&
+                row.WatchHistory is { } watchHistory)
+            {
+                _ = _guiNextTabs.RemoveWatchHistory(watchHistory.StableKey);
             }
             else if (command == GenesisChannelContextMenuCommand.ToggleNg &&
                 _guiNextTabs is not null)

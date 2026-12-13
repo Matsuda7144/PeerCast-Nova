@@ -540,7 +540,9 @@ internal sealed class GenesisChannelContextMenuBridge : IAsyncDisposable
                     resolvedTarget.Row,
                     renderedRow.IsInteractive,
                     ResolveFavoriteText(renderedRow),
-                    actions),
+                    actions,
+                    canConfigureFavorite: GenesisChannelFavoriteMenuHelper.CanConfigureFavorite(_guiNextTabs, renderedRow),
+                    canRemoveWatchHistory: renderedRow.WatchHistory is not null),
                 renderedRow,
                 actions);
         }
@@ -618,6 +620,24 @@ internal sealed class GenesisChannelContextMenuBridge : IAsyncDisposable
                 _guiNextTabs is not null)
             {
                 _ = GenesisGuiNextFavoriteToggle.Apply(_guiNextTabs, row);
+            }
+            else if (command == GenesisChannelContextMenuCommand.SetFavoriteGroup &&
+                _guiNextTabs is not null)
+            {
+                var owner = GetAncestor(_container, GetAncestorRoot);
+                GenesisChannelFavoriteMenuHelper.PromptAndSetFavoriteGroup(owner == 0 ? _container : owner, _guiNextTabs, row);
+            }
+            else if (command == GenesisChannelContextMenuCommand.SetFavoriteNotificationSound &&
+                _guiNextTabs is not null)
+            {
+                var owner = GetAncestor(_container, GetAncestorRoot);
+                GenesisChannelFavoriteMenuHelper.PromptAndSetCustomNotificationSound(owner == 0 ? _container : owner, _guiNextTabs, row);
+            }
+            else if (command == GenesisChannelContextMenuCommand.RemoveWatchHistory &&
+                _guiNextTabs is not null &&
+                row.WatchHistory is { } watchHistory)
+            {
+                _ = _guiNextTabs.RemoveWatchHistory(watchHistory.StableKey);
             }
             else if (command == GenesisChannelContextMenuCommand.Refresh &&
                 _commandLanes.CanStartRefresh &&

@@ -22,6 +22,9 @@ internal enum GenesisChannelContextMenuCommand
     TimeshiftPlayback = 12,
     ToggleNg = 13,
     CreateFilterFromChannel = 14,
+    SetFavoriteGroup = 15,
+    SetFavoriteNotificationSound = 16,
+    RemoveWatchHistory = 17,
 }
 
 internal enum GenesisChannelFilterContextMenuCommand
@@ -112,7 +115,9 @@ internal static class GenesisChannelContextMenuNative
         string? favoriteText,
         GenesisChannelContextTarget? actions = null,
         string? ngText = null,
-        bool canCreateFilter = false)
+        bool canCreateFilter = false,
+        bool canConfigureFavorite = false,
+        bool canRemoveWatchHistory = false)
     {
         if (owner == 0)
         {
@@ -131,7 +136,7 @@ internal static class GenesisChannelContextMenuNative
         GenesisChannelContextMenuDiagnostics.Write(
             "show",
             $"owner=0x{owner:X} canPlay={canPlay} favorite={(!string.IsNullOrWhiteSpace(favoriteText))} x={cursor.X} y={cursor.Y}");
-        return ShowAt(owner, cursor, canPlay, favoriteText, actions, ngText, canCreateFilter);
+        return ShowAt(owner, cursor, canPlay, favoriteText, actions, ngText, canCreateFilter, canConfigureFavorite, canRemoveWatchHistory);
     }
 
     internal static GenesisRecordingFileContextCommand ShowRecordingFile(
@@ -257,7 +262,9 @@ internal static class GenesisChannelContextMenuNative
         string? favoriteText,
         GenesisChannelContextTarget? actions = null,
         string? ngText = null,
-        bool canCreateFilter = false)
+        bool canCreateFilter = false,
+        bool canConfigureFavorite = false,
+        bool canRemoveWatchHistory = false)
     {
         if (owner == 0 || listView == 0 || row < 0)
         {
@@ -269,7 +276,7 @@ internal static class GenesisChannelContextMenuNative
             return FailMenuOpen(owner);
         }
 
-        return ShowAt(owner, anchor, canPlay, favoriteText, actions, ngText, canCreateFilter);
+        return ShowAt(owner, anchor, canPlay, favoriteText, actions, ngText, canCreateFilter, canConfigureFavorite, canRemoveWatchHistory);
     }
 
     internal static GenesisChannelFilterContextMenuCommand ShowChannelFilter(
@@ -584,7 +591,9 @@ internal static class GenesisChannelContextMenuNative
         string? favoriteText,
         GenesisChannelContextTarget? actions,
         string? ngText = null,
-        bool canCreateFilter = false)
+        bool canCreateFilter = false,
+        bool canConfigureFavorite = false,
+        bool canRemoveWatchHistory = false)
     {
         var menu = CreatePopupMenu();
         if (menu == 0)
@@ -642,6 +651,31 @@ internal static class GenesisChannelContextMenuNative
                 GenesisChannelContextMenuDiagnostics.Write(
                     "popup",
                     $"append-favorite-failed error={Marshal.GetLastWin32Error()}");
+                return FailMenuOpen(owner);
+            }
+
+            if (canConfigureFavorite &&
+                (!AppendMenuW(
+                    menu,
+                    MenuFlagString,
+                    (nuint)GenesisChannelContextMenuCommand.SetFavoriteGroup,
+                    "お気に入りグループを設定…") ||
+                 !AppendMenuW(
+                    menu,
+                    MenuFlagString,
+                    (nuint)GenesisChannelContextMenuCommand.SetFavoriteNotificationSound,
+                    "チャンネル別通知音を設定…")))
+            {
+                return FailMenuOpen(owner);
+            }
+
+            if (canRemoveWatchHistory &&
+                !AppendMenuW(
+                    menu,
+                    MenuFlagString,
+                    (nuint)GenesisChannelContextMenuCommand.RemoveWatchHistory,
+                    "視聴履歴から削除"))
+            {
                 return FailMenuOpen(owner);
             }
 

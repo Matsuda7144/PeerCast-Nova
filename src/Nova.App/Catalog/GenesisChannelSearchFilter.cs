@@ -77,6 +77,23 @@ internal static class GenesisChannelSearchFilter
                 .ToArray());
     }
 
+    public static IReadOnlyList<GenesisWatchHistoryEntry> ApplyWatchHistory(
+        IReadOnlyList<GenesisWatchHistoryEntry> entries,
+        string? query)
+    {
+        ArgumentNullException.ThrowIfNull(entries);
+        var terms = ParseTerms(query);
+        if (terms.Length == 0)
+        {
+            return Array.AsReadOnly(entries.ToArray());
+        }
+
+        return Array.AsReadOnly(
+            entries
+                .Where(entry => MatchesAll(entry, terms))
+                .ToArray());
+    }
+
     private static ParsedTerm[] ParseTerms(string? query)
     {
         var rawTerms = (query ?? string.Empty).Split(
@@ -183,11 +200,37 @@ internal static class GenesisChannelSearchFilter
         string term) =>
         favorite.CurrentChannel is { } currentChannel && Matches(currentChannel, term) ||
         Contains(favorite.Favorite.Name, term) ||
+        Contains(favorite.Favorite.Group, term) ||
         Contains(favorite.Favorite.Description, term) ||
         Contains(favorite.Favorite.Type, term) ||
         Contains(favorite.Favorite.LastKnownYellowPage, term) ||
         Contains(favorite.Favorite.LastKnownSource, term) ||
         Contains(favorite.Favorite.ChannelId, term);
+
+    private static bool MatchesAll(
+        GenesisWatchHistoryEntry entry,
+        ParsedTerm[] terms)
+    {
+        foreach (var term in terms)
+        {
+            var matched = Matches(entry, term.Text);
+            if (term.Excluded ? matched : !matched)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static bool Matches(GenesisWatchHistoryEntry entry, string term) =>
+        Contains(entry.ChannelName, term) ||
+        Contains(entry.Genre, term) ||
+        Contains(entry.Description, term) ||
+        Contains(entry.Type, term) ||
+        Contains(entry.YellowPage, term) ||
+        Contains(entry.Source, term) ||
+        Contains(entry.ChannelId, term);
 
     private static bool Matches(
         GenesisNgChannelProjectionEntry ng,

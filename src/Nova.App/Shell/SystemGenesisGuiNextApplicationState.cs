@@ -13,6 +13,7 @@ internal static class SystemGenesisGuiNextApplicationState
     private const string YellowPageConfigurationFileName = "yellow-pages.json";
     private const string PlaybackPreferencesFileName = "playback-preferences.json";
     private const string ConnectionPreferencesFileName = "connection-preferences.json";
+    private const string WatchHistoryFileName = "watch-history.json";
     private const string PublishingBroadcastIdFileName = "publishing-bcid.txt";
 
     public static ValueTask<GenesisGuiNextApplicationState> LoadAsync(
@@ -67,6 +68,8 @@ internal static class SystemGenesisGuiNextApplicationState
                         Path.Combine(applicationDirectory, NgChannelFileName)),
                     new JsonGenesisChannelFilterStore(
                         Path.Combine(applicationDirectory, ChannelFilterFileName)),
+                    watchHistoryStore: new JsonGenesisWatchHistoryStore(
+                        Path.Combine(applicationDirectory, WatchHistoryFileName)),
                     cancellationToken)
                 .ConfigureAwait(false);
         }

@@ -8,11 +8,15 @@ internal readonly record struct GenesisGuiNextPlaybackCommandPresentation(
         GenesisMainViewModel viewModel,
         GenesisGuiNextTab selectedTab,
         GenesisGuiNextNativeTabRow? selectedRow,
-        GenesisGuiNextRecordingPageMode recordingMode = GenesisGuiNextRecordingPageMode.ActiveRecordings)
+        GenesisGuiNextRecordingPageMode recordingMode = GenesisGuiNextRecordingPageMode.ActiveRecordings,
+        GenesisGuiNextPlayingPageMode playingMode = GenesisGuiNextPlayingPageMode.Playing)
     {
         ArgumentNullException.ThrowIfNull(viewModel);
+        var isPlayingLiveList = selectedTab == GenesisGuiNextTab.Playing &&
+            playingMode == GenesisGuiNextPlayingPageMode.Playing;
         var canPlaySelectedChannel =
-            selectedTab is not (GenesisGuiNextTab.Playing or GenesisGuiNextTab.Recording) &&
+            !isPlayingLiveList &&
+            selectedTab != GenesisGuiNextTab.Recording &&
             viewModel.CanPlay &&
             selectedRow?.IsInteractive == true;
         var history = selectedTab == GenesisGuiNextTab.Recording &&
@@ -28,6 +32,7 @@ internal static class GenesisGuiNextPlaybackCommandDispatch
         GenesisMainWindowInteraction interaction,
         GenesisGuiNextTab selectedTab,
         GenesisGuiNextNativeTabRow? selectedRow,
+        GenesisGuiNextPlayingPageMode playingMode = GenesisGuiNextPlayingPageMode.Playing,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(viewModel);
@@ -35,7 +40,8 @@ internal static class GenesisGuiNextPlaybackCommandDispatch
         var presentation = GenesisGuiNextPlaybackCommandPresentation.Resolve(
             viewModel,
             selectedTab,
-            selectedRow);
+            selectedRow,
+            playingMode: playingMode);
         if (!presentation.IsPlayEnabled ||
             selectedRow?.InteractiveChannel is not { } channel)
         {

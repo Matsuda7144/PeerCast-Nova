@@ -61,6 +61,17 @@ public sealed partial class GenesisMainViewModel
         {
             var outcome = await _controller.PlayAsync(request, cancellationToken)
                 .ConfigureAwait(false);
+            if (outcome.Result == PlaybackSessionCommandResult.Completed ||
+                outcome.Snapshot.State == PlaybackSessionState.Playing)
+            {
+                try
+                {
+                    PlaybackSucceededRecorder?.Invoke(request);
+                }
+                catch
+                {
+                }
+            }
             if (preservePlaying)
             {
                 if (outcome.Result == PlaybackSessionCommandResult.Faulted)

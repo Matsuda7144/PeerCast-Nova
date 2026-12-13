@@ -11,7 +11,8 @@ internal sealed partial class GenesisGuiNextAppShellBridge
             GenesisGuiNextChannelCardLayout.Applies(_tabs.SelectedTab);
         private nint[] CardTexts => [_detailsTitle, _detailsDescription, _detailsMetadata, _detailsIdentity];
         private nint[] CardButtons => [_detailsRecordButton, _detailsStopRecordingButton, _detailsTimeshiftButton, _detailsCopyButton,
-            _playButton, _stopButton, _relayStart, _relayStop];
+            _playButton, _stopButton, _relayStart, _relayStop,
+            _playingActiveModeButton, _playingHistoryModeButton, _clearWatchHistoryButton, _favoriteGroupFilterButton];
         private nint[] VisualSubclassControls => [.. VisualButtons, .. CardTexts, .. CardButtons, .. _relayTree.VisualControls, .. TopVisualControls, .. RecordingVisualControls, .. _publishing.VisualControls, .. _settings.VisualControls, _listView, GetParent(_listView), _owner];
 
         private void PlaceChannelCard()
@@ -39,6 +40,16 @@ internal sealed partial class GenesisGuiNextAppShellBridge
             Place(_detailsTimeshiftButton, layout.TimeshiftButton);
             Place(_relayStop, layout.RelayStopButton);
             Place(_relayStatus, layout.RelayStatus);
+
+            var rightLeft = layout.DividerLeft + 12;
+            var rightWidth = Math.Max(120, layout.Metadata.Right - rightLeft);
+            var playingButtonWidth = Math.Max(60, (rightWidth - 8) / 3);
+            var playingButtonTop = layout.RecordButton.Top;
+            var playingButtonHeight = layout.RecordButton.Height;
+            _ = PresentBounds(_playingActiveModeButton, rightLeft, playingButtonTop, playingButtonWidth, playingButtonHeight, true);
+            _ = PresentBounds(_playingHistoryModeButton, rightLeft + playingButtonWidth + 4, playingButtonTop, playingButtonWidth, playingButtonHeight, true);
+            _ = PresentBounds(_clearWatchHistoryButton, rightLeft + (playingButtonWidth + 4) * 2, playingButtonTop, Math.Max(60, rightWidth - (playingButtonWidth + 4) * 2), playingButtonHeight, true);
+            _ = PresentBounds(_favoriteGroupFilterButton, rightLeft, playingButtonTop, Math.Min(200, rightWidth), playingButtonHeight, true);
         }
 
         private bool PaintChannelCard(nint pane, nint dc)

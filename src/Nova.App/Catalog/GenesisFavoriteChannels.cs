@@ -22,7 +22,52 @@ internal sealed record GenesisFavoriteChannel(
     string? Type,
     string? ChannelId)
 {
+    internal const int MaximumGroupCharacters = 40;
+    internal const int MaximumCustomSoundPathCharacters = 1024;
+
     public string? LastKnownYellowPage { get; init; }
+    public string? Group { get; init; }
+    public string? CustomNotificationSoundPath { get; init; }
+
+    internal static string? NormalizeGroup(string? group)
+    {
+        if (string.IsNullOrWhiteSpace(group))
+        {
+            return null;
+        }
+
+        var trimmed = group.Trim();
+        foreach (var ch in trimmed)
+        {
+            if (char.IsControl(ch))
+            {
+                return null;
+            }
+        }
+
+        return trimmed.Length > MaximumGroupCharacters
+            ? trimmed[..MaximumGroupCharacters].TrimEnd()
+            : trimmed;
+    }
+
+    internal static string? NormalizeCustomNotificationSoundPath(string? soundPath)
+    {
+        var normalized = GenesisNotificationSoundPath.Normalize(soundPath);
+        if (normalized is null || normalized.Length > MaximumCustomSoundPathCharacters)
+        {
+            return null;
+        }
+
+        foreach (var ch in normalized)
+        {
+            if (char.IsControl(ch))
+            {
+                return null;
+            }
+        }
+
+        return normalized;
+    }
 
     public bool Matches(GenesisChannelItem channel)
     {
@@ -159,19 +204,24 @@ internal sealed class GenesisFavoriteChannelCollection
                 return GenesisFavoriteChannelMutationResult.Added;
             }
 
-            if (Equals(_favorites[index], favorite))
+            var preserved = favorite with
+            {
+                Group = _favorites[index].Group,
+                CustomNotificationSoundPath = _favorites[index].CustomNotificationSoundPath,
+            };
+            if (Equals(_favorites[index], preserved))
             {
                 return GenesisFavoriteChannelMutationResult.Unchanged;
             }
 
             var updated = new List<GenesisFavoriteChannel>(_favorites);
-            updated[index] = favorite;
+            updated[index] = preserved;
             if (!TryPersistExplicitMutation(updated))
             {
                 return GenesisFavoriteChannelMutationResult.Unchanged;
             }
 
-            _favorites[index] = favorite;
+            _favorites[index] = preserved;
             return GenesisFavoriteChannelMutationResult.Updated;
         }
     }
@@ -231,6 +281,110 @@ internal sealed class GenesisFavoriteChannelCollection
         }
     }
 
+    public GenesisFavoriteChannel? Find(GenesisChannelItem channel)
+    {
+        ArgumentNullException.ThrowIfNull(channel);
+        lock (_sync)
+        {
+            var index = FindMatchIndex(channel);
+            return index >= 0 ? _favorites[index] : null;
+        }
+    }
+
+    public GenesisFavoriteChannel? Find(string stableKey)
+    {
+        ArgumentNullException.ThrowIfNull(stableKey);
+        lock (_sync)
+        {
+            var index = FindIndex(stableKey);
+            return index >= 0 ? _favorites[index] : null;
+        }
+    }
+
+    public IReadOnlyList<string> GetDistinctGroups()
+    {
+        lock (_sync)
+        {
+            if (_favorites.Count == 0)
+            {
+                return [];
+            }
+
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var groups = new List<string>();
+            for (var i = 0; i < _favorites.Count; i++)
+            {
+                var group = GenesisFavoriteChannel.NormalizeGroup(_favorites[i].Group);
+                if (group is not null && seen.Add(group))
+                {
+                    groups.Add(group);
+                }
+            }
+
+            groups.Sort(StringComparer.OrdinalIgnoreCase);
+            return groups;
+        }
+    }
+
+    public bool SetGroup(GenesisChannelItem channel, string? group)
+    {
+        ArgumentNullException.ThrowIfNull(channel);
+        return MutateAtMatch(() => FindMatchIndex(channel), fav =>
+            fav with { Group = GenesisFavoriteChannel.NormalizeGroup(group) });
+    }
+
+    public bool SetGroup(string stableKey, string? group)
+    {
+        ArgumentNullException.ThrowIfNull(stableKey);
+        return MutateAtMatch(() => FindIndex(stableKey), fav =>
+            fav with { Group = GenesisFavoriteChannel.NormalizeGroup(group) });
+    }
+
+    public bool SetCustomNotificationSound(GenesisChannelItem channel, string? soundPath)
+    {
+        ArgumentNullException.ThrowIfNull(channel);
+        return MutateAtMatch(() => FindMatchIndex(channel), fav =>
+            fav with { CustomNotificationSoundPath = GenesisFavoriteChannel.NormalizeCustomNotificationSoundPath(soundPath) });
+    }
+
+    public bool SetCustomNotificationSound(string stableKey, string? soundPath)
+    {
+        ArgumentNullException.ThrowIfNull(stableKey);
+        return MutateAtMatch(() => FindIndex(stableKey), fav =>
+            fav with { CustomNotificationSoundPath = GenesisFavoriteChannel.NormalizeCustomNotificationSoundPath(soundPath) });
+    }
+
+    private bool MutateAtMatch(
+        Func<int> resolveIndex,
+        Func<GenesisFavoriteChannel, GenesisFavoriteChannel> transform)
+    {
+        lock (_sync)
+        {
+            var index = resolveIndex();
+            if (index < 0)
+            {
+                return false;
+            }
+
+            var current = _favorites[index];
+            var nextEntry = transform(current);
+            if (Equals(current, nextEntry))
+            {
+                return true;
+            }
+
+            var nextList = new List<GenesisFavoriteChannel>(_favorites);
+            nextList[index] = nextEntry;
+            if (!TryPersistExplicitMutation(nextList))
+            {
+                return false;
+            }
+
+            _favorites[index] = nextEntry;
+            return true;
+        }
+    }
+
     public bool RefreshKnownMetadata(IEnumerable<GenesisChannelItem> currentChannels)
     {
         ArgumentNullException.ThrowIfNull(currentChannels);
@@ -265,7 +419,11 @@ internal sealed class GenesisFavoriteChannelCollection
                     continue;
                 }
 
-                var refreshed = GenesisFavoriteChannel.FromChannel(channel);
+                var refreshed = GenesisFavoriteChannel.FromChannel(channel) with
+                {
+                    Group = current.Group,
+                    CustomNotificationSoundPath = current.CustomNotificationSoundPath,
+                };
                 if (Equals(current, refreshed))
                 {
                     continue;

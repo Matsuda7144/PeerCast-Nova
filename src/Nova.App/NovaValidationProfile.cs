@@ -101,7 +101,7 @@ internal sealed class NovaValidationProfile : IAsyncDisposable
                 announceOwner: null,
                 new JsonGenesisNgChannelStore(paths.NgChannels, paths.CheckAll),
                 new JsonGenesisChannelFilterStore(paths.ChannelFilters, paths.CheckAll),
-                token)
+                cancellationToken: token)
                 .ConfigureAwait(false);
             if (state.LoadFailures != GenesisGuiNextApplicationStateLoadFailure.None)
                 throw new IOException("Validation preferences or Rules are unavailable.");
