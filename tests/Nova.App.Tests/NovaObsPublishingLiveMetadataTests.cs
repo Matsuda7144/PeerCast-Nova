@@ -1,6 +1,7 @@
 using PeerCast.Nova.Core.Channels;
 using PeerCast.Nova.Network.Pcp;
 using PeerCast.Nova.Network.Publishing;
+using PeerCast.Nova.Windows;
 
 namespace PeerCast.Nova.App.Tests;
 
@@ -28,6 +29,8 @@ public sealed class NovaObsPublishingLiveMetadataTests
             "https://example.invalid/before",
             "1500"));
         Assert.True(beforeStartSave.Saved);
+        Assert.False(beforeStartSave.LiveApplied);
+        Assert.Contains("次の配信開始から適用されます", beforeStartSave.Message);
         Assert.Empty(initialRuntime.UpdatedMetadata);
         Assert.Empty(activeRuntime.UpdatedMetadata);
 
@@ -43,6 +46,8 @@ public sealed class NovaObsPublishingLiveMetadataTests
             "https://example.invalid/after",
             "2000"));
         Assert.True(liveSave.Saved);
+        Assert.True(liveSave.LiveApplied);
+        Assert.Contains("配信中のチャンネル情報へ即時反映しました", liveSave.Message);
 
         await Until(() => activeRuntime.UpdatedMetadata.Count == 1);
         var updated = Assert.Single(activeRuntime.UpdatedMetadata);
@@ -52,7 +57,68 @@ public sealed class NovaObsPublishingLiveMetadataTests
         Assert.Equal("放送中に変更したコメント", updated.Comment);
         Assert.Equal("https://example.invalid/after", updated.ContactUrl);
 
+        // 配信中に詳細設定（LAN等）も変更して保存した場合、基本設定即時反映＋詳細設定次回適用の案内となる
+        var mixedSave = await controller.SaveAsync(new PublishingSettingsInput(
+            "更新後チャンネル2",
+            "Music",
+            "ライブ更新した詳細2",
+            "コメント2",
+            "https://example.invalid/after2",
+            "2200")
+        {
+            LanEnabled = true,
+            LanInterfaceId = "saved-nic",
+            LanAddress = "192.168.1.20",
+            LanPort = "7144",
+        });
+        Assert.True(mixedSave.Saved);
+        Assert.True(mixedSave.LiveApplied);
+        Assert.Contains("基本設定は配信中へ即時反映し", mixedSave.Message);
+        Assert.Contains("次回の配信開始から適用されます", mixedSave.Message);
+
         await composition.RequestInterruptAsync();
+    }
+
+    [Fact]
+    public async Task BasicEditor_and_page_summary_show_live_update_guidance_when_publishing()
+    {
+        var store = new InMemoryPublishingPreferencesStore();
+        await using var settings = new PublishingSettingsController(store);
+        await settings.LoadAsync();
+
+        var isLive = true;
+        using var editor = new GenesisPublishingBasicEditor(settings, () => isLive);
+        Assert.True(editor.Begin());
+        Assert.Contains("保存して反映", editor.Result.Message);
+
+        Assert.True(editor.ApplyPreset(new PublishingPreset(
+            "テスト",
+            "枠名",
+            "ゲーム",
+            "詳細",
+            "コメント",
+            "",
+            2000,
+            false,
+            "",
+            "")));
+        Assert.Contains("保存して反映", editor.Result.Message);
+
+        var liveStatus = new NovaObsPublishingReadOnlySnapshot(
+            NovaObsPublishingAvailability.Observed,
+            Guid.NewGuid(),
+            Guid.NewGuid(),
+            "配信中",
+            "",
+            NovaObsPublishingTone.Active,
+            null,
+            null,
+            null)
+        {
+            LifecycleState = NovaObsPublishingLifecycleState.Running,
+        };
+        var summary = GenesisGuiNextPublishingPageSummary.Create(settings.Saved, settings.Saved, false, liveStatus, "", "");
+        Assert.Contains("基本設定は保存すると配信中へ即時反映されます", summary.Options);
     }
 
     [Fact]

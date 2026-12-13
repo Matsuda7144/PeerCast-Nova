@@ -39,7 +39,8 @@ public sealed partial class PcpDownstreamRelayServer
             session = PcpDownstreamChildSession.CreateRouted(connection, reader, request, _fanout, _localSessionId,
                 _childOptions, packetWriter: PacketWriterFactory?.Invoke(connection),
                 admission: _admission, childAdmission: _childAdmission, peers: Peers,
-                wanIngress: ingress, initialMetadata: ResolveInitialMetadata(), traffic: TrafficScope);
+                wanIngress: ingress, initialMetadata: ResolveInitialMetadata(), traffic: TrafficScope,
+                liveMetadata: _liveMetadata);
             lock (_gate) entry.Session = session;
             result = await session.RunAsync(lifetime.Token).ConfigureAwait(false);
             return result;

@@ -73,6 +73,7 @@ public sealed partial class ObsPublishChannelHost : IAsyncDisposable
     private bool _registered;
     private ObsPublishChannelResult? _result;
     private ChannelMetadataSnapshot _currentMetadata = new();
+    private readonly PcpLiveMetadataState _liveMetadata;
     private string? _httpStreamUrl;
     private readonly object _statusGate = new();
     private ObsPublishStatusSnapshot? _lastPublishingStatus;
@@ -136,6 +137,7 @@ public sealed partial class ObsPublishChannelHost : IAsyncDisposable
         _currentMetadata = InitialMetadata;
         ChannelId = channelId ?? new ChannelId(Guid.NewGuid());
         SessionId = new ChannelSessionId(Guid.NewGuid());
+        _liveMetadata = new PcpLiveMetadataState(PcpInitialChannelMetadata.TryEncode(ChannelId.Value, InitialMetadata));
         _tracker = new ChannelStatusTracker(ChannelId, SessionId);
         _registry = recordingRegistry ?? new RecordingStreamSourceLeaseRegistry(1);
         _http = httpHost ?? new PcpHttpFlvPlaybackHost(_options.Http);
@@ -149,11 +151,16 @@ public sealed partial class ObsPublishChannelHost : IAsyncDisposable
         var wanControl = _options.Wan.Enabled ? wanIngressForTests ?? new PcpWanIngressOptions() : null;
         _relay = new PcpDownstreamRelayServer(
             bindForTests?.Invoke(endpoint) ?? endpoint, _fanout, ChannelId, SessionId.Value,
-            initialMetadata: null, admission: _options.Lan.Enabled || _options.Wan.Enabled || _useLoopbackAdmission ? new LanAdmission(this) : null,
+            transportOptions: null,
+            childOptions: null,
+            portMapping: null,
+            admission: _options.Lan.Enabled || _options.Wan.Enabled || _useLoopbackAdmission ? new LanAdmission(this) : null,
+            initialMetadata: null,
             acceptRemoteAddress: _options.Wan.Enabled ? address => CanAcceptWan && wanControl!.SourceAllowed(address)
                 : _options.Lan.Enabled ? address => Volatile.Read(ref _lanBinding)?.Accepts(address) == true : null,
             wanOptions: wanControl,
-            initialMetadataProvider: () => PcpInitialChannelMetadata.Encode(ChannelId.Value, CurrentMetadata));
+            initialMetadataProvider: () => PcpInitialChannelMetadata.Encode(ChannelId.Value, CurrentMetadata),
+            liveMetadata: _liveMetadata);
         _ingest = new ObsRtmpIngestHost(ChannelId, SessionId, new PublishConsumer(this), _options.Ingest);
     }
 
@@ -319,6 +326,8 @@ public sealed partial class ObsPublishChannelHost : IAsyncDisposable
 
             Volatile.Write(ref _currentMetadata, metadata);
         }
+
+        _liveMetadata.Update(PcpInitialChannelMetadata.TryEncode(ChannelId.Value, metadata));
 
         if (_tracker.Snapshot.State is ChannelSessionState.Negotiating or ChannelSessionState.Receiving or ChannelSessionState.Reconnecting)
         {

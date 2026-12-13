@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+- **配信中のチャンネル情報リアルタイム更新を強化**:
+  - 配信中にチャンネル名・ジャンル・概要・コメント・コンタクト URL・申告ビットレートを保存した際、YP トラッカーおよび新規接続ピアだけでなく、**すでに接続中の下流 PCP ピア**へも最新の `CHAN` メタデータをリアルタイムで送信するようにしました（`PcpLiveMetadataState` / `PcpDownstreamChildSession`）。
+  - 配信タブおよび配信設定ウィンドウの UI において、配信中は「配信中を編集」「保存して反映」などの即時反映表示と保存結果メッセージを分かりやすく案内するように改善しました。
+
 - **無劣化 MP4 変換（および録画完了後の自動 MP4 変換）の Enhanced FLV 対応**:
   - 純 C# FLV → MP4 リマキサー（`FlvToMp4Remuxer`）および解像度パーサー（`HevcSpsParser` / `Av1ConfigParser`）を拡張し、Enhanced RTMP v2 / Enhanced FLV 形式で録画された HEVC（`hvc1`）・AV1（`av01`）・VP9（`vp09`）・VVC（`vvc1`）・Opus（`Opus`）・FLAC（`fLaC`）・Enhanced AVC/AAC/MP3 の無劣化 MP4 リマックスに対応しました（FFmpeg 不要・従来の H.264/AVC + AAC/MP3 互換維持）。
 

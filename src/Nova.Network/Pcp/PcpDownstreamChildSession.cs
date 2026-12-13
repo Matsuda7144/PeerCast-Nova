@@ -44,6 +44,8 @@ public sealed partial class PcpDownstreamChildSession :
     private PcpDownstreamTrafficMeter? _traffic;
     public PcpDownstreamTrafficSnapshot? TrafficSnapshot => _traffic?.Snapshot;
     private readonly ReadOnlyMemory<byte> _initialMetadata;
+    private readonly PcpLiveMetadataState? _liveMetadata;
+    private long _sentMetadataVersion;
     private readonly PcpRelayChildAdmission? _childAdmission;
     private readonly PcpRelayQuiescenceObserver? _quiescenceObserver;
     private readonly PcpWanIngressPolicy.Lease? _wanIngress;
@@ -104,7 +106,8 @@ public sealed partial class PcpDownstreamChildSession :
         PcpWanIngressPolicy.Lease? wanIngress = null,
         PcpPeerDirectory? peers = null,
         PcpDownstreamTrafficMeter? traffic = null,
-        bool isPushSession = false)
+        bool isPushSession = false,
+        PcpLiveMetadataState? liveMetadata = null)
         : this(
             connection,
             fanout,
@@ -117,7 +120,8 @@ public sealed partial class PcpDownstreamChildSession :
             ownsTransport: true,
             admission,
             traffic: traffic,
-            isPushSession: isPushSession)
+            isPushSession: isPushSession,
+            liveMetadata: liveMetadata)
     {
         _childAdmission = childAdmission;
         _quiescenceObserver = quiescenceObserver;
@@ -142,7 +146,8 @@ public sealed partial class PcpDownstreamChildSession :
         PcpWanIngressPolicy.Lease? wanIngress = null,
         ReadOnlyMemory<byte> initialMetadata = default,
         PcpDownstreamTrafficMeter? traffic = null,
-        bool isPushSession = false)
+        bool isPushSession = false,
+        PcpLiveMetadataState? liveMetadata = null)
     {
         ArgumentNullException.ThrowIfNull(connection);
         ArgumentNullException.ThrowIfNull(fanout);
@@ -199,6 +204,7 @@ public sealed partial class PcpDownstreamChildSession :
         _peers = peers;
         _wanIngress = wanIngress;
         _initialMetadata = initialMetadata;
+        _liveMetadata = liveMetadata;
         _isPushSession = isPushSession;
     }
 
@@ -216,7 +222,8 @@ public sealed partial class PcpDownstreamChildSession :
         PcpWanIngressPolicy.Lease? wanIngress = null,
         ReadOnlyMemory<byte> initialMetadata = default,
         PcpDownstreamTrafficMeter? traffic = null,
-        bool isPushSession = false)
+        bool isPushSession = false,
+        PcpLiveMetadataState? liveMetadata = null)
     {
         ArgumentNullException.ThrowIfNull(reader);
         ArgumentNullException.ThrowIfNull(request);
@@ -231,7 +238,9 @@ public sealed partial class PcpDownstreamChildSession :
             reader,
             request,
             ownsTransport: false,
-            admission, childAdmission, peers, wanIngress, initialMetadata, traffic);
+            admission, childAdmission, peers, wanIngress, initialMetadata, traffic,
+            isPushSession: isPushSession,
+            liveMetadata: liveMetadata);
     }
 
     internal Task<bool> AdmissionCleanupCompletion => _admissionCleanup;
@@ -316,6 +325,20 @@ public sealed partial class PcpDownstreamChildSession :
         {
             await _handshakeReady.Task.WaitAsync(
                 linkedSource.Token).ConfigureAwait(false);
+
+            if (_liveMetadata is not null)
+            {
+                var (version, payload) = _liveMetadata.Current;
+                if (version > _sentMetadataVersion && !payload.IsEmpty)
+                {
+                    Volatile.Write(ref _packetWriteIncomplete, 1);
+                    await _packetWriter.WriteAsync(
+                        payload,
+                        linkedSource.Token).ConfigureAwait(false);
+                    Volatile.Write(ref _packetWriteIncomplete, 0);
+                    _sentMetadataVersion = version;
+                }
+            }
 
             var prefixLength = PcpChannelPacketWireWriter.WritePrefix(
                 _packetPrefix,
@@ -689,8 +712,20 @@ public sealed partial class PcpDownstreamChildSession :
 
         // Media workers wait on _handshakeReady. Complete the immutable
         // generation's control information first, using existing write deadlines.
-        if (!_initialMetadata.IsEmpty)
+        if (_liveMetadata is not null)
+        {
+            var (version, payload) = _liveMetadata.Current;
+            if (!payload.IsEmpty)
+            {
+                await WriteControlAsync(payload, handshakeToken, _packetWriter).ConfigureAwait(false);
+            }
+
+            _sentMetadataVersion = version;
+        }
+        else if (!_initialMetadata.IsEmpty)
+        {
             await WriteControlAsync(_initialMetadata, handshakeToken, _packetWriter).ConfigureAwait(false);
+        }
 
         using var trafficObservation = _connection.ObservePcpSession();
         Interlocked.Exchange(ref _handshakeAccepted, 1);

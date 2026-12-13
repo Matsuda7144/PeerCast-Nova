@@ -278,7 +278,11 @@ internal sealed class GenesisGuiNextPublishingSettingsWindow : IGenesisPublishin
             _ = EnableWindow(GetDlgItem(window, 1008), input.LanEnabled || input.WanEnabled);
             _ = EnableWindow(GetDlgItem(window, 1009), input.WanEnabled);
             _ = EnableWindow(GetDlgItem(window, 1010), input.WanEnabled);
-            SetText(NoticeId, "保存した設定は次の配信開始から適用されます。" + (isPublishing() ? "\r\n現在の配信には反映されません。" : ""));
+            SetText(
+                NoticeId,
+                isPublishing()
+                    ? "基本設定（チャンネル名・ジャンル・概要・コメント・コンタクトURL・ビットレート）は保存すると配信中へ即時反映されます。\r\n公開範囲・ネットワーク・YP接続先の変更は次回の配信開始から適用されます。"
+                    : "保存した設定は次の配信開始から適用されます。");
             SetText(RevisionId, $"保存済み Revision: {settings.Saved.SettingsRevision} / 適用済み: {settings.Applied?.SettingsRevision.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "未開始"}");
             SetText(StatusId, _editor.Result.Message);
             _ready = true;

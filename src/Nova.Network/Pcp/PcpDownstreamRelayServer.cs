@@ -30,6 +30,7 @@ public sealed partial class PcpDownstreamRelayServer : IAsyncDisposable
     private PcpDownstreamTrafficMeter TrafficScope => (_admission as IPcpDownstreamRelayTraffic)?.Traffic ?? _traffic;
     private readonly ReadOnlyMemory<byte> _initialMetadata;
     private readonly Func<ReadOnlyMemory<byte>>? _initialMetadataProvider;
+    private readonly PcpLiveMetadataState? _liveMetadata;
     private readonly CancellationTokenSource _stopSource = new();
     private readonly CancellationTokenSource _acceptStop = new();
     private readonly PcpRelayChildAdmission _childAdmission = new();
@@ -117,6 +118,37 @@ public sealed partial class PcpDownstreamRelayServer : IAsyncDisposable
         Func<IPAddress?, bool>? acceptRemoteAddress = null,
         PcpWanIngressOptions? wanOptions = null,
         Func<ReadOnlyMemory<byte>>? initialMetadataProvider = null)
+        : this(
+            localEndPoint,
+            fanout,
+            channelId,
+            localSessionId,
+            transportOptions,
+            childOptions,
+            portMapping,
+            admission,
+            initialMetadata,
+            acceptRemoteAddress,
+            wanOptions,
+            initialMetadataProvider,
+            liveMetadata: null)
+    {
+    }
+
+    internal PcpDownstreamRelayServer(
+        IPEndPoint localEndPoint,
+        PcpRelayFanout fanout,
+        ChannelId channelId,
+        Guid localSessionId,
+        TcpTransportOptions? transportOptions,
+        PcpDownstreamChildOptions? childOptions,
+        NatPortMappingManager? portMapping,
+        IPcpDownstreamRelayAdmission? admission,
+        ChannelMetadataSnapshot? initialMetadata,
+        Func<IPAddress?, bool>? acceptRemoteAddress,
+        PcpWanIngressOptions? wanOptions,
+        Func<ReadOnlyMemory<byte>>? initialMetadataProvider,
+        PcpLiveMetadataState? liveMetadata)
     {
         ArgumentNullException.ThrowIfNull(localEndPoint);
         ArgumentNullException.ThrowIfNull(fanout);
@@ -142,6 +174,7 @@ public sealed partial class PcpDownstreamRelayServer : IAsyncDisposable
         _childOptions.Validate();
         _initialMetadata = initialMetadata is null ? default : PcpInitialChannelMetadata.Encode(channelId.Value, initialMetadata);
         _initialMetadataProvider = initialMetadataProvider;
+        _liveMetadata = liveMetadata;
 
         _listener = new TcpTransportListener(
             localEndPoint,
@@ -792,7 +825,8 @@ public sealed partial class PcpDownstreamRelayServer : IAsyncDisposable
                 wanIngress: entry.WanLease,
                 peers: Peers,
                 traffic: TrafficScope,
-                isPushSession: entry.PushTarget is not null);
+                isPushSession: entry.PushTarget is not null,
+                liveMetadata: _liveMetadata);
             lock (_gate) entry.Session = session;
             using var sessionLifetime = CancellationTokenSource.CreateLinkedTokenSource(
                 cancellationToken,
