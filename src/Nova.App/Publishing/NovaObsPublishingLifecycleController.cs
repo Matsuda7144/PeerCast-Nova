@@ -76,6 +76,18 @@ internal sealed partial class NovaObsPublishingLifecycleController : INovaObsPub
         _failure = owner is null ? NovaObsPublishingLifecycleFailure.OwnerUnavailable : NovaObsPublishingLifecycleFailure.None;
     }
 
+    internal ObsPublishOverlaySnapshot? ReadOverlaySnapshot()
+    {
+        try
+        {
+            return _owner?.ReadOverlaySnapshot();
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
     internal Action? StatusReadContentionObserver
     {
         get => _status.ContendedReadObserver;

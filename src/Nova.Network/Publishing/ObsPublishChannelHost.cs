@@ -181,6 +181,37 @@ public sealed partial class ObsPublishChannelHost : IAsyncDisposable
 
     public PcpPlayerPeerCounts ReadPlayerPeerCounts() => _relay.Peers.ReadPlayerCounts();
 
+    public ObsPublishOverlaySnapshot ReadOverlaySnapshot()
+    {
+        var status = PublishingStatus;
+        var counts = ReadPlayerPeerCounts();
+        var isLive = status.PublisherConnected && status.HeadAvailable && status.EndReason is null;
+        uint uptimeSeconds;
+        lock (_gate)
+        {
+            uptimeSeconds = _announceStart is { } start
+                ? (uint)Math.Clamp(
+                    _announceTime.GetElapsedTime(start, _announceStopped ?? _announceTime.GetTimestamp()).TotalSeconds,
+                    0,
+                    uint.MaxValue)
+                : 0;
+        }
+
+        return new ObsPublishOverlaySnapshot(
+            isLive,
+            status.ListenerReady,
+            status.PublisherConnected,
+            status.State,
+            CurrentMetadata,
+            EffectiveBitrateKbps,
+            MeasuredBitrateKbps,
+            counts.Listeners,
+            counts.Relays,
+            counts.LocalRelays,
+            counts.Hosts,
+            uptimeSeconds);
+    }
+
     /// <summary>
     /// 自局配信中のチャンネルファンアウトへ再生用コンシューマを直接接続する。
     /// 再生停止時に配信ホスト自体は停止しない。

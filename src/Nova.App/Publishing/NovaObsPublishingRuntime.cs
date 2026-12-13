@@ -15,6 +15,7 @@ internal interface INovaObsPublishingRuntime : INovaObsPublishingStatusSource, I
 {
     void Start(CancellationToken cancellationToken);
     bool TryUpdateLiveMetadata(ChannelMetadataSnapshot metadata) => false;
+    ObsPublishOverlaySnapshot? ReadOverlaySnapshot() => null;
 }
 
 internal interface INovaObsPublishingLifecycleRuntime : INovaObsPublishingRuntime
@@ -125,6 +126,9 @@ internal sealed class NovaObsPublishingRuntime : INovaObsPublishingGenerationRun
 
     public bool TryUpdateLiveMetadata(ChannelMetadataSnapshot metadata) =>
         _host.TryUpdateLiveMetadata(metadata);
+
+    public ObsPublishOverlaySnapshot? ReadOverlaySnapshot() =>
+        _host.ReadOverlaySnapshot();
 
     public Task<ObsPublishChannelResult> Completion => _host.Completion;
 

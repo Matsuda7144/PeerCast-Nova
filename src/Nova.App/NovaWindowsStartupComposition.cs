@@ -190,6 +190,7 @@ public sealed class NovaWindowsStartupComposition
         INovaApplicationNetworkOwner? networkOwner = null;
         IPlaybackSessionController? playbackController = null;
         NovaGuiNextPublishingComposition? publishing = null;
+        PublishingOverlayController? publishingOverlay = null;
         PublishingSettingsController? publishingSettings = null;
         var result = NovaWindowsStartupResult.Faulted;
         try
@@ -246,6 +247,19 @@ public sealed class NovaWindowsStartupComposition
                     portMappingProvider: () => (networkOwner as INovaPublishingPortMappingProvider)?.TryGetPortMappingManager())
                 : _publishingRuntimeFactory;
             publishing = NovaGuiNextPublishingComposition.Create(publishingFactory, settings: publishingSettings);
+            var overlayStore = _options.ValidationProfile is { } vpOverlay
+                ? new PublishingOverlayPreferencesStore(vpOverlay.Paths.Resolve("publishing-overlay.json"))
+                : PublishingOverlayPreferencesStore.CreateSystem();
+            publishingOverlay = new PublishingOverlayController(
+                overlayStore,
+                publishing.ReadOverlaySnapshot,
+                () => publishingSettings?.Saved.Values,
+                () => windowStateStore.Current.CreateBbsNgFilter());
+            publishing.Overlay = publishingOverlay;
+            if (_options.ValidationProfile is null)
+            {
+                publishingOverlay.StartIfEnabled();
+            }
             playbackController = _genesisPlaybackControllerFactory is not null &&
                 _options.ValidationProfile is null &&
                 _genesisPlaybackControllerFactory.Method.DeclaringType == typeof(NovaWindowsStartupComposition)
@@ -276,6 +290,15 @@ public sealed class NovaWindowsStartupComposition
         }
         finally
         {
+            if (publishingOverlay is not null)
+            {
+                try { await publishingOverlay.DisposeAsync().ConfigureAwait(false); }
+                catch (Exception exception)
+                {
+                    FileNovaLogger.Default.Log(LogLevel.Error, "Failed to dispose publishing overlay.", exception);
+                    result = NovaWindowsStartupResult.Faulted;
+                }
+            }
             // Close publishing command admission and release publishing port leases before shutting down NAT runtime.
             publishing?.CloseAdmission();
             if (publishing is not null)

@@ -52,6 +52,7 @@ internal readonly record struct GenesisGuiNextPublishingModernLayout(int Width, 
     internal GenesisGuiNextPublishingGuideRectangle Finish => Box(ContentWidth - 364, Start.Top, 108, Start.Height);
     internal GenesisGuiNextPublishingGuideRectangle Interrupt => Box(ContentWidth - 248, Start.Top, 108, Start.Height);
     internal GenesisGuiNextPublishingGuideRectangle Settings => Box(ContentWidth - 132, Start.Top, 116, Start.Height);
+    internal GenesisGuiNextPublishingGuideRectangle Overlay => Box(16, Start.Top, Math.Clamp((ContentWidth - 516) - 24, 88, 176), Start.Height);
     internal const uint SingleLineFlags = 0x0020 | 0x0004 | 0x8000;
     internal const uint FeedbackFlags = 0x0010 | 0x8000;
 }

@@ -80,6 +80,7 @@ internal sealed partial class GenesisGuiNextAppShellBridge
     internal const int PublishingKeyCopyControlId = 1172;
     internal const int PublishingConnectionStateControlId = 1173;
     internal const int PublishingSettingsControlId = 1174;
+    internal const int PublishingOverlayControlId = 1175;
     internal const int PublishingEditId = 1240;
     internal const int PublishingSaveId = 1241;
     internal const int PublishingCancelId = 1242;

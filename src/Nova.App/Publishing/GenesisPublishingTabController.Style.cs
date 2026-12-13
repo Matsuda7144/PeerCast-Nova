@@ -9,7 +9,7 @@ internal sealed partial class GenesisPublishingTabController
         GenesisGuiNextPublishingModernLayout.Applies(_host.Tabs.SelectedTab);
 
     private nint[] PublishingButtons => [_host.PublishingStartButton, _host.PublishingFinishButton, _host.PublishingInterruptButton,
-        _publishingSettingsButton, _publishingServerCopy, _publishingKeyReveal, _publishingKeyCopy, .. PublishingEditorButtons];
+        _publishingSettingsButton, _publishingOverlayButton, _publishingServerCopy, _publishingKeyReveal, _publishingKeyCopy, .. PublishingEditorButtons];
 
     private nint[] PublishingGuideTexts => [_publishingServerLabel, _publishingServerValue, _publishingKeyLabel, _publishingKeyValue];
 
@@ -27,6 +27,7 @@ internal sealed partial class GenesisPublishingTabController
         Place(_host.PublishingFinishButton, layout.Finish);
         Place(_host.PublishingInterruptButton, layout.Interrupt);
         Place(_publishingSettingsButton, layout.Settings);
+        Place(_publishingOverlayButton, layout.Overlay);
         Place(_publishingConnectionState, layout.State);
         Place(_publishingServerLabel, layout.ServerLabel);
         Place(_publishingServerValue, layout.Server);
@@ -112,7 +113,8 @@ internal sealed partial class GenesisPublishingTabController
                 draw.ControlId == PublishingInterruptControlId, (draw.ItemState & DrawItemDisabled) != 0,
                 _host.HoverControl == draw.ControlWindow, (draw.ItemState & 1) != 0, (draw.ItemState & DrawItemFocused) != 0);
             var lifecycle = draw.ControlWindow == _host.PublishingStartButton || draw.ControlWindow == _host.PublishingFinishButton ||
-                draw.ControlWindow == _host.PublishingInterruptButton || draw.ControlWindow == _publishingSettingsButton;
+                draw.ControlWindow == _host.PublishingInterruptButton || draw.ControlWindow == _publishingSettingsButton ||
+                draw.ControlWindow == _publishingOverlayButton;
             _host.FillRectangle(draw.DeviceContext, draw.ItemRectangle, lifecycle ? GenesisGuiNextDesign.Background : GenesisGuiNextDesign.Panel);
             _host.DrawModernSurface(draw.DeviceContext, draw.ItemRectangle, colors.Background, colors.Border, _host.Scale(8));
             var box = draw.ItemRectangle;

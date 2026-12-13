@@ -8,6 +8,8 @@ internal sealed partial class GenesisGuiNextTabsViewModel
     private INovaGuiNextPublishingCommands? _publishingCommands;
     private PublishingSettingsController? _publishingSettings;
     internal PublishingSettingsController? PublishingSettings { get { lock (_recordingRulesLifecycleGate) return _publishingSettings; } }
+    private PublishingOverlayController? _publishingOverlay;
+    internal PublishingOverlayController? PublishingOverlay { get { lock (_recordingRulesLifecycleGate) return _publishingOverlay; } }
     private readonly object _publishingUiGate = new();
     private Action<Action>? _publishingDispatch;
     private Action? _publishingPublication;
@@ -68,6 +70,7 @@ internal sealed partial class GenesisGuiNextTabsViewModel
                 _publishingStatus = status ?? new NovaObsPublishingReadOnlyStatus(null);
                 if (_publishingSettings is not null) _publishingSettings.Changed -= PublishingSettingsChanged;
                 _publishingSettings = (status as NovaGuiNextPublishingComposition)?.Settings;
+                _publishingOverlay = (status as NovaGuiNextPublishingComposition)?.Overlay;
                 if (_publishingSettings is not null) _publishingSettings.Changed += PublishingSettingsChanged;
                 _publishingCommands = commands;
                 _publishingBinding = new(_publishingVersion, _publishingStatus, commands, _publishingBinding is null);
