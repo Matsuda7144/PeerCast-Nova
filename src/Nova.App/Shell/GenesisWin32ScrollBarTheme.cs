@@ -9,22 +9,30 @@ namespace PeerCast.Nova.App;
 internal static class GenesisWin32ScrollBarTheme
 {
     internal const string DarkModeExplorerAppName = "DarkMode_Explorer";
+    internal const string LightExplorerAppName = "Explorer";
     internal const string DisabledThemeValue = " ";
     private const uint ListViewMessageGetHeader = 0x101F;
 
     internal static (string? ApplicationName, string? SubIdList) ResolveListViewTheme(bool? highContrast) =>
         ResolveDarkScrollBarTheme(highContrast);
 
+    internal static (string? ApplicationName, string? SubIdList) ResolveListViewTheme(bool? highContrast, bool isLightTheme) =>
+        ResolveScrollBarTheme(highContrast, isLightTheme);
+
     internal static (string? ApplicationName, string? SubIdList) ResolveDarkScrollBarTheme(bool? highContrast) =>
+        ResolveScrollBarTheme(highContrast, isLightTheme: false);
+
+    internal static (string? ApplicationName, string? SubIdList) ResolveScrollBarTheme(bool? highContrast, bool isLightTheme) =>
         highContrast == false
-            ? (DarkModeExplorerAppName, null)
+            ? (isLightTheme ? LightExplorerAppName : DarkModeExplorerAppName, null)
             : (null, null);
 
     internal static bool ApplyListViewTheme(
         nint listView,
         Func<bool?> highContrast,
         Func<nint, string?, string?, int> setTheme,
-        Func<nint, nint> getHeader)
+        Func<nint, nint> getHeader,
+        Func<bool>? isLightTheme = null)
     {
         ArgumentNullException.ThrowIfNull(highContrast);
         ArgumentNullException.ThrowIfNull(setTheme);
@@ -35,7 +43,7 @@ internal static class GenesisWin32ScrollBarTheme
             return false;
         }
 
-        var (applicationName, subIdList) = ResolveListViewTheme(highContrast());
+        var (applicationName, subIdList) = ResolveListViewTheme(highContrast(), isLightTheme?.Invoke() ?? false);
         _ = setTheme(listView, applicationName, subIdList);
 
         var header = getHeader(listView);
@@ -50,7 +58,8 @@ internal static class GenesisWin32ScrollBarTheme
     internal static bool ApplyDarkScrollBarTheme(
         nint control,
         Func<bool?> highContrast,
-        Func<nint, string?, string?, int> setTheme)
+        Func<nint, string?, string?, int> setTheme,
+        Func<bool>? isLightTheme = null)
     {
         ArgumentNullException.ThrowIfNull(highContrast);
         ArgumentNullException.ThrowIfNull(setTheme);
@@ -60,7 +69,7 @@ internal static class GenesisWin32ScrollBarTheme
             return false;
         }
 
-        var (applicationName, subIdList) = ResolveDarkScrollBarTheme(highContrast());
+        var (applicationName, subIdList) = ResolveScrollBarTheme(highContrast(), isLightTheme?.Invoke() ?? false);
         _ = setTheme(control, applicationName, subIdList);
         return true;
     }
@@ -76,7 +85,8 @@ internal static class GenesisWin32ScrollBarTheme
             listView,
             GenesisGuiNextWindowChrome.ReadHighContrast,
             SafeSetWindowTheme,
-            static lv => SendMessageW(lv, ListViewMessageGetHeader, 0, 0));
+            static lv => SendMessageW(lv, ListViewMessageGetHeader, 0, 0),
+            static () => GenesisGuiNextDesign.IsLightTheme);
     }
 
     internal static void ApplyDarkScrollBarTheme(nint control)
@@ -89,14 +99,16 @@ internal static class GenesisWin32ScrollBarTheme
         _ = ApplyDarkScrollBarTheme(
             control,
             GenesisGuiNextWindowChrome.ReadHighContrast,
-            SafeSetWindowTheme);
+            SafeSetWindowTheme,
+            static () => GenesisGuiNextDesign.IsLightTheme);
     }
 
     internal static bool ApplyComboBoxDropDownScrollBarTheme(
         nint comboBox,
         Func<bool?> highContrast,
         Func<nint, string?, string?, int> setTheme,
-        Func<nint, nint> getDropDownList)
+        Func<nint, nint> getDropDownList,
+        Func<bool>? isLightTheme = null)
     {
         ArgumentNullException.ThrowIfNull(highContrast);
         ArgumentNullException.ThrowIfNull(setTheme);
@@ -113,7 +125,7 @@ internal static class GenesisWin32ScrollBarTheme
             return false;
         }
 
-        return ApplyDarkScrollBarTheme(listWindow, highContrast, setTheme);
+        return ApplyDarkScrollBarTheme(listWindow, highContrast, setTheme, isLightTheme);
     }
 
     internal static nint TryGetComboBoxListWindow(nint comboBox)

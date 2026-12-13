@@ -87,13 +87,18 @@ public sealed class GenesisGuiNextRecordingStyleTests
     }
 
     [Theory]
-    [InlineData(false, false, false, GenesisGuiNextDesign.SecondaryText)]
-    [InlineData(false, true, false, GenesisGuiNextDesign.Recording)]
-    [InlineData(false, false, true, GenesisGuiNextDesign.Recording)]
-    [InlineData(true, false, false, GenesisGuiNextDesign.Warning)]
-    [InlineData(true, true, true, GenesisGuiNextDesign.Warning)]
-    public void StatusUsesExistingFailureActivityAndTransitionEvidence(bool failed, bool active, bool transitioning, int expected)
+    [InlineData(false, false, false)]
+    [InlineData(false, true, false)]
+    [InlineData(false, false, true)]
+    [InlineData(true, false, false)]
+    [InlineData(true, true, true)]
+    public void StatusUsesExistingFailureActivityAndTransitionEvidence(bool failed, bool active, bool transitioning)
     {
+        var expected = failed
+            ? GenesisGuiNextDesign.Warning
+            : active || transitioning
+                ? GenesisGuiNextDesign.Recording
+                : GenesisGuiNextDesign.SecondaryText;
         Assert.Equal(expected, GenesisGuiNextDesign.RecordingStatusColor(failed, active, transitioning));
     }
 

@@ -46,13 +46,14 @@ internal static class GenesisSourceUrlPlaybackDialog
     private const int ErrorControlId = 5102;
     private const int PlayControlId = 5103;
     private const int CancelControlId = 5104;
-    private const int DialogBackground = 0x00412917;
-    private const int EditBackground = 0x00312318;
-    private const int PlayBackground = 0x00B87832;
-    private const int CancelBackground = 0x00513A2A;
-    private const int TextColor = 0x00F7F4F2;
-    private const int ErrorColor = 0x003A8CFF;
-    private const int DisabledTextColor = 0x009D9188;
+    private static int DialogBackground => GenesisGuiNextDesign.Panel;
+    private static int EditBackground => GenesisGuiNextDesign.Input;
+    private static int PlayBackground => GenesisGuiNextDesign.PrimaryButton;
+    private static int PlayTextColor => GenesisGuiNextDesign.IsLightTheme ? GenesisGuiNextDesign.PrimaryButtonText : GenesisGuiNextDesign.Text;
+    private static int CancelBackground => GenesisGuiNextDesign.Input;
+    private static int TextColor => GenesisGuiNextDesign.Text;
+    private static int ErrorColor => GenesisGuiNextDesign.Recording;
+    private static int DisabledTextColor => GenesisGuiNextDesign.DisabledText;
     private const int TransparentBackgroundMode = 1;
     private const uint DrawTextSingleLine = 0x0020;
     private const uint DrawTextVerticalCenter = 0x0004;
@@ -368,6 +369,11 @@ internal static class GenesisSourceUrlPlaybackDialog
             return 0;
         }
 
+        if (message == 0x0014 && state.PaintBackground(wParam))
+        {
+            return 1;
+        }
+
         if (message == WindowMessageDrawItem && DialogState.DrawButton(lParam))
         {
             return 1;
@@ -431,6 +437,9 @@ internal static class GenesisSourceUrlPlaybackDialog
         private readonly GenesisMainWindowInteraction _interaction;
         private readonly ControlHandles _controls;
         private readonly bool _ownerWasEnabled;
+        private readonly nint _dialogBrush;
+        private readonly nint _editBrush;
+        private readonly GenesisGuiNextWindowChrome? _chrome;
         private int _playInFlight;
 
         public DialogState(
@@ -447,6 +456,9 @@ internal static class GenesisSourceUrlPlaybackDialog
             _interaction = interaction;
             _controls = controls;
             _ownerWasEnabled = ownerWasEnabled;
+            _dialogBrush = CreateSolidBrush((uint)DialogBackground);
+            _editBrush = CreateSolidBrush((uint)EditBackground);
+            _chrome = GenesisGuiNextWindowChrome.TryCreate(window);
         }
 
         public nint Window { get; }
@@ -607,7 +619,7 @@ internal static class GenesisSourceUrlPlaybackDialog
             _ = SetBkMode(drawItem.DeviceContext, TransparentBackgroundMode);
             _ = SetTextColor(
                 drawItem.DeviceContext,
-                disabled ? DisabledTextColor : TextColor);
+                disabled ? DisabledTextColor : isPlay && !pressed ? PlayTextColor : TextColor);
             var labelRectangle = drawItem.ItemRectangle;
             labelRectangle.Left += 4;
             labelRectangle.Right -= 4;
@@ -622,6 +634,18 @@ internal static class GenesisSourceUrlPlaybackDialog
                 _ = DrawFocusRect(drawItem.DeviceContext, ref drawItem.ItemRectangle);
             }
 
+            return true;
+        }
+
+        public bool PaintBackground(nuint deviceContext)
+        {
+            var brush = _dialogBrush != 0 ? _dialogBrush : _backgroundBrush;
+            if (brush == 0 || !GetClientRect(Window, out var bounds))
+            {
+                return false;
+            }
+
+            _ = FillRect((nint)deviceContext, ref bounds, brush);
             return true;
         }
 
@@ -641,13 +665,26 @@ internal static class GenesisSourceUrlPlaybackDialog
                     : control == _controls.ErrorLabel
                         ? ErrorColor
                         : TextColor);
-            return _backgroundBrush;
+            return edit
+                ? (_editBrush != 0 ? _editBrush : _backgroundBrush)
+                : (_dialogBrush != 0 ? _dialogBrush : _backgroundBrush);
         }
 
         public void OnDestroyed()
         {
             Volatile.Write(ref _disposed, 1);
             DetachKeyboard();
+            _chrome?.Dispose();
+            if (_dialogBrush != 0)
+            {
+                _ = DeleteObject(_dialogBrush);
+            }
+
+            if (_editBrush != 0)
+            {
+                _ = DeleteObject(_editBrush);
+            }
+
             if (_ownerWasEnabled && IsWindow(Owner))
             {
                 _ = EnableWindow(Owner, true);

@@ -36,7 +36,8 @@ public sealed class NovaBackupServiceTests
             GenesisRecordingOutputDirectorySettings recordingOutputSettings,
             string autoBackupDirectory,
             string bcidFilePath,
-            string historyFilePath)
+            string historyFilePath,
+            Action<PeerCast.Nova.Foundation.Configuration.NovaThemeMode>? applyRestoredTheme = null)
         {
             Root = root;
             SettingsStore = settingsStore;
@@ -57,10 +58,12 @@ public sealed class NovaBackupServiceTests
                 publishingStore,
                 recordingOutputSettings,
                 autoBackupDirectory,
-                publishingPresetStore: publishingPresetStore);
+                publishingPresetStore: publishingPresetStore,
+                applyRestoredTheme: applyRestoredTheme ?? (static _ => { }));
         }
 
-        public static async Task<TestFixture> CreateAsync()
+        public static async Task<TestFixture> CreateAsync(
+            Action<PeerCast.Nova.Foundation.Configuration.NovaThemeMode>? applyRestoredTheme = null)
         {
             var root = Path.Combine(Path.GetTempPath(), $"nova-backup-test-{Guid.NewGuid():N}");
             Directory.CreateDirectory(root);
@@ -105,7 +108,8 @@ public sealed class NovaBackupServiceTests
                 recordingOutputSettings,
                 Path.Combine(root, "backups"),
                 bcidPath,
-                historyPath);
+                historyPath,
+                applyRestoredTheme);
         }
 
         public async ValueTask DisposeAsync()
@@ -605,6 +609,53 @@ public sealed class NovaBackupServiceTests
         var loaded = fixture.SettingsStore.Load();
         Assert.Equal("RestoredLegacyNode", loaded.NodeName);
         Assert.Equal(7159, loaded.ListenPort);
+    }
+
+    [Fact]
+    public async Task ExportAndRestoreThemeModeAppliesThemeAndSupportsLegacyNull()
+    {
+        var appliedThemes = new List<PeerCast.Nova.Foundation.Configuration.NovaThemeMode>();
+        await using var fixture = await TestFixture.CreateAsync(mode => appliedThemes.Add(mode));
+        await fixture.SettingsStore.SaveAsync(new NovaOptions { ThemeMode = "Light" });
+
+        var lightZipPath = Path.Combine(fixture.Root, "light-theme-backup.zip");
+        var exported = await fixture.Service.ExportAsync(lightZipPath);
+        Assert.True(exported.Succeeded, exported.Message);
+
+        await fixture.SettingsStore.SaveAsync(new NovaOptions { ThemeMode = "Dark" });
+        var restoredLight = await fixture.Service.RestoreAsync(lightZipPath);
+        Assert.True(restoredLight.Succeeded, restoredLight.Message);
+        Assert.Equal("Light", fixture.SettingsStore.Load().ThemeMode);
+        Assert.Equal([PeerCast.Nova.Foundation.Configuration.NovaThemeMode.Light], appliedThemes);
+
+        var legacyZipPath = Path.Combine(fixture.Root, "legacy-null-theme-backup.zip");
+        using (var archive = ZipFile.Open(legacyZipPath, ZipArchiveMode.Create))
+        {
+            WriteZipJson(archive, NovaBackupArchive.ManifestEntryName, new NovaBackupManifest(
+                NovaBackupArchive.CurrentFormatVersion,
+                "v0.6.0",
+                DateTimeOffset.UtcNow,
+                [NovaBackupArchive.SettingsEntryName]));
+            WriteZipText(
+                archive,
+                NovaBackupArchive.SettingsEntryName,
+                """
+                {
+                  "NodeName": "LegacyNode",
+                  "ListenPort": 7144
+                }
+                """);
+        }
+
+        var restoredLegacy = await fixture.Service.RestoreAsync(legacyZipPath);
+        Assert.True(restoredLegacy.Succeeded, restoredLegacy.Message);
+        Assert.Null(fixture.SettingsStore.Load().ThemeMode);
+        Assert.Equal(
+            [
+                PeerCast.Nova.Foundation.Configuration.NovaThemeMode.Light,
+                PeerCast.Nova.Foundation.Configuration.NovaThemeMode.Dark,
+            ],
+            appliedThemes);
     }
 
     private sealed class FailingOnFirstSavePublishingStore : IPublishingPreferencesStore

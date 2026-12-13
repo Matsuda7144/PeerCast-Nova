@@ -1,5 +1,39 @@
 namespace PeerCast.Nova.Foundation.Configuration;
 
+/// <summary>アプリケーション UI の外観テーマ設定。</summary>
+public enum NovaThemeMode
+{
+    Dark = 0,
+    Light = 1,
+    System = 2,
+}
+
+/// <summary><see cref="NovaThemeMode"/> と設定文字列の相互変換を行う。</summary>
+public static class NovaThemeModeParser
+{
+    public static NovaThemeMode Parse(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return NovaThemeMode.Dark;
+        }
+
+        return value.Trim().ToUpperInvariant() switch
+        {
+            "LIGHT" => NovaThemeMode.Light,
+            "SYSTEM" => NovaThemeMode.System,
+            _ => NovaThemeMode.Dark,
+        };
+    }
+
+    public static string ToSerializedValue(NovaThemeMode mode) => mode switch
+    {
+        NovaThemeMode.Light => "Light",
+        NovaThemeMode.System => "System",
+        _ => "Dark",
+    };
+}
+
 public sealed record NovaOptions
 {
     public string NodeName { get; init; } = Environment.MachineName;
@@ -25,4 +59,6 @@ public sealed record NovaOptions
     public int? AutoRefreshIntervalMinutes { get; init; }
 
     public int? MaxConcurrentRecordings { get; init; }
+
+    public string? ThemeMode { get; init; }
 }

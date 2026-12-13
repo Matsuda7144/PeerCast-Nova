@@ -11,6 +11,12 @@ internal readonly record struct GenesisGuiNextSettingsLayout(int Width, int Heig
     internal static GenesisGuiNextAppShellPlacement.WindowRectangle YellowPagesTab => Box(376, 54, 56, 30);
     internal static GenesisGuiNextAppShellPlacement.WindowRectangle BackupTab => Box(438, 54, 116, 30);
     internal static GenesisGuiNextAppShellPlacement.WindowRectangle UpdateTab => Box(560, 54, 72, 30);
+    internal static GenesisGuiNextAppShellPlacement.WindowRectangle AppearanceTab => Box(638, 54, 72, 30);
+    internal GenesisGuiNextAppShellPlacement.WindowRectangle AppearanceNotice => Box(32, 150, Width - 64, 36);
+    internal static GenesisGuiNextAppShellPlacement.WindowRectangle ThemeDarkChoice => Box(32, 198, 168, 34);
+    internal static GenesisGuiNextAppShellPlacement.WindowRectangle ThemeLightChoice => Box(212, 198, 168, 34);
+    internal static GenesisGuiNextAppShellPlacement.WindowRectangle ThemeSystemChoice => Box(392, 198, 200, 34);
+    internal GenesisGuiNextAppShellPlacement.WindowRectangle AppearanceStatus => Box(32, 248, Width - 64, 40);
     internal GenesisGuiNextAppShellPlacement.WindowRectangle Card => Box(16, 100, Width - 32, Height - 164);
     internal GenesisGuiNextAppShellPlacement.WindowRectangle CardTitle => Box(32, 116, Width - 64, 24);
     internal GenesisGuiNextAppShellPlacement.WindowRectangle UpdateNotice => Box(32, 150, Width - 64, 36);

@@ -59,9 +59,9 @@ internal static class GenesisGuiNextLogProjection
     // COLORREF. Severity is also spelled out for accessibility and monochrome displays.
     internal static int TextColor(GenesisGuiNextLogKind kind) => kind switch
     {
-        GenesisGuiNextLogKind.Error => 0x008080FF,
-        GenesisGuiNextLogKind.Warning => 0x0080C8FF,
-        _ => 0x00F7F4F2,
+        GenesisGuiNextLogKind.Error => GenesisGuiNextDesign.LogError,
+        GenesisGuiNextLogKind.Warning => GenesisGuiNextDesign.LogWarning,
+        _ => GenesisGuiNextDesign.LogInfo,
     };
 }
 

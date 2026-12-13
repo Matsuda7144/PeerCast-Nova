@@ -124,6 +124,7 @@ public sealed class NovaWindowsStartupComposition
     {
         var settingsStore = _options.ValidationProfile?.Settings ?? NovaSettingsStore.CreateDefault();
         var loadedOptions = TryLoadOptions(settingsStore);
+        GenesisGuiNextDesign.SetThemeMode(PeerCast.Nova.Foundation.Configuration.NovaThemeModeParser.Parse(loadedOptions?.ThemeMode));
         var autoRefreshInterval = _options.ChannelAutoRefreshInterval == GenesisChannelCatalogSession.DefaultAutoRefreshInterval &&
             loadedOptions?.AutoRefreshIntervalMinutes is >= 1 and <= 60
                 ? TimeSpan.FromMinutes(loadedOptions.AutoRefreshIntervalMinutes.Value)

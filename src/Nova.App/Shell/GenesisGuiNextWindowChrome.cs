@@ -10,6 +10,7 @@ internal sealed class GenesisGuiNextWindowChrome : IDisposable
     internal const int DarkMode = 20, CaptionColor = 35, TextColor = 36;
     private static readonly int[] Attributes = [DarkMode, CaptionColor, TextColor];
     private readonly Func<bool?> _highContrast;
+    private readonly Func<bool> _isLightTheme;
     private readonly Func<int, int, bool> _write;
     private readonly Dictionary<int, int> _original = new();
     private bool _changed, _disposed;
@@ -19,12 +20,19 @@ internal sealed class GenesisGuiNextWindowChrome : IDisposable
         // The documented support boundary for all three attributes is Windows 11 build 22000.
         if (window == 0 || !OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000)) return null;
         return new(ReadHighContrast, attribute => Read(window, attribute),
-            (attribute, value) => Write(window, attribute, value));
+            (attribute, value) => Write(window, attribute, value),
+            () => GenesisGuiNextDesign.IsLightTheme);
     }
 
-    internal GenesisGuiNextWindowChrome(Func<bool?> highContrast, Func<int, int?> read, Func<int, int, bool> write)
+    internal GenesisGuiNextWindowChrome(
+        Func<bool?> highContrast,
+        Func<int, int?> read,
+        Func<int, int, bool> write,
+        Func<bool>? isLightTheme = null)
     {
-        _highContrast = highContrast; _write = write;
+        _highContrast = highContrast;
+        _isLightTheme = isLightTheme ?? (() => GenesisGuiNextDesign.IsLightTheme);
+        _write = write;
         foreach (var attribute in Attributes)
             if (read(attribute) is { } value) _original[attribute] = value;
             // A new Nova main window has no custom caption colors. Windows can reject color
@@ -38,7 +46,10 @@ internal sealed class GenesisGuiNextWindowChrome : IDisposable
         if (_disposed || _original.Count != Attributes.Length) return;
         // Unknown accessibility state is treated conservatively, just like high contrast.
         if (_highContrast() != false) { Restore(); return; }
-        foreach (var (attribute, value) in new[] { (DarkMode, 1), (CaptionColor, GenesisGuiNextDesign.Panel), (TextColor, GenesisGuiNextDesign.Text) })
+        var light = _isLightTheme();
+        var palette = GenesisGuiNextTheme.PaletteFor(
+            light ? GenesisGuiNextEffectiveTheme.Light : GenesisGuiNextEffectiveTheme.Dark);
+        foreach (var (attribute, value) in new[] { (DarkMode, light ? 0 : 1), (CaptionColor, palette.Panel), (TextColor, palette.Text) })
         {
             if (!_write(attribute, value)) { Restore(); return; }
             _changed = true;

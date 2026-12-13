@@ -18,6 +18,21 @@ public sealed class GenesisWin32ScrollBarThemeTests
         Assert.Equal(expectedSubIdList, subIdList);
     }
 
+    [Theory]
+    [InlineData(false, true, GenesisWin32ScrollBarTheme.LightExplorerAppName)]
+    [InlineData(false, false, GenesisWin32ScrollBarTheme.DarkModeExplorerAppName)]
+    [InlineData(true, true, null)]
+    [InlineData(null, true, null)]
+    public void ResolveScrollBarThemeSupportsLightAndDarkWhileRespectingHighContrast(
+        bool? highContrast,
+        bool isLightTheme,
+        string? expectedAppName)
+    {
+        var (appName, subIdList) = GenesisWin32ScrollBarTheme.ResolveScrollBarTheme(highContrast, isLightTheme);
+        Assert.Equal(expectedAppName, appName);
+        Assert.Null(subIdList);
+    }
+
     [Fact]
     public void ApplyListViewThemeAppliesDarkModeExplorerThenResetsHeaderTheme()
     {

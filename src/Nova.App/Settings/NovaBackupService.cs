@@ -36,6 +36,7 @@ internal sealed class NovaBackupService
     private readonly GenesisRecordingOutputDirectorySettings? _recordingOutputSettings;
     private readonly string _autoBackupDirectory;
     private readonly INovaLogger _logger;
+    private readonly Action<PeerCast.Nova.Foundation.Configuration.NovaThemeMode> _applyRestoredTheme;
 
     internal NovaBackupService(
         NovaSettingsStore settingsStore,
@@ -46,7 +47,8 @@ internal sealed class NovaBackupService
         GenesisRecordingOutputDirectorySettings? recordingOutputSettings = null,
         string? autoBackupDirectory = null,
         INovaLogger? logger = null,
-        PublishingPresetStore? publishingPresetStore = null)
+        PublishingPresetStore? publishingPresetStore = null,
+        Action<PeerCast.Nova.Foundation.Configuration.NovaThemeMode>? applyRestoredTheme = null)
     {
         ArgumentNullException.ThrowIfNull(settingsStore);
         ArgumentNullException.ThrowIfNull(applicationState);
@@ -62,6 +64,7 @@ internal sealed class NovaBackupService
             ? Path.Combine(NovaAppDataPaths.GetPrimaryDataDirectory(), "backups")
             : Path.GetFullPath(autoBackupDirectory);
         _logger = logger ?? FileNovaLogger.Default;
+        _applyRestoredTheme = applyRestoredTheme ?? (static mode => GenesisGuiNextDesign.SetThemeMode(mode));
     }
 
     internal NovaBackupSummary GetCurrentSummary()
@@ -336,6 +339,8 @@ internal sealed class NovaBackupService
         CancellationToken cancellationToken)
     {
         await _settingsStore.SaveAsync(bundle.Settings).ConfigureAwait(false);
+        _applyRestoredTheme(
+            PeerCast.Nova.Foundation.Configuration.NovaThemeModeParser.Parse(bundle.Settings.ThemeMode));
 
         if (!_applicationState.YellowPages.ReplaceAll(bundle.YellowPages))
         {
