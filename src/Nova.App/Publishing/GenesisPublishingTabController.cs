@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using PeerCast.Nova.Foundation.Threading;
 using PeerCast.Nova.Windows;
 
@@ -17,7 +18,8 @@ internal sealed partial class GenesisPublishingTabController(IGenesisGuiNextShel
     private (bool Expanded, int Width, int Height, uint Dpi, GenesisGuiNextAppShellPlacement.WindowRectangle Bounds)? _publishingPanePlacement;
     private nint _publishingServerLabel, _publishingServerValue, _publishingKeyLabel, _publishingKeyValue;
     private nint _publishingServerCopy, _publishingKeyReveal, _publishingKeyCopy, _publishingConnectionState, _publishingInstructions;
-    private nint _publishingSettingsButton;
+    private nint _publishingSettingsButton, _publishingOverlayButton;
+    private string _publishingOverlayFeedback = string.Empty;
     private GenesisGuiNextPublishingSettingsWindowHost? _publishingSettingsWindow;
 
     private nint[] PublishingPageTitles => [_publishingSubtitle, _publishingObsTitle, _publishingBasicTitle, _publishingOptionsTitle];
@@ -34,7 +36,7 @@ internal sealed partial class GenesisPublishingTabController(IGenesisGuiNextShel
 
     internal bool IsGuideAvailable => new[] { _publishingServerLabel, _publishingServerValue,
         _publishingKeyLabel, _publishingKeyValue, _publishingServerCopy, _publishingKeyReveal,
-        _publishingKeyCopy, _publishingConnectionState, _publishingInstructions, _publishingSettingsButton }.Concat(PublishingPageControls).All(handle => handle != 0);
+        _publishingKeyCopy, _publishingConnectionState, _publishingInstructions, _publishingSettingsButton, _publishingOverlayButton }.Concat(PublishingPageControls).All(handle => handle != 0);
 
     internal bool IsDarkReadOnlyControl(nint control) => UsesPanel &&
         (control == _publishingInstructions || control == _publishingBasic ||
@@ -60,6 +62,7 @@ internal sealed partial class GenesisPublishingTabController(IGenesisGuiNextShel
         _publishingKeyReveal = _host.CreateOwnerDrawButton("表示", _host.DetailsPane, PublishingKeyRevealControlId, 0, instance);
         _publishingKeyCopy = _host.CreateOwnerDrawButton("コピー", _host.DetailsPane, PublishingKeyCopyControlId, 0, instance);
         _publishingSettingsButton = _host.CreateOwnerDrawButton("配信設定…", _host.DetailsPane, PublishingSettingsControlId, 0, instance);
+        _publishingOverlayButton = _host.CreateOwnerDrawButton("OBS オーバーレイ…", _host.DetailsPane, PublishingOverlayControlId, 0, instance);
         // Keep wrapped instructions readable at narrow widths without growing
         // into lifecycle feedback. This read-only field never contains a key.
         _publishingInstructions = CreateWindowExW(0, "EDIT", NovaObsPublishingConnectionPresentation.Instructions,
@@ -102,7 +105,7 @@ internal sealed partial class GenesisPublishingTabController(IGenesisGuiNextShel
 
     private nint[] PublishingGuideControls() => [_publishingServerLabel, _publishingServerValue,
         _publishingKeyLabel, _publishingKeyValue, _publishingServerCopy, _publishingKeyReveal,
-        _publishingKeyCopy, _publishingConnectionState, _publishingInstructions, _publishingSettingsButton];
+        _publishingKeyCopy, _publishingConnectionState, _publishingInstructions, _publishingSettingsButton, _publishingOverlayButton];
 
     private void CreatePage(nint instance)
     {
@@ -156,8 +159,14 @@ internal sealed partial class GenesisPublishingTabController(IGenesisGuiNextShel
             _host.Tabs.PublishingRows.Count > 0 ? _host.Tabs.PublishingRows[0] : null, _host.Tabs.PublishingCommands.DiagnosticText, _host.Tabs.PublishingConnectionFeedback);
         _ = _host.PresentText(_publishingBasic, summary.Basic);
         _ = _host.PresentText(_publishingOptions, summary.Options);
-        _ = _host.PresentText(_publishingDiagnostic, (_publishingEditor is { } editor ? editor.Result.Message +
-            InlineErrorLabel(editor.Result.Field) + "\r\n" : "") + summary.Diagnostic);
+        var diagnosticText = (_publishingEditor is { } editor ? editor.Result.Message +
+            InlineErrorLabel(editor.Result.Field) + "\r\n" : "") + summary.Diagnostic;
+        if (!string.IsNullOrEmpty(_publishingOverlayFeedback))
+        {
+            diagnosticText += "\r\n" + _publishingOverlayFeedback;
+        }
+
+        _ = _host.PresentText(_publishingDiagnostic, diagnosticText);
         _ = _host.PresentVisible(_host.DetailsIdentity, ShowWindowHide);
     }
 
@@ -174,6 +183,11 @@ internal sealed partial class GenesisPublishingTabController(IGenesisGuiNextShel
                 _publishingSettingsWindow ??= new(_host.Owner, settings, () => _host.Tabs.PublishingCommands.CanInterrupt || _host.Tabs.PublishingCommands.CanFinish);
                 SystemGenesisGuiNextSettingsWindowFeedback.ReportIfFailed(_host.Owner, _publishingSettingsWindow.Show(), GenesisGuiNextSettingsWindowKind.Publishing);
             }
+            return true;
+        }
+        if (commandId == PublishingOverlayControlId && control == _publishingOverlayButton)
+        {
+            ShowOverlayMenu();
             return true;
         }
         if (commandId == PublishingKeyRevealControlId && control == _publishingKeyReveal)
@@ -221,8 +235,12 @@ internal sealed partial class GenesisPublishingTabController(IGenesisGuiNextShel
             Place(_publishingKeyCopy, layout.KeyCopy);
             Place(_publishingInstructions, layout.Instructions);
             Place(_host.DetailsIdentity, layout.Feedback);
+            _ = _host.PresentVisible(_publishingOverlayButton, ShowWindowHide);
         }
         _ = _host.PresentEnabled(_publishingSettingsButton, _host.Tabs.PublishingSettings is not null);
+        var overlay = _host.Tabs.PublishingOverlay;
+        _ = _host.PresentEnabled(_publishingOverlayButton, overlay is not null);
+        _ = _host.PresentText(_publishingOverlayButton, overlay is { IsRunning: true } ? "OBS オーバーレイ (ON)" : "OBS オーバーレイ…");
         _ = _host.PresentVisible(_host.DetailsDescription, ShowWindowHide);
         _ = _host.PresentVisible(_host.DetailsMetadata, ShowWindowHide);
         _ = _host.PresentText(_publishingInstructions, NovaObsPublishingConnectionPresentation.Instructions + "\r\n" +
@@ -241,8 +259,10 @@ internal sealed partial class GenesisPublishingTabController(IGenesisGuiNextShel
     internal bool DrawGuide(Win32DrawItem drawItem)
     {
         if (IsOwnerDrawButton(drawItem.ControlType) && drawItem.ControlId is
-            PublishingServerCopyControlId or PublishingKeyCopyControlId or PublishingKeyRevealControlId or PublishingSettingsControlId)
+            PublishingServerCopyControlId or PublishingKeyCopyControlId or PublishingKeyRevealControlId or PublishingSettingsControlId or PublishingOverlayControlId)
             return _host.DrawRecordingModeButton(drawItem,
+                drawItem.ControlId == PublishingOverlayControlId
+                    ? (_host.Tabs.PublishingOverlay is { IsRunning: true } ? "OBS オーバーレイ (ON)" : "OBS オーバーレイ…") :
                 drawItem.ControlId == PublishingSettingsControlId ? "配信設定…" :
                 drawItem.ControlId == PublishingKeyRevealControlId ? _host.Tabs.PublishingKeyRevealed ? "隠す" : "表示" : "コピー", false);
         if (!IsOwnerDrawStatic(drawItem.ControlType) || drawItem.ControlId != PublishingConnectionStateControlId) return false;
@@ -259,6 +279,174 @@ internal sealed partial class GenesisPublishingTabController(IGenesisGuiNextShel
         _ = DrawTextW(drawItem.DeviceContext, _host.Tabs.PublishingConnection.StateText, -1, ref rectangle,
             DrawTextNoPrefix | DrawTextSingleLine | DrawTextVerticalCenter | 0x8000);
         return true;
+    }
+
+    private void ShowOverlayMenu()
+    {
+        var overlay = _host.Tabs.PublishingOverlay;
+        if (overlay is null || _publishingOverlayButton == 0 || !GetWindowRect(_publishingOverlayButton, out var buttonRect))
+        {
+            return;
+        }
+
+        const uint menuFlagString = 0x0000;
+        const uint menuFlagGrayed = 0x0001;
+        const uint menuFlagChecked = 0x0008;
+        const uint menuFlagSeparator = 0x0800;
+        const uint trackPopupReturnCmd = 0x0100;
+        const uint trackPopupBottomAlign = 0x0020;
+
+        const uint cmdToggleEnabled = 1;
+        const uint cmdCopyCombined = 2;
+        const uint cmdCopyStatus = 3;
+        const uint cmdCopyComments = 4;
+        const uint cmdThemeDark = 5;
+        const uint cmdThemeLight = 6;
+        const uint cmdThemeCompact = 7;
+        const uint cmdOpenPreview = 8;
+
+        var menu = CreatePopupMenu();
+        if (menu == 0)
+        {
+            return;
+        }
+
+        try
+        {
+            var prefs = overlay.Preferences;
+            var isRunning = overlay.IsRunning;
+            var port = overlay.ActivePort;
+
+            _ = AppendMenuW(
+                menu,
+                menuFlagString | (isRunning ? menuFlagChecked : 0),
+                cmdToggleEnabled,
+                "OBS オーバーレイ出力を有効化");
+            var statusLabel = isRunning && port is { } activePort
+                ? $"待受中: http://127.0.0.1:{activePort}"
+                : "停止中（URL コピー時に自動開始）";
+            _ = AppendMenuW(menu, menuFlagString | menuFlagGrayed, 0, statusLabel);
+            _ = AppendMenuW(menu, menuFlagSeparator, 0, string.Empty);
+
+            _ = AppendMenuW(menu, menuFlagString, cmdCopyCombined, "統合オーバーレイ URL をコピー（ステータス＋コメント）");
+            _ = AppendMenuW(menu, menuFlagString, cmdCopyStatus, "ステータスバー URL をコピー（視聴者数・ビットレート・経過時間）");
+            _ = AppendMenuW(menu, menuFlagString, cmdCopyComments, "BBS コメント欄 URL をコピー（新着レス表示）");
+            _ = AppendMenuW(menu, menuFlagSeparator, 0, string.Empty);
+
+            _ = AppendMenuW(
+                menu,
+                menuFlagString | (prefs.Theme == PublishingOverlayTheme.Dark ? menuFlagChecked : 0),
+                cmdThemeDark,
+                "テーマ: ダーク（透過）");
+            _ = AppendMenuW(
+                menu,
+                menuFlagString | (prefs.Theme == PublishingOverlayTheme.Light ? menuFlagChecked : 0),
+                cmdThemeLight,
+                "テーマ: ライト（透過）");
+            _ = AppendMenuW(
+                menu,
+                menuFlagString | (prefs.Theme == PublishingOverlayTheme.Compact ? menuFlagChecked : 0),
+                cmdThemeCompact,
+                "テーマ: コンパクト");
+            _ = AppendMenuW(menu, menuFlagSeparator, 0, string.Empty);
+
+            _ = AppendMenuW(menu, menuFlagString, cmdOpenPreview, "ブラウザでプレビューを開く");
+
+            var selected = TrackPopupMenuEx(
+                menu,
+                trackPopupReturnCmd | trackPopupBottomAlign,
+                buttonRect.Left,
+                buttonRect.Top,
+                _host.Owner,
+                0);
+
+            switch (selected)
+            {
+                case cmdToggleEnabled:
+                    {
+                        var nextEnabled = !overlay.IsRunning;
+                        var ok = overlay.SetEnabled(nextEnabled);
+                        _publishingOverlayFeedback = ok
+                            ? (nextEnabled && overlay.ActivePort is { } p
+                                ? $"OBS オーバーレイを有効化しました (http://127.0.0.1:{p})"
+                                : "OBS オーバーレイを停止しました。")
+                            : (overlay.LastError ?? "OBS オーバーレイの起動に失敗しました。");
+                        break;
+                    }
+                case cmdCopyCombined:
+                case cmdCopyStatus:
+                case cmdCopyComments:
+                    {
+                        var kind = selected switch
+                        {
+                            cmdCopyStatus => PublishingOverlayKind.Status,
+                            cmdCopyComments => PublishingOverlayKind.Comments,
+                            _ => PublishingOverlayKind.Combined,
+                        };
+                        if (!overlay.EnsureRunning())
+                        {
+                            _publishingOverlayFeedback = overlay.LastError ?? "OBS オーバーレイの起動に失敗しました。";
+                            break;
+                        }
+
+                        var url = overlay.GetOverlayUrl(kind);
+                        if (!string.IsNullOrEmpty(url))
+                        {
+                            _ = GenesisChannelContextMenuNative.CopySourceToClipboard(_host.DetailsPane, url);
+                            _publishingOverlayFeedback = $"OBS オーバーレイ URL をコピーしました: {url}";
+                        }
+
+                        break;
+                    }
+                case cmdThemeDark:
+                    overlay.SetTheme(PublishingOverlayTheme.Dark);
+                    _publishingOverlayFeedback = "OBS オーバーレイのテーマを「ダーク（透過）」に変更しました。";
+                    break;
+                case cmdThemeLight:
+                    overlay.SetTheme(PublishingOverlayTheme.Light);
+                    _publishingOverlayFeedback = "OBS オーバーレイのテーマを「ライト（透過）」に変更しました。";
+                    break;
+                case cmdThemeCompact:
+                    overlay.SetTheme(PublishingOverlayTheme.Compact);
+                    _publishingOverlayFeedback = "OBS オーバーレイのテーマを「コンパクト」に変更しました。";
+                    break;
+                case cmdOpenPreview:
+                    {
+                        if (!overlay.EnsureRunning())
+                        {
+                            _publishingOverlayFeedback = overlay.LastError ?? "OBS オーバーレイの起動に失敗しました。";
+                            break;
+                        }
+
+                        var url = overlay.GetOverlayUrl(PublishingOverlayKind.Combined);
+                        if (Uri.TryCreate(url, UriKind.Absolute, out var uri) &&
+                            uri.Scheme == Uri.UriSchemeHttp &&
+                            string.Equals(uri.Host, "127.0.0.1", StringComparison.Ordinal))
+                        {
+                            try
+                            {
+                                _ = Process.Start(new ProcessStartInfo(uri.AbsoluteUri) { UseShellExecute = true });
+                                _publishingOverlayFeedback = $"OBS オーバーレイをブラウザで開きました: {uri.AbsoluteUri}";
+                            }
+                            catch
+                            {
+                                _publishingOverlayFeedback = "ブラウザでのプレビュー起動に失敗しました。";
+                            }
+                        }
+
+                        break;
+                    }
+            }
+
+            if (selected != 0)
+            {
+                SynchronizeGuide(true);
+            }
+        }
+        finally
+        {
+            _ = DestroyMenu(menu);
+        }
     }
 }
 

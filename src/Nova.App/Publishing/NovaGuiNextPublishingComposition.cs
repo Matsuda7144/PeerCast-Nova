@@ -55,6 +55,23 @@ internal sealed class NovaGuiNextPublishingComposition : INovaObsPublishingReadO
     internal INovaObsPublishingLifecycleController Lifecycle { get { lock (_gate) return _current.Lifecycle; } }
     internal INovaObsPublishingReadOnlyStatus Status => this;
     internal INovaGuiNextPublishingCommands Commands => this;
+    internal PublishingOverlayController? Overlay { get; set; }
+
+    internal PeerCast.Nova.Network.Publishing.ObsPublishOverlaySnapshot? ReadOverlaySnapshot()
+    {
+        Generation generation;
+        lock (_gate)
+        {
+            if (_closed)
+            {
+                return null;
+            }
+
+            generation = _current;
+        }
+
+        return generation.Lifecycle.ReadOverlaySnapshot();
+    }
 
     // Application-only; GUI continues to borrow the unchanged command interface.
     // Same gate as restart and factory admission. Closing never creates, starts

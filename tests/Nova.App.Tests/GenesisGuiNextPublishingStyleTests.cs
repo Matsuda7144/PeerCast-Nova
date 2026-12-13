@@ -25,7 +25,7 @@ public sealed class GenesisGuiNextPublishingStyleTests
             Assert.True(GenesisMainWindowLayout.TryResolve(S(size.Item1), S(size.Item2), dpi, out _, out _, out var list, out var details));
             var width = list.Width; var height = details.Bottom - list.Top;
             var layout = new GenesisGuiNextPublishingModernLayout(width, height);
-            GenesisGuiNextPublishingGuideRectangle[] boxes = [layout.Title, layout.Subtitle, layout.Start, layout.Finish, layout.Interrupt,
+            GenesisGuiNextPublishingGuideRectangle[] boxes = [layout.Title, layout.Subtitle, layout.Overlay, layout.Start, layout.Finish, layout.Interrupt,
                 layout.Settings, layout.State, layout.ServerLabel, layout.Server, layout.ServerCopy,
                 layout.KeyLabel, layout.Key, layout.Reveal, layout.KeyCopy, layout.Instructions, layout.Feedback,
                 layout.ObsTitle, layout.BasicTitle, layout.Basic, layout.OptionsTitle, layout.Options];
