@@ -174,7 +174,17 @@ internal sealed record NovaUpdateCheckResult(
     string? ReleasePageUrl,
     string? InstallerDownloadUrl,
     DateTimeOffset? PublishedAt,
-    string Message);
+    string Message,
+    string? InstallerAssetName = null,
+    string? ChecksumsDownloadUrl = null)
+{
+    public bool CanSelfUpdate =>
+        Status == NovaUpdateCheckStatus.UpdateAvailable &&
+        LatestVersion is not null &&
+        NovaReleaseUpdateChecker.IsSafePackageAssetFileName(InstallerAssetName) &&
+        NovaReleaseUpdateChecker.IsApprovedDownloadUrl(InstallerDownloadUrl) &&
+        NovaReleaseUpdateChecker.IsApprovedDownloadUrl(ChecksumsDownloadUrl);
+}
 
 internal sealed class NovaReleaseUpdateChecker : IDisposable
 {
@@ -234,6 +244,45 @@ internal sealed class NovaReleaseUpdateChecker : IDisposable
 
     public static bool IsApprovedDownloadUrl(string? url) =>
         IsApprovedGitHubUrl(url, ApprovedDownloadPrefix);
+
+    internal static bool IsSafePackageAssetFileName(string? fileName)
+    {
+        if (!IsSafeAssetFileNameCore(fileName))
+        {
+            return false;
+        }
+
+        return fileName!.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ||
+               fileName.EndsWith(".zip", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool IsSafeAssetFileNameCore(string? fileName)
+    {
+        if (string.IsNullOrWhiteSpace(fileName))
+        {
+            return false;
+        }
+
+        var trimmed = fileName.Trim();
+        if (!string.Equals(trimmed, fileName, StringComparison.Ordinal) ||
+            trimmed.Contains("..", StringComparison.Ordinal) ||
+            trimmed.Contains('/') ||
+            trimmed.Contains('\\') ||
+            !string.Equals(Path.GetFileName(trimmed), trimmed, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        foreach (var ch in trimmed)
+        {
+            if (char.IsControl(ch))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
 
     public static bool TryOpenApprovedReleaseUrl(string? url)
     {
@@ -423,7 +472,7 @@ internal sealed class NovaReleaseUpdateChecker : IDisposable
                     $"現在のバージョン {_currentVersion.ToTagString()} は最新です。");
             }
 
-            var downloadUrl = ExtractPreferredDownloadUrl(root);
+            var (assetName, downloadUrl, checksumsUrl) = ExtractReleaseAssets(root);
             if (latestVersion.CompareTo(_currentVersion) > 0 && approvedReleaseUrl is not null)
             {
                 return new NovaUpdateCheckResult(
@@ -433,7 +482,9 @@ internal sealed class NovaReleaseUpdateChecker : IDisposable
                     approvedReleaseUrl,
                     downloadUrl,
                     publishedAt,
-                    $"新しいバージョン {latestVersion.ToTagString()} が公開されています（現在: {_currentVersion.ToTagString()}）。");
+                    $"新しいバージョン {latestVersion.ToTagString()} が公開されています（現在: {_currentVersion.ToTagString()}）。",
+                    assetName,
+                    checksumsUrl);
             }
 
             return new NovaUpdateCheckResult(
@@ -443,7 +494,9 @@ internal sealed class NovaReleaseUpdateChecker : IDisposable
                 approvedReleaseUrl,
                 downloadUrl,
                 publishedAt,
-                $"現在のバージョン {_currentVersion.ToTagString()} は最新です。");
+                $"現在のバージョン {_currentVersion.ToTagString()} は最新です。",
+                assetName,
+                checksumsUrl);
         }
         catch (JsonException)
         {
@@ -451,14 +504,19 @@ internal sealed class NovaReleaseUpdateChecker : IDisposable
         }
     }
 
-    private static string? ExtractPreferredDownloadUrl(JsonElement root)
+    private static (string? AssetName, string? DownloadUrl, string? ChecksumsUrl) ExtractReleaseAssets(JsonElement root)
     {
         if (!root.TryGetProperty("assets", out var assetsProp) || assetsProp.ValueKind != JsonValueKind.Array)
         {
-            return null;
+            return (null, null, null);
         }
 
-        string? fallbackZipUrl = null;
+        string? setupName = null;
+        string? setupUrl = null;
+        string? zipName = null;
+        string? zipUrl = null;
+        string? checksumsUrl = null;
+
         foreach (var asset in assetsProp.EnumerateArray())
         {
             if (asset.ValueKind != JsonValueKind.Object)
@@ -473,24 +531,34 @@ internal sealed class NovaReleaseUpdateChecker : IDisposable
                 ? urlProp.GetString()
                 : null;
 
-            if (string.IsNullOrWhiteSpace(name) || !IsApprovedDownloadUrl(browserUrl))
+            if (!IsSafeAssetFileNameCore(name) || !IsApprovedDownloadUrl(browserUrl))
             {
                 continue;
             }
 
-            if (name.EndsWith("-win-x64-setup.exe", StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(name, "SHA256SUMS.txt", StringComparison.OrdinalIgnoreCase))
             {
-                return browserUrl;
+                checksumsUrl ??= browserUrl;
+                continue;
             }
 
-            if (fallbackZipUrl is null &&
-                name.EndsWith("-win-x64-self-contained.zip", StringComparison.OrdinalIgnoreCase))
+            if (setupUrl is null &&
+                name!.EndsWith("-win-x64-setup.exe", StringComparison.OrdinalIgnoreCase))
             {
-                fallbackZipUrl = browserUrl;
+                setupName = name;
+                setupUrl = browserUrl;
+            }
+            else if (zipUrl is null &&
+                     name!.EndsWith("-win-x64-self-contained.zip", StringComparison.OrdinalIgnoreCase))
+            {
+                zipName = name;
+                zipUrl = browserUrl;
             }
         }
 
-        return fallbackZipUrl;
+        return setupUrl is not null
+            ? (setupName, setupUrl, checksumsUrl)
+            : (zipName, zipUrl, checksumsUrl);
     }
 
     private NovaUpdateCheckResult CreateInvalidResponseResult() =>
