@@ -104,6 +104,29 @@ internal sealed class GenesisRelayTreeTabController
         RefreshScrollBarTheme();
     }
 
+    internal void RefreshTheme()
+    {
+        RefreshScrollBarTheme();
+        if (_unattachedGroupHandle != 0)
+        {
+            _itemColors[_unattachedGroupHandle] = GenesisGuiNextDesign.SecondaryText;
+        }
+
+        foreach (var node in _treeSnapshot.Nodes)
+        {
+            var key = GenesisRelayTreeSelection.Key(_treeSnapshot, node);
+            if (_treeItems.TryGetValue(key, out var item) && item.Handle != 0)
+            {
+                _itemColors[item.Handle] = GenesisRelayTreeNodePresentation.NodeTextColor(_treeSnapshot, node);
+            }
+        }
+
+        if (_relayTreeBody != 0 && IsWindow(_relayTreeBody))
+        {
+            _ = InvalidateRect(_relayTreeBody, 0, true);
+        }
+    }
+
     internal void RefreshScrollBarTheme()
     {
         if (_relayTreeChannels != 0 && IsWindow(_relayTreeChannels))

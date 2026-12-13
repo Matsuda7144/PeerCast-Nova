@@ -307,6 +307,80 @@ public sealed class BbsEnhancementsTests
         Assert.Equal(2, LibMpvPlaybackPlayerLauncher.SelectBbsPostForOsd(true, [post1, post2], BbsNgFilter.Empty)?.Number);
     }
 
+    public static IEnumerable<object[]> BbsPaletteContrastPairs()
+    {
+        foreach (var (name, palette) in new[]
+        {
+            ("Dark", LibMpvPlaybackBbsThemePalette.Dark),
+            ("Light", LibMpvPlaybackBbsThemePalette.Light),
+        })
+        {
+            yield return [name, "Body/Background", palette.Body, palette.Background];
+            yield return [name, "HeaderName/Background", palette.HeaderName, palette.Background];
+            yield return [name, "HeaderMeta/Background", palette.HeaderMeta, palette.Background];
+            yield return [name, "HeaderName/HoverHeader", palette.HeaderName, palette.HoverHeader];
+            yield return [name, "Body/PreviewBackground", palette.Body, palette.PreviewBackground];
+            yield return [name, "HeaderName/PreviewBackground", palette.HeaderName, palette.PreviewBackground];
+            yield return [name, "HeaderMeta/PreviewBackground", palette.HeaderMeta, palette.PreviewBackground];
+            yield return [name, "BarText/BarPanel", palette.BarText, palette.BarPanel];
+            yield return [name, "BarText/BarInput", palette.BarText, palette.BarInput];
+            yield return [name, "BarText/BarSelected", palette.BarText, palette.BarSelected];
+            yield return [name, "BarText/BarHover", palette.BarText, palette.BarHover];
+            yield return [name, "BarAccent/BarHover", palette.BarAccent, palette.BarHover];
+            yield return [name, "BarSecondaryText/BarInput", palette.BarSecondaryText, palette.BarInput];
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(BbsPaletteContrastPairs))]
+    public void LibMpvPlaybackBbsThemePalette_MaintainsWcagContrastInDarkAndLightModes(
+        string paletteName,
+        string pairName,
+        int foreground,
+        int background)
+    {
+        _ = paletteName;
+        _ = pairName;
+        static double Luminance(int color)
+        {
+            static double Component(int value)
+            {
+                var fraction = value / 255.0;
+                return fraction <= 0.04045 ? fraction / 12.92 : Math.Pow((fraction + 0.055) / 1.055, 2.4);
+            }
+
+            return 0.2126 * Component(color & 255) + 0.7152 * Component((color >> 8) & 255) + 0.0722 * Component((color >> 16) & 255);
+        }
+
+        var first = Luminance(foreground);
+        var second = Luminance(background);
+        Assert.True((Math.Max(first, second) + 0.05) / (Math.Min(first, second) + 0.05) >= 4.5);
+    }
+
+    [Fact]
+    public void LibMpvPlaybackBbsPopup_SupportsInitialLightThemeAndDynamicSwitchOnWindows()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        using var popup = new LibMpvPlaybackBbsPopup(0, 0, embedded: false, isLightTheme: true);
+        Assert.True(popup.IsLightTheme);
+        Assert.True(popup.HasLiveGdiBrushes);
+
+        popup.SetLightTheme(false);
+        Assert.False(popup.IsLightTheme);
+        Assert.True(popup.HasLiveGdiBrushes);
+
+        popup.SetLightTheme(true);
+        Assert.True(popup.IsLightTheme);
+        Assert.True(popup.HasLiveGdiBrushes);
+
+        popup.Dispose();
+        Assert.False(popup.HasLiveGdiBrushes);
+    }
+
     private sealed class StubHttpMessageHandler(Func<HttpRequestMessage, HttpResponseMessage> responder)
         : HttpMessageHandler
     {

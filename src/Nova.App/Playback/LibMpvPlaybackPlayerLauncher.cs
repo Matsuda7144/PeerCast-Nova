@@ -306,6 +306,7 @@ internal sealed class LibMpvPlaybackPlayerLauncher : IDailyPlaybackPlayerLaunche
             IsTimeshift = source.IsTimeshift || source.IsLocalRecordedFile,
             SupportsClipExport = source.ClipExportHandler is not null,
             ClipOutputDirectory = source.ClipOutputDirectory,
+            InitialLightTheme = GenesisGuiNextDesign.IsLightTheme,
         });
         Action<Func<LibMpvPlaybackWindowState, LibMpvPlaybackWindowState>>? applyWindowStateMutation = null;
         if (windowStateStore is not null)
@@ -379,6 +380,8 @@ internal sealed class LibMpvPlaybackPlayerLauncher : IDailyPlaybackPlayerLaunche
             _host.AudioDeviceSelected += OnAudioDeviceSelected;
             _host.VideoAdjustmentChanged += OnVideoAdjustmentChanged;
             _host.OsdMessageRequested += OnOsdMessageRequested;
+            GenesisGuiNextDesign.ThemeChanged += OnDesignThemeChanged;
+            _host.SetLightTheme(GenesisGuiNextDesign.IsLightTheme);
         }
 
         public uint WindowId { get; }
@@ -425,6 +428,7 @@ internal sealed class LibMpvPlaybackPlayerLauncher : IDailyPlaybackPlayerLaunche
 
         public async ValueTask DisposeAsync()
         {
+            GenesisGuiNextDesign.ThemeChanged -= OnDesignThemeChanged;
             _host.AudioStateChanged -= OnAudioStateChanged;
             _host.LoudnessNormalizationChanged -= OnLoudnessNormalizationChanged;
             _host.ScreenshotRequested -= OnScreenshotRequested;
@@ -506,6 +510,9 @@ internal sealed class LibMpvPlaybackPlayerLauncher : IDailyPlaybackPlayerLaunche
 
         private void OnOsdMessageRequested(string text, int durationMs) =>
             OsdMessageRequested?.Invoke(text, durationMs);
+
+        private void OnDesignThemeChanged() =>
+            _host.SetLightTheme(GenesisGuiNextDesign.IsLightTheme);
     }
 
     private sealed class Lifetime : IDailyPlaybackPlayerLifetime

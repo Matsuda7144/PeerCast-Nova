@@ -64,4 +64,31 @@ public sealed class GenesisGuiNextWindowChromeTests
     {
         Assert.Null(GenesisGuiNextWindowChrome.TryCreate(0));
     }
+
+    [Fact]
+    public void LightThemeUsesZeroDarkModeAndLightPaletteAndSupportsDynamicSwitch()
+    {
+        var isLight = true;
+        var values = new Dictionary<int, int> { [20] = 0, [35] = -1, [36] = -1 };
+        using (var chrome = new GenesisGuiNextWindowChrome(
+            () => false,
+            a => values[a],
+            (a, v) => { values[a] = v; return true; },
+            () => isLight))
+        {
+            Assert.Equal(0, values[20]);
+            Assert.Equal(GenesisGuiNextThemePalette.Light.Panel, values[35]);
+            Assert.Equal(GenesisGuiNextThemePalette.Light.Text, values[36]);
+
+            isLight = false;
+            chrome.Refresh();
+            Assert.Equal(1, values[20]);
+            Assert.Equal(GenesisGuiNextThemePalette.Dark.Panel, values[35]);
+            Assert.Equal(GenesisGuiNextThemePalette.Dark.Text, values[36]);
+        }
+
+        Assert.Equal(0, values[20]);
+        Assert.Equal(-1, values[35]);
+        Assert.Equal(-1, values[36]);
+    }
 }

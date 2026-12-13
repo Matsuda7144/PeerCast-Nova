@@ -6,15 +6,6 @@ namespace PeerCast.Nova.Windows;
 
 internal sealed class LibMpvPlaybackBbsPopup : IDisposable
 {
-    private const int ColorBackground = 0x002B1D0B;
-    private const int ColorBorder = 0x006D4920;
-    private const int ColorSeparator = 0x00463016;
-    private const int ColorHeaderName = 0x00FFBF00;
-    private const int ColorHeaderMeta = 0x00CBB69A;
-    private const int ColorBody = 0x00FFF7EC;
-    private const int ColorHoverHeader = 0x003D2A13;
-    private const int ColorPreviewBackground = 0x001E1408;
-    private const int ColorPreviewBorder = 0x0000BFFF;
     internal const int ColorScrollbarTrack = 0x00382613;
     internal const int ColorScrollbarThumb = 0x00664D2E;
 
@@ -63,6 +54,8 @@ internal sealed class LibMpvPlaybackBbsPopup : IDisposable
     private readonly WindowProcedure _windowProcedure;
     private ushort _classAtom;
     private nint _window;
+    private bool _isLightTheme;
+    private LibMpvPlaybackBbsThemePalette _palette;
     private nint _backgroundBrush;
     private nint _borderBrush;
     private nint _separatorBrush;
@@ -92,24 +85,26 @@ internal sealed class LibMpvPlaybackBbsPopup : IDisposable
     private bool _visible;
     private bool _disposed;
 
-    public LibMpvPlaybackBbsPopup(nint instance, nint ownerWindow, bool embedded = false)
+    public LibMpvPlaybackBbsPopup(nint instance, nint ownerWindow, bool embedded = false, bool isLightTheme = false)
     {
         _instance = instance;
         _ownerWindow = ownerWindow;
         _embedded = embedded;
+        _isLightTheme = isLightTheme;
+        _palette = LibMpvPlaybackBbsThemePalette.For(isLightTheme);
         _className = embedded
             ? $"PeerCastNovaBbsSidePanel-{Guid.NewGuid():N}"
             : $"PeerCastNovaBbsPopup-{Guid.NewGuid():N}";
         _windowProcedure = ProcessWindowMessage;
 
-        _backgroundBrush = CreateSolidBrush(ColorBackground);
-        _borderBrush = CreateSolidBrush(ColorBorder);
-        _separatorBrush = CreateSolidBrush(ColorSeparator);
-        _scrollbarTrackBrush = CreateSolidBrush(ColorScrollbarTrack);
-        _scrollbarThumbBrush = CreateSolidBrush(ColorScrollbarThumb);
-        _hoverHeaderBrush = CreateSolidBrush(ColorHoverHeader);
-        _previewBackgroundBrush = CreateSolidBrush(ColorPreviewBackground);
-        _previewBorderBrush = CreateSolidBrush(ColorPreviewBorder);
+        _backgroundBrush = CreateSolidBrush(_palette.Background);
+        _borderBrush = CreateSolidBrush(_palette.Border);
+        _separatorBrush = CreateSolidBrush(_palette.Separator);
+        _scrollbarTrackBrush = CreateSolidBrush(_palette.ScrollbarTrack);
+        _scrollbarThumbBrush = CreateSolidBrush(_palette.ScrollbarThumb);
+        _hoverHeaderBrush = CreateSolidBrush(_palette.HoverHeader);
+        _previewBackgroundBrush = CreateSolidBrush(_palette.PreviewBackground);
+        _previewBorderBrush = CreateSolidBrush(_palette.PreviewBorder);
         _arrowCursor = LoadCursorW(0, (nint)CursorArrow);
         _handCursor = LoadCursorW(0, (nint)CursorHand);
 
@@ -157,6 +152,8 @@ internal sealed class LibMpvPlaybackBbsPopup : IDisposable
 
     public bool IsVisible => _visible && _window != 0;
 
+    internal bool IsLightTheme => _isLightTheme;
+
     public nint Handle => _window;
 
     internal bool HasScrollbarTrackBrush => _scrollbarTrackBrush != 0;
@@ -172,6 +169,70 @@ internal sealed class LibMpvPlaybackBbsPopup : IDisposable
         _hoverHeaderBrush != 0 ||
         _previewBackgroundBrush != 0 ||
         _previewBorderBrush != 0;
+
+    public void SetLightTheme(bool isLightTheme)
+    {
+        if (_disposed || _isLightTheme == isLightTheme)
+        {
+            return;
+        }
+
+        var nextPalette = LibMpvPlaybackBbsThemePalette.For(isLightTheme);
+        var nextBackground = CreateSolidBrush(nextPalette.Background);
+        var nextBorder = CreateSolidBrush(nextPalette.Border);
+        var nextSeparator = CreateSolidBrush(nextPalette.Separator);
+        var nextScrollbarTrack = CreateSolidBrush(nextPalette.ScrollbarTrack);
+        var nextScrollbarThumb = CreateSolidBrush(nextPalette.ScrollbarThumb);
+        var nextHoverHeader = CreateSolidBrush(nextPalette.HoverHeader);
+        var nextPreviewBackground = CreateSolidBrush(nextPalette.PreviewBackground);
+        var nextPreviewBorder = CreateSolidBrush(nextPalette.PreviewBorder);
+
+        if (OperatingSystem.IsWindows() &&
+            (nextBackground == 0 ||
+             nextBorder == 0 ||
+             nextSeparator == 0 ||
+             nextScrollbarTrack == 0 ||
+             nextScrollbarThumb == 0 ||
+             nextHoverHeader == 0 ||
+             nextPreviewBackground == 0 ||
+             nextPreviewBorder == 0))
+        {
+            DeleteBrush(ref nextBackground);
+            DeleteBrush(ref nextBorder);
+            DeleteBrush(ref nextSeparator);
+            DeleteBrush(ref nextScrollbarTrack);
+            DeleteBrush(ref nextScrollbarThumb);
+            DeleteBrush(ref nextHoverHeader);
+            DeleteBrush(ref nextPreviewBackground);
+            DeleteBrush(ref nextPreviewBorder);
+            return;
+        }
+
+        DeleteBrush(ref _backgroundBrush);
+        DeleteBrush(ref _borderBrush);
+        DeleteBrush(ref _separatorBrush);
+        DeleteBrush(ref _scrollbarTrackBrush);
+        DeleteBrush(ref _scrollbarThumbBrush);
+        DeleteBrush(ref _hoverHeaderBrush);
+        DeleteBrush(ref _previewBackgroundBrush);
+        DeleteBrush(ref _previewBorderBrush);
+
+        _backgroundBrush = nextBackground;
+        _borderBrush = nextBorder;
+        _separatorBrush = nextSeparator;
+        _scrollbarTrackBrush = nextScrollbarTrack;
+        _scrollbarThumbBrush = nextScrollbarThumb;
+        _hoverHeaderBrush = nextHoverHeader;
+        _previewBackgroundBrush = nextPreviewBackground;
+        _previewBorderBrush = nextPreviewBorder;
+        _isLightTheme = isLightTheme;
+        _palette = nextPalette;
+
+        if (_window != 0 && IsWindow(_window))
+        {
+            _ = InvalidateRect(_window, 0, true);
+        }
+    }
 
     public void UpdatePosts(IReadOnlyList<BbsPost> posts, string? emptyMessage) =>
         UpdatePosts(posts, BbsNgFilter.Empty, emptyMessage);
@@ -687,7 +748,7 @@ internal sealed class LibMpvPlaybackBbsPopup : IDisposable
                     Right = client.Right - PaddingX,
                     Bottom = client.Bottom - PaddingY,
                 };
-                _ = SetTextColor(hdc, ColorHeaderMeta);
+                _ = SetTextColor(hdc, _palette.HeaderMeta);
                 _ = DrawTextW(hdc, text, text.Length, ref emptyRect, DrawTextWrap);
                 return;
             }
@@ -729,7 +790,7 @@ internal sealed class LibMpvPlaybackBbsPopup : IDisposable
                     _ = FillRect(hdc, ref highlightRect, _hoverHeaderBrush);
                 }
 
-                _ = SetTextColor(hdc, ColorHeaderName);
+                _ = SetTextColor(hdc, _palette.HeaderName);
                 _ = DrawTextW(hdc, header, header.Length, ref headerRect, DrawTextSingleLineEllipsis);
 
                 var bodyTop = clampedTop + headerHeight + HeaderGap;
@@ -743,7 +804,7 @@ internal sealed class LibMpvPlaybackBbsPopup : IDisposable
                 if (bodyTop < bottomY)
                 {
                     var drawBodyRect = bodyRect;
-                    _ = SetTextColor(hdc, ColorBody);
+                    _ = SetTextColor(hdc, _palette.Body);
                     _ = DrawTextW(hdc, body, body.Length, ref drawBodyRect, DrawTextWrap);
                 }
 
@@ -885,7 +946,7 @@ internal sealed class LibMpvPlaybackBbsPopup : IDisposable
             Right = cardRect.Right - 8,
             Bottom = Math.Min(cardRect.Bottom - 4, y + titleHeight),
         };
-        _ = SetTextColor(hdc, ColorHeaderMeta);
+        _ = SetTextColor(hdc, _palette.HeaderMeta);
         _ = DrawTextW(hdc, title, title.Length, ref titleRect, DrawTextSingleLineEllipsis);
         y += titleHeight + 4;
 
@@ -899,7 +960,7 @@ internal sealed class LibMpvPlaybackBbsPopup : IDisposable
                 Right = cardRect.Right - 8,
                 Bottom = Math.Min(cardRect.Bottom - 4, y + entry.HeaderHeight),
             };
-            _ = SetTextColor(hdc, ColorHeaderName);
+            _ = SetTextColor(hdc, _palette.HeaderName);
             _ = DrawTextW(hdc, entry.Header, entry.Header.Length, ref headerRect, DrawTextSingleLineEllipsis);
             y += entry.HeaderHeight + HeaderGap;
 
@@ -915,7 +976,7 @@ internal sealed class LibMpvPlaybackBbsPopup : IDisposable
                 Right = cardRect.Right - 8,
                 Bottom = Math.Min(cardRect.Bottom - 4, y + entry.BodyHeight),
             };
-            _ = SetTextColor(hdc, ColorBody);
+            _ = SetTextColor(hdc, _palette.Body);
             _ = DrawTextW(hdc, entry.Body, entry.Body.Length, ref bodyRect, DrawTextWrap);
             y += entry.BodyHeight + 4;
         }

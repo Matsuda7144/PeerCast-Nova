@@ -74,6 +74,7 @@ internal sealed partial class GenesisIntegratedSettingsController
         .. SettingsButtons,
         .. SettingsTexts,
         .. BackupSettingsTexts,
+        .. AppearanceTexts,
         _settingsPath,
         _externalPlayerArgs,
         _timeshiftRetentionInput,
@@ -468,7 +469,7 @@ internal sealed partial class GenesisIntegratedSettingsController
 
     internal bool PaintText(nint control, uint message)
     {
-        if (!(SettingsTexts.Contains(control) || NetworkSettingsTexts.Contains(control) || BackupSettingsTexts.Contains(control)))
+        if (!(SettingsTexts.Contains(control) || NetworkSettingsTexts.Contains(control) || BackupSettingsTexts.Contains(control) || AppearanceTexts.Contains(control)))
         {
             return false;
         }
@@ -506,6 +507,7 @@ internal sealed partial class GenesisIntegratedSettingsController
                 }
                 : ((control == _generalStatus || control == _connectionStatus) && SettingsError ||
                     control == _natSettingsStatus && _natSettingsError ||
+                    control == _appearanceStatus && _appearanceError ||
                     control == _updateStatus && !_checkingUpdates && _lastUpdateResult?.Status == NovaUpdateCheckStatus.Failed)
                     ? GenesisGuiNextDesign.Warning
                     : title ? GenesisGuiNextDesign.Text : GenesisGuiNextDesign.SecondaryText;
@@ -516,7 +518,7 @@ internal sealed partial class GenesisIntegratedSettingsController
                 color,
                 title ? _host.CardTitleFontHandle : _host.VisualFontHandle,
                 control,
-                control == _generalNotice || control == _generalStatus || control == _backupSummary || control == _updateStatus || control == _natSettingsStatus || control == _connectionPortCheckStatus || ConnectionCategory && ConnectionBodyTexts.Contains(control)
+                control == _generalNotice || control == _generalStatus || control == _backupSummary || control == _updateStatus || control == _natSettingsStatus || control == _connectionPortCheckStatus || control == _appearanceStatus || ConnectionCategory && ConnectionBodyTexts.Contains(control)
                     ? 0x0010u | 0x8000
                     : DrawTextSingleLine | DrawTextVerticalCenter | 0x8000);
             return true;
@@ -541,6 +543,10 @@ internal sealed partial class GenesisIntegratedSettingsController
             draw.ControlId == NotificationsCategoryId && _settingsCategory == GenesisIntegratedSettingsCategory.Notifications ||
             draw.ControlId == BackupCategoryId && _settingsCategory == GenesisIntegratedSettingsCategory.Backup ||
             draw.ControlId == UpdateCategoryId && _settingsCategory == GenesisIntegratedSettingsCategory.Update ||
+            draw.ControlId == AppearanceCategoryId && _settingsCategory == GenesisIntegratedSettingsCategory.Appearance ||
+            draw.ControlId == ThemeDarkChoiceId && AppearanceCategory && GenesisGuiNextDesign.CurrentMode == PeerCast.Nova.Foundation.Configuration.NovaThemeMode.Dark ||
+            draw.ControlId == ThemeLightChoiceId && AppearanceCategory && GenesisGuiNextDesign.CurrentMode == PeerCast.Nova.Foundation.Configuration.NovaThemeMode.Light ||
+            draw.ControlId == ThemeSystemChoiceId && AppearanceCategory && GenesisGuiNextDesign.CurrentMode == PeerCast.Nova.Foundation.Configuration.NovaThemeMode.System ||
             draw.ControlId == InternalPlayerChoiceId && PlaybackCategory && _pathSettings?.PlayerMode == GenesisPlaybackPlayerMode.Internal ||
             draw.ControlId == ExternalPlayerChoiceId && PlaybackCategory && _pathSettings?.PlayerMode == GenesisPlaybackPlayerMode.External;
         var disabled = (draw.ItemState & DrawItemDisabled) != 0;

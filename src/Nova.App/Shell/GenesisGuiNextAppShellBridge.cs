@@ -117,12 +117,12 @@ internal sealed partial class GenesisGuiNextAppShellBridge : IAsyncDisposable
     private const uint WindowMessageKeyUp = 0x0101;
     private const uint WindowMessageListViewSetItemState = ListViewMessageFirst + 43;
     // Win32 COLORREF stores channels in BGR order.
-    internal const int BackgroundColor = 0x00412917;
-    internal const int UnselectedColor = 0x00412917;
-    internal const int SelectedColor = 0x006A4629;
-    internal const int AccentColor = 0xFF8C3A;
-    internal const int TextColor = 0x00F7F4F2;
-    internal const int DisabledTextColor = 0x009D9188;
+    internal static int BackgroundColor => GenesisGuiNextDesign.WindowBackgroundFallback;
+    internal static int UnselectedColor => GenesisGuiNextDesign.WindowBackgroundFallback;
+    internal static int SelectedColor => GenesisGuiNextDesign.Selected;
+    internal static int AccentColor => GenesisGuiNextDesign.Accent;
+    internal static int TextColor => GenesisGuiNextDesign.Text;
+    internal static int DisabledTextColor => GenesisGuiNextDesign.DisabledText;
     internal const int TransparentBackgroundMode = 1;
     internal const uint DrawTextSingleLine = 0x0020;
     internal const uint DrawTextVerticalCenter = 0x0004;
@@ -133,10 +133,10 @@ internal sealed partial class GenesisGuiNextAppShellBridge : IAsyncDisposable
     private const uint DrawItemTypeStatic = 5; // ODT_STATIC in WinUser.h (ODT_LISTBOX is 2).
     private const nuint ListViewSubclassIdentifier = 0x7144231;
     private const int AccentWidth = 5;
-    private const int PlaybackAccentColor = 0x00B87832;
-    private const int StopAccentColor = 0x003C43D8;
-    private const int RecordingAccentColor = 0x000030E0;
-    internal const int WarningTextColor = 0x000055FF;
+    private static int PlaybackAccentColor => GenesisGuiNextDesign.PrimaryButton;
+    private static int StopAccentColor => GenesisGuiNextDesign.Recording;
+    private static int RecordingAccentColor => GenesisGuiNextDesign.Recording;
+    internal static int WarningTextColor => GenesisGuiNextDesign.Warning;
     private static readonly ConcurrentDictionary<nint, AppShellState> StatesByContainer = new();
     private static readonly ConcurrentDictionary<nint, AppShellState> StatesByListView = new();
     private static readonly Win32WindowProcedure WindowProcedureDelegate = ProcessWindowMessage;

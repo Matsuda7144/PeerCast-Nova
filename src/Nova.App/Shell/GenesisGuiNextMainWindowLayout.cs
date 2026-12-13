@@ -243,7 +243,7 @@ internal sealed partial class GenesisGuiNextAppShellBridge
                     return;
                 }
 
-                const uint background = GenesisGuiNextDesign.Background;
+                var background = (uint)GenesisGuiNextDesign.Background;
                 var bgBrush = CreateSolidBrush(background);
                 if (bgBrush != 0)
                 {

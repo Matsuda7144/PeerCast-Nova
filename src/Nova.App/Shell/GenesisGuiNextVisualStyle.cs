@@ -15,7 +15,11 @@ internal sealed partial class GenesisGuiNextAppShellBridge
             _ = RemoveWindowSubclass(window, VisualProcedure, id);
         else if (StatesByOwner.TryGetValue((nint)owner, out var state))
         {
-            if (window == (nint)owner && message is (0x001A or 0x031A)) state.RefreshWindowChrome();
+            if (window == (nint)owner && message is (0x001A or 0x031A))
+            {
+                GenesisGuiNextDesign.RefreshSystemTheme();
+                state.RefreshWindowChrome();
+            }
             if (window == (nint)owner && message == 0x0010 && !state.Publishing.CanLeaveEditor()) return 0;
             if (state.Publishing.HandleInlineControlMessage(window, message, wParam)) return 0;
             if (state.Settings.HandleControlMessage(window, message, wParam)) return 0;
@@ -159,12 +163,7 @@ internal sealed partial class GenesisGuiNextAppShellBridge
 
         internal void AttachVisuals()
         {
-            _mainBrush = CreateSolidBrush(GenesisGuiNextDesign.Background);
-            _sidebarBrush = CreateSolidBrush(GenesisGuiNextDesign.Sidebar);
-            _topBrush = CreateSolidBrush(GenesisGuiNextDesign.Panel);
-            _inputBrush = CreateSolidBrush(GenesisGuiNextDesign.Input);
-            _listBrush = CreateSolidBrush(GenesisGuiNextDesign.List);
-            _headerBrush = CreateSolidBrush(GenesisGuiNextDesign.Header);
+            CreateVisualBrushes();
             foreach (var control in VisualSubclassControls)
                 _ = SetWindowSubclass(control, VisualProcedure, VisualSubclassId, (nuint)_owner);
             _listHeader = SendMessageW(_listView, 0x101F, 0, 0);
@@ -174,11 +173,70 @@ internal sealed partial class GenesisGuiNextAppShellBridge
                 _ = SetWindowSubclass(_listHeader, VisualProcedure, VisualSubclassId, (nuint)_owner);
             }
             _windowChrome = GenesisGuiNextWindowChrome.TryCreate(_owner);
+            GenesisGuiNextDesign.ThemeChanged += OnDesignThemeChanged;
+        }
+
+        private void OnDesignThemeChanged() => PostPublishingUi(ApplyThemeChange);
+
+        private void CreateVisualBrushes()
+        {
+            _mainBrush = CreateSolidBrush((uint)GenesisGuiNextDesign.Background);
+            _sidebarBrush = CreateSolidBrush((uint)GenesisGuiNextDesign.Sidebar);
+            _topBrush = CreateSolidBrush((uint)GenesisGuiNextDesign.Panel);
+            _inputBrush = CreateSolidBrush((uint)GenesisGuiNextDesign.Input);
+            _listBrush = CreateSolidBrush((uint)GenesisGuiNextDesign.List);
+            _headerBrush = CreateSolidBrush((uint)GenesisGuiNextDesign.Header);
+        }
+
+        internal void ApplyThemeChange()
+        {
+            if (Volatile.Read(ref _detached) != 0)
+            {
+                return;
+            }
+
+            var newMain = CreateSolidBrush((uint)GenesisGuiNextDesign.Background);
+            var newSidebar = CreateSolidBrush((uint)GenesisGuiNextDesign.Sidebar);
+            var newTop = CreateSolidBrush((uint)GenesisGuiNextDesign.Panel);
+            var newInput = CreateSolidBrush((uint)GenesisGuiNextDesign.Input);
+            var newList = CreateSolidBrush((uint)GenesisGuiNextDesign.List);
+            var newHeader = CreateSolidBrush((uint)GenesisGuiNextDesign.Header);
+            if (newMain == 0 || newSidebar == 0 || newTop == 0 || newInput == 0 || newList == 0 || newHeader == 0)
+            {
+                foreach (var brush in new[] { newMain, newSidebar, newTop, newInput, newList, newHeader })
+                {
+                    if (brush != 0) _ = DeleteObject(brush);
+                }
+
+                return;
+            }
+
+            foreach (var oldBrush in new[] { _mainBrush, _sidebarBrush, _topBrush, _inputBrush, _listBrush, _headerBrush })
+            {
+                if (oldBrush != 0) _ = DeleteObject(oldBrush);
+            }
+
+            _mainBrush = newMain;
+            _sidebarBrush = newSidebar;
+            _topBrush = newTop;
+            _inputBrush = newInput;
+            _listBrush = newList;
+            _headerBrush = newHeader;
+
+            _windowChrome?.Refresh();
+            RefreshScrollBarThemes();
+            _relayTree.RefreshTheme();
+            RefreshTopStatus();
+            if (_owner != 0 && IsWindow(_owner))
+            {
+                _ = RedrawWindow(_owner, 0, 0, 0x0001 | 0x0004 | 0x0080 | 0x0400 | 0x0100);
+            }
         }
 
         internal void DetachVisuals()
         {
             if (Interlocked.Exchange(ref _visualsDetached, 1) != 0) return;
+            GenesisGuiNextDesign.ThemeChanged -= OnDesignThemeChanged;
             HideHoverTooltip();
             _windowChrome?.Dispose(); _windowChrome = null;
             if (_listHeader != 0 && IsWindow(_listHeader)) _ = RemoveWindowSubclass(_listHeader, VisualProcedure, VisualSubclassId);

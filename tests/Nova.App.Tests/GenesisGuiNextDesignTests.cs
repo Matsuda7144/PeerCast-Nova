@@ -1,3 +1,5 @@
+using PeerCast.Nova.Foundation.Configuration;
+
 namespace PeerCast.Nova.App.Tests;
 
 public sealed class GenesisGuiNextDesignTests
@@ -13,18 +15,64 @@ public sealed class GenesisGuiNextDesignTests
         Assert.NotEqual(GenesisGuiNextDesign.Selected, GenesisGuiNextDesign.NavigationBackground(false, hot));
     }
 
-    [Theory]
-    [InlineData(GenesisGuiNextDesign.Text, GenesisGuiNextDesign.List)]
-    [InlineData(GenesisGuiNextDesign.Text, GenesisGuiNextDesign.Selected)]
-    [InlineData(GenesisGuiNextDesign.Text, GenesisGuiNextDesign.Hover)]
-    [InlineData(GenesisGuiNextDesign.SecondaryText, GenesisGuiNextDesign.Header)]
-    [InlineData(GenesisGuiNextDesign.SecondaryText, GenesisGuiNextDesign.Panel)]
-    [InlineData(GenesisGuiNextDesign.SecondaryText, GenesisGuiNextDesign.Input)]
-    public void MainTextAndSecondaryLabelsRemainReadable(int foreground, int background)
+    public static IEnumerable<object[]> PaletteReadabilityPairs()
     {
+        foreach (var (name, palette) in new[]
+        {
+            ("Dark", GenesisGuiNextThemePalette.Dark),
+            ("Light", GenesisGuiNextThemePalette.Light),
+        })
+        {
+            yield return [name, "Text/List", palette.Text, palette.List];
+            yield return [name, "Text/Selected", palette.Text, palette.Selected];
+            yield return [name, "Text/Hover", palette.Text, palette.Hover];
+            yield return [name, "SecondaryText/Header", palette.SecondaryText, palette.Header];
+            yield return [name, "SecondaryText/Panel", palette.SecondaryText, palette.Panel];
+            yield return [name, "SecondaryText/Input", palette.SecondaryText, palette.Input];
+            yield return [name, "PrimaryButtonText/PrimaryButton", palette.PrimaryButtonText, palette.PrimaryButton];
+            yield return [name, "Success/Panel", palette.Success, palette.Panel];
+            yield return [name, "Recording/Panel", palette.Recording, palette.Panel];
+            yield return [name, "Warning/Panel", palette.Warning, palette.Panel];
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(PaletteReadabilityPairs))]
+    public void MainTextAndSecondaryLabelsRemainReadable(string paletteName, string pairName, int foreground, int background)
+    {
+        _ = paletteName;
+        _ = pairName;
         var first = Luminance(foreground);
         var second = Luminance(background);
         Assert.True((Math.Max(first, second) + 0.05) / (Math.Min(first, second) + 0.05) >= 4.5);
+    }
+
+    [Theory]
+    [InlineData(null, NovaThemeMode.Dark)]
+    [InlineData("", NovaThemeMode.Dark)]
+    [InlineData("unknown", NovaThemeMode.Dark)]
+    [InlineData("Dark", NovaThemeMode.Dark)]
+    [InlineData(" light ", NovaThemeMode.Light)]
+    [InlineData("SYSTEM", NovaThemeMode.System)]
+    public void ThemeModeParserHandlesKnownAndFallbackValues(string? raw, NovaThemeMode expected)
+    {
+        Assert.Equal(expected, NovaThemeModeParser.Parse(raw));
+    }
+
+    [Theory]
+    [InlineData(NovaThemeMode.Dark, true, false)]
+    [InlineData(NovaThemeMode.Dark, false, false)]
+    [InlineData(NovaThemeMode.Light, false, true)]
+    [InlineData(NovaThemeMode.System, true, true)]
+    [InlineData(NovaThemeMode.System, false, false)]
+    [InlineData(NovaThemeMode.System, null, false)]
+    public void ResolveEffectiveThemeFollowsModeAndSystemPreference(
+        NovaThemeMode mode,
+        bool? systemUsesLight,
+        bool expectedLight)
+    {
+        var expected = expectedLight ? GenesisGuiNextEffectiveTheme.Light : GenesisGuiNextEffectiveTheme.Dark;
+        Assert.Equal(expected, GenesisGuiNextTheme.ResolveEffectiveTheme(mode, () => systemUsesLight));
     }
 
     private static double Luminance(int color)

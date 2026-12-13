@@ -46,7 +46,7 @@ internal sealed partial class GenesisGuiNextAppShellBridge
         }
 
         var className = $"PeerCastNovaGenesisShell-{Guid.NewGuid():N}";
-        var backgroundBrush = CreateSolidBrush((uint)BackgroundColor);
+        var backgroundBrush = CreateSolidBrush((uint)GenesisGuiNextDesign.Background);
         if (backgroundBrush == 0)
         {
             return null;

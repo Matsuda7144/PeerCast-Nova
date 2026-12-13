@@ -15,7 +15,9 @@ internal sealed class GenesisGuiNextPublishingSettingsWindow : IGenesisPublishin
     private const string ClassName = "PeerCastNovaPublishingSettingsV1";
     private const uint Close = 0x0010, NcDestroy = 0x0082, Command = 0x0111, Saved = 0x8001, CloseRequested = 0x8002;
     private const int SaveId = 1020, CancelId = 1021, StatusId = 1022, NoticeId = 1023, RevisionId = 1024;
-    private const uint Background = 0x00412917, EditBackground = 0x00503927, TextColor = 0x00F7F4F2;
+    private static uint Background => (uint)GenesisGuiNextDesign.Panel;
+    private static uint EditBackground => (uint)GenesisGuiNextDesign.Input;
+    private static uint TextColor => (uint)GenesisGuiNextDesign.Text;
     internal static readonly string[] FieldLabels = ["チャンネル名", "ジャンル", "概要", "配信者コメント", "コンタクトURL", "ビットレート (kbps)"];
     private static readonly ConcurrentDictionary<nint, WindowState> States = new();
     private static readonly Win32WindowProcedure Procedure = ProcessMessage;
@@ -160,6 +162,7 @@ internal sealed class GenesisGuiNextPublishingSettingsWindow : IGenesisPublishin
         private readonly PublishingSettingsEditor _editor = new(settings);
         internal nint Brush { get; } = CreateSolidBrush(Background);
         private readonly nint _editBrush = CreateSolidBrush(EditBackground);
+        private readonly GenesisGuiNextWindowChrome? _chrome = GenesisGuiNextWindowChrome.TryCreate(window);
         private readonly List<ControlBounds> _controls = [];
         private readonly List<ObsPublishLanInterface> _lanChoices = [];
         private readonly CancellationTokenSource _stop = new();
@@ -167,7 +170,7 @@ internal sealed class GenesisGuiNextPublishingSettingsWindow : IGenesisPublishin
         private bool _ready, _saving;
         private volatile bool _saveFailed;
         private int _scroll, _page;
-        private uint _statusColor = 0x0000A5FF;
+        private uint _statusColor = (uint)GenesisGuiNextDesign.Warning;
         private int _closed;
         internal bool Closed => Volatile.Read(ref _closed) != 0;
 
@@ -441,7 +444,7 @@ internal sealed class GenesisGuiNextPublishingSettingsWindow : IGenesisPublishin
         internal nint Color(nint dc, nint control, bool edit)
         {
             var id = GetDlgCtrlID(control);
-            _ = SetTextColor(dc, id == StatusId ? _statusColor : id is 1030 or 1031 ? 0x00FF8DADu : TextColor);
+            _ = SetTextColor(dc, id == StatusId ? _statusColor : id is 1030 or 1031 ? (uint)GenesisGuiNextDesign.Accent : TextColor);
             _ = SetBkColor(dc, edit ? EditBackground : Background);
             return edit ? _editBrush : Brush;
         }
@@ -449,17 +452,20 @@ internal sealed class GenesisGuiNextPublishingSettingsWindow : IGenesisPublishin
         {
             var item = Marshal.PtrToStructure<Win32DrawItem>(parameter);
             if (item.ControlId is not (SaveId or CancelId)) return;
-            var brush = CreateSolidBrush((item.ItemState & 4) != 0 ? EditBackground : 0x00995D25);
+            var disabled = (item.ItemState & 4) != 0;
+            var isSave = item.ControlId == SaveId;
+            var colors = GenesisGuiNextDesign.TopButtonColors(isSave, disabled, hot: false, pressed: (item.ItemState & 1) != 0, focused: (item.ItemState & 0x10) != 0);
+            var brush = CreateSolidBrush((uint)colors.Background);
             try { _ = FillRect(item.DeviceContext, ref item.ItemRectangle, brush); }
             finally { if (brush != 0) _ = DeleteObject(brush); }
             _ = SetBkMode(item.DeviceContext, 1);
-            _ = SetTextColor(item.DeviceContext, TextColor);
+            _ = SetTextColor(item.DeviceContext, colors.Text);
             var previousFont = SelectObject(item.DeviceContext, SendMessageW(item.ControlWindow, 0x0031, 0, 0));
-            _ = DrawTextW(item.DeviceContext, item.ControlId == SaveId ? "保存" : "キャンセル", -1, ref item.ItemRectangle, 0x0825);
+            _ = DrawTextW(item.DeviceContext, isSave ? "保存" : "キャンセル", -1, ref item.ItemRectangle, 0x0825);
             if (previousFont != 0 && previousFont != -1) _ = SelectObject(item.DeviceContext, previousFont);
             if ((item.ItemState & 0x10) != 0) _ = DrawFocusRect(item.DeviceContext, ref item.ItemRectangle);
         }
-        internal void ShowFailure() { if (!Closed) { _statusColor = 0x006078FF; SetText(StatusId, "操作を完了できませんでした。入力内容を確認してください。"); } }
+        internal void ShowFailure() { if (!Closed) { _statusColor = (uint)GenesisGuiNextDesign.Recording; SetText(StatusId, "操作を完了できませんでした。入力内容を確認してください。"); } }
         internal void CloseNative(bool restoreFocus)
         {
             if (Closed) return;
@@ -471,6 +477,7 @@ internal sealed class GenesisGuiNextPublishingSettingsWindow : IGenesisPublishin
         {
             if (Interlocked.Exchange(ref _closed, 1) != 0) return;
             _editor.Dispose();
+            _chrome?.Dispose();
             _ = DeleteObject(Brush);
             _ = DeleteObject(_editBrush);
             _ = ReleaseAsync();

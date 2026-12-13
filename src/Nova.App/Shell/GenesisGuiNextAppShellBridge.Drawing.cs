@@ -556,10 +556,10 @@ internal sealed partial class GenesisGuiNextAppShellBridge
             }
 
             _ = SetBkMode((nint)deviceContext, TransparentBackgroundMode);
-            if (pane == _sidebar) return _sidebarBrush;
-            if (pane == _statusBar) return _topBrush;
-            if (pane == _detailsPane) return _mainBrush;
-            return _backgroundBrush;
+            if (pane == _sidebar) return _sidebarBrush != 0 ? _sidebarBrush : _backgroundBrush;
+            if (pane == _statusBar) return _topBrush != 0 ? _topBrush : _backgroundBrush;
+            if (pane == _detailsPane) return _mainBrush != 0 ? _mainBrush : _backgroundBrush;
+            return _mainBrush != 0 ? _mainBrush : _backgroundBrush;
         }
 
         public nint PrepareStaticControl(nuint deviceContext, nint pane)
@@ -569,15 +569,15 @@ internal sealed partial class GenesisGuiNextAppShellBridge
             {
                 _ = SetBkColor((nint)deviceContext, GenesisGuiNextDesign.Panel);
                 _ = SetTextColor((nint)deviceContext, GenesisGuiNextDesign.Text);
-                return _topBrush;
+                return _topBrush != 0 ? _topBrush : _backgroundBrush;
             }
             _ = SetTextColor((nint)deviceContext, pane == _statusBar ? GenesisGuiNextDesign.SecondaryText : TextColor);
             if (pane == _detailsPane && UsesModernDetailsStaticPanelBrush(true, UsesChannelCard, UsesRecordingPanel, _publishing.UsesPanel))
             {
                 _ = SetBkColor((nint)deviceContext, GenesisGuiNextDesign.Panel);
-                return _topBrush;
+                return _topBrush != 0 ? _topBrush : _backgroundBrush;
             }
-            return pane == _statusBar ? _topBrush : _backgroundBrush;
+            return pane == _statusBar ? (_topBrush != 0 ? _topBrush : _backgroundBrush) : (_mainBrush != 0 ? _mainBrush : _backgroundBrush);
         }
 
         public nint PrepareDarkControl(nuint deviceContext, nint pane)
@@ -587,17 +587,17 @@ internal sealed partial class GenesisGuiNextAppShellBridge
             {
                 _ = SetBkColor((nint)deviceContext, GenesisGuiNextDesign.Input);
                 _ = SetTextColor((nint)deviceContext, GenesisGuiNextDesign.Text);
-                return _inputBrush;
+                return _inputBrush != 0 ? _inputBrush : _backgroundBrush;
             }
             if ((UsesRecordingPanel || _publishing.UsesPanel) && pane == _detailsPane)
             {
                 _ = SetBkColor((nint)deviceContext, GenesisGuiNextDesign.Input);
                 _ = SetTextColor((nint)deviceContext, GenesisGuiNextDesign.Text);
-                return _inputBrush;
+                return _inputBrush != 0 ? _inputBrush : _backgroundBrush;
             }
-            _ = SetBkColor((nint)deviceContext, pane == _statusBar ? GenesisGuiNextDesign.Input : BackgroundColor);
+            _ = SetBkColor((nint)deviceContext, pane == _statusBar ? GenesisGuiNextDesign.Input : GenesisGuiNextDesign.Background);
             _ = SetTextColor((nint)deviceContext, TextColor);
-            return pane == _statusBar ? _inputBrush : _backgroundBrush;
+            return pane == _statusBar ? (_inputBrush != 0 ? _inputBrush : _backgroundBrush) : (_mainBrush != 0 ? _mainBrush : _backgroundBrush);
         }
 
         public void PaintSelectedRowAccent()

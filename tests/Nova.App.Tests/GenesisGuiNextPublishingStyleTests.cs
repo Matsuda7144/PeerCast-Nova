@@ -110,12 +110,21 @@ public sealed class GenesisGuiNextPublishingStyleTests
     }
 
     [Theory]
-    [InlineData(NovaObsPublishingTone.Normal, GenesisGuiNextDesign.SecondaryText)]
-    [InlineData(NovaObsPublishingTone.Active, GenesisGuiNextDesign.Success)]
-    [InlineData(NovaObsPublishingTone.Warning, GenesisGuiNextDesign.Warning)]
-    [InlineData(NovaObsPublishingTone.Special, GenesisGuiNextDesign.Special)]
-    public void StatusColorUsesExistingPresentationTone(NovaObsPublishingTone tone, int expected) =>
+    [InlineData(NovaObsPublishingTone.Normal)]
+    [InlineData(NovaObsPublishingTone.Active)]
+    [InlineData(NovaObsPublishingTone.Warning)]
+    [InlineData(NovaObsPublishingTone.Special)]
+    public void StatusColorUsesExistingPresentationTone(NovaObsPublishingTone tone)
+    {
+        var expected = tone switch
+        {
+            NovaObsPublishingTone.Active => GenesisGuiNextDesign.Success,
+            NovaObsPublishingTone.Warning => GenesisGuiNextDesign.Warning,
+            NovaObsPublishingTone.Special => GenesisGuiNextDesign.Special,
+            _ => GenesisGuiNextDesign.SecondaryText,
+        };
         Assert.Equal(expected, GenesisGuiNextDesign.PublishingStatusColor(tone));
+    }
 
     [Fact]
     public void LongValuesUseSingleLineEllipsisAndFeedbackWraps()

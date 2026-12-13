@@ -242,4 +242,42 @@ public sealed class GenesisGuiNextSettingsLayoutTests
 
         Assert.True(heights[0] < heights[1] && heights[1] < heights[2]);
     }
+
+    [Theory]
+    [InlineData(96u)]
+    [InlineData(144u)]
+    [InlineData(192u)]
+    public void AppearanceCategoryControlsFitMinimumInitialAndExpandedShellsWithoutOverlap(uint dpi)
+    {
+        foreach (var size in new[] { (GenesisMainWindowLayout.MinimumClientWidth, GenesisMainWindowLayout.MinimumClientHeight), (1120, 620), (1920, 1080) })
+        {
+            int S(int value) => GenesisMainWindowLayout.Scale(value, dpi);
+            Assert.True(GenesisMainWindowLayout.TryResolve(S(size.Item1), S(size.Item2), dpi, out _, out _, out var list, out var details));
+            var layout = new GenesisGuiNextSettingsLayout(list.Width, details.Bottom - list.Top);
+            GenesisGuiNextAppShellPlacement.WindowRectangle[] boxes =
+            [
+                layout.Title,
+                GenesisGuiNextSettingsLayout.PlaybackTab, GenesisGuiNextSettingsLayout.RecordingTab, GenesisGuiNextSettingsLayout.NotificationsTab,
+                GenesisGuiNextSettingsLayout.ConnectionTab, GenesisGuiNextSettingsLayout.YellowPagesTab, GenesisGuiNextSettingsLayout.BackupTab,
+                GenesisGuiNextSettingsLayout.UpdateTab, GenesisGuiNextSettingsLayout.AppearanceTab,
+                layout.CardTitle, layout.AppearanceNotice,
+                GenesisGuiNextSettingsLayout.ThemeDarkChoice, GenesisGuiNextSettingsLayout.ThemeLightChoice, GenesisGuiNextSettingsLayout.ThemeSystemChoice,
+                layout.AppearanceStatus, layout.Back,
+            ];
+            foreach (var b in boxes)
+            {
+                Assert.True(b.Width > 0 && b.Height > 0);
+                Assert.True(S(b.Left) >= S(16) && S(b.Right) <= S(layout.Width - 16));
+                Assert.True(S(b.Top) >= 0 && S(b.Bottom) <= S(layout.Height));
+            }
+            for (var i = 0; i < boxes.Length; i++)
+                for (var j = i + 1; j < boxes.Length; j++)
+                {
+                    var a = boxes[i];
+                    var b = boxes[j];
+                    Assert.False(S(a.Left) < S(b.Right) && S(b.Left) < S(a.Right) && S(a.Top) < S(b.Bottom) && S(b.Top) < S(a.Bottom));
+                }
+            Assert.True(layout.Card.Top < layout.CardTitle.Top && layout.AppearanceStatus.Bottom < layout.Card.Bottom);
+        }
+    }
 }

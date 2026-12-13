@@ -59,6 +59,7 @@ internal sealed partial class GenesisIntegratedSettingsController
         _testSound,
         .. BackupSettingsButtons,
         .. NetworkSettingsButtons,
+        .. AppearanceButtons,
     ];
 
     private nint[] SettingsChecks =>
@@ -82,7 +83,7 @@ internal sealed partial class GenesisIntegratedSettingsController
         ? _pathSettings?.IsError == true
         : NetworkCategory
             ? NetworkSettingsError
-            : BackupCategory ? _backupError : UpdateCategory ? false : _notificationError;
+            : BackupCategory ? _backupError : UpdateCategory ? false : AppearanceCategory ? _appearanceError : _notificationError;
 
     private void CreateSettingsCategories(nint instance)
     {
@@ -206,6 +207,7 @@ internal sealed partial class GenesisIntegratedSettingsController
         _pathSettings = new(_host.ViewModel.PlaybackSettings, _host.ViewModel.RecordingOutputSettings);
         CreateNetworkSettingsCategories(instance);
         CreateBackupSettingsCategory(instance);
+        CreateAppearanceSettingsControls(instance);
     }
 
     private GenesisIntegratedSettingsCategory ResolveInitialCategory()
@@ -301,6 +303,7 @@ internal sealed partial class GenesisIntegratedSettingsController
         GenesisIntegratedSettingsCategory.Notifications => _notifyNew,
         GenesisIntegratedSettingsCategory.Connection or GenesisIntegratedSettingsCategory.YellowPages => NetworkInitialFocus,
         GenesisIntegratedSettingsCategory.Backup => _backupExport,
+        GenesisIntegratedSettingsCategory.Appearance => ResolveAppearanceInitialFocus(),
         _ => _checkUpdates,
     };
 
@@ -318,15 +321,16 @@ internal sealed partial class GenesisIntegratedSettingsController
     private void ShowSettingsCategory()
     {
         var update = UpdateCategory;
+        var appearance = AppearanceCategory;
         var notification = _settingsCategory == GenesisIntegratedSettingsCategory.Notifications;
-        var hidePersistenceFooter = notification || BackupCategory || update;
+        var hidePersistenceFooter = notification || BackupCategory || update || appearance;
         void Show(nint control, bool visible) => _ = ShowWindow(control, visible ? ShowWindowShowNoActivate : ShowWindowHide);
         Show(_updateStatus, update);
         Show(_checkUpdates, update);
         Show(_installUpdate, update);
         Show(_openReleasePage, update);
         Show(_generalNotice, true); // YP タブで非表示にする共通テキストを他カテゴリでは復元する。
-        Show(_generalStatus, !update);
+        Show(_generalStatus, !update && !appearance);
         Show(_generalRuntime, !hidePersistenceFooter);
         Show(_generalConfigured, !hidePersistenceFooter);
         Show(_generalSave, !hidePersistenceFooter);
@@ -362,6 +366,7 @@ internal sealed partial class GenesisIntegratedSettingsController
 
         ShowNetworkSettingsCategory();
         ShowBackupSettingsCategory();
+        ShowAppearanceSettingsCategory();
         _ = EnableWindow(_playbackCategory, _pathSettings?.Available(GenesisIntegratedSettingsCategory.Playback) == true);
         _ = EnableWindow(_recordingCategory, _pathSettings?.Available(GenesisIntegratedSettingsCategory.Recording) == true);
         _ = EnableWindow(_notificationsCategory, _host.ViewModel.NotificationSettings is not null);
@@ -465,7 +470,7 @@ internal sealed partial class GenesisIntegratedSettingsController
 
     private bool ProcessSettingsCategoryCommand(int id, nint control)
     {
-        if (ProcessNetworkSettingsCommand(id, control) || ProcessBackupSettingsCommand(id, control))
+        if (ProcessNetworkSettingsCommand(id, control) || ProcessBackupSettingsCommand(id, control) || ProcessAppearanceSettingsCommand(id, control))
         {
             return true;
         }
@@ -658,6 +663,12 @@ internal sealed partial class GenesisIntegratedSettingsController
             return;
         }
 
+        if (AppearanceCategory)
+        {
+            RefreshAppearanceSettings();
+            return;
+        }
+
         if (PathCategory)
         {
             var page = _pathSettings!;
@@ -783,6 +794,7 @@ internal sealed partial class GenesisIntegratedSettingsController
             _ = MoveWindow(control, _host.Scale(b.Left), _host.Scale(b.Top), _host.Scale(b.Width), _host.Scale(b.Height), true);
         PlaceNetworkSettingsCategory(layout);
         PlaceBackupSettingsCategory(layout);
+        PlaceAppearanceSettingsCategory(layout);
         MoveControl(_playbackCategory, GenesisGuiNextSettingsLayout.PlaybackTab);
         MoveControl(_recordingCategory, GenesisGuiNextSettingsLayout.RecordingTab);
         MoveControl(_notificationsCategory, GenesisGuiNextSettingsLayout.NotificationsTab);

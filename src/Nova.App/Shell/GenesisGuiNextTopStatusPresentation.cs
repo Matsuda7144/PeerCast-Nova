@@ -24,7 +24,7 @@ internal sealed record GenesisGuiNextTopStatusValues(GenesisGuiNextTopStatusValu
 internal static class GenesisGuiNextTopStatusPresentation
 {
     internal const string UnknownValue = "—";
-    internal static GenesisGuiNextTopStatusValue Unknown { get; } = new(UnknownValue, UnknownValue, GenesisGuiNextDesign.SecondaryText);
+    internal static GenesisGuiNextTopStatusValue Unknown => new(UnknownValue, UnknownValue, GenesisGuiNextDesign.SecondaryText);
 
     internal static string Label(int index, bool compact) => index switch
     {

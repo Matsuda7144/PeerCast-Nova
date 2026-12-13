@@ -5,7 +5,7 @@ namespace PeerCast.Nova.App;
 
 internal sealed record GenesisGuiNextTrafficValues(GenesisGuiNextTopStatusValue Connections, GenesisGuiNextTopStatusValue Up, GenesisGuiNextTopStatusValue Down)
 {
-    internal static GenesisGuiNextTrafficValues Unknown { get; } = new(GenesisGuiNextTopStatusPresentation.Unknown,
+    internal static GenesisGuiNextTrafficValues Unknown => new(GenesisGuiNextTopStatusPresentation.Unknown,
         GenesisGuiNextTopStatusPresentation.Unknown, GenesisGuiNextTopStatusPresentation.Unknown);
 }
 
