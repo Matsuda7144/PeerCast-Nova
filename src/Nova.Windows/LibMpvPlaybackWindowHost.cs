@@ -156,11 +156,20 @@ internal sealed partial class LibMpvPlaybackWindowHost : IAsyncDisposable
     private const uint MenuFlagChecked = 0x0008;
     private const uint TrackPopupReturnCmd = 0x0100;
     private const uint TrackPopupBottomAlign = 0x0020;
+    private const uint EditSetSelMessage = 0x00B1;
     private const uint MenuCmdRefresh = 2001;
     private const uint MenuCmdToggleSage = 2002;
     private const uint MenuCmdOpenBrowser = 2003;
     private const uint MenuCmdToggleBbsCommentOverlay = 2004;
     private const uint MenuCmdToggleBbsSidePanel = 2005;
+    private const uint MenuCmdSelectNextThread = 2006;
+    private const uint MenuCmdRefreshThreads = 2007;
+    private const uint MenuCmdQuotePost = 2010;
+    private const uint MenuCmdPreviewAnchors = 2011;
+    private const uint MenuCmdAddNgId = 2012;
+    private const uint MenuCmdAddNgWordFromPost = 2013;
+    private const uint MenuCmdAddNgWordFromInput = 2014;
+    private const uint MenuCmdClearAllNg = 2015;
     private const uint MenuCmdToggleAlwaysOnTop = 2101;
     private const uint MenuCmdToggleBorderless = 2102;
     private const uint MenuCmdToggleFullscreen = 2103;
@@ -210,6 +219,9 @@ internal sealed partial class LibMpvPlaybackWindowHost : IAsyncDisposable
     private const uint MenuCmdClipClear = 2243;
     private const uint MenuCmdClipOpenFolder = 2244;
     private const uint MenuCmdThreadBase = 3000;
+    private const uint MenuCmdOpenPostUrlBase = 3100;
+    private const uint MenuCmdRemoveNgWordBase = 3200;
+    private const uint MenuCmdRemoveNgIdBase = 3300;
     private const int MaxAudioDeviceMenuItems = 32;
 
     private const nuint VirtualKeyBack = 0x08;
@@ -280,6 +292,7 @@ internal sealed partial class LibMpvPlaybackWindowHost : IAsyncDisposable
     private bool _bbsHoverTimerActive;
     private string? _bbsPostError;
     private string? _lastBbsThreadBarText;
+    private string? _notifiedNextThreadKey;
     private bool _alwaysOnTop;
     private bool _borderless;
     private bool _borderlessMaximized;
@@ -511,6 +524,8 @@ internal sealed partial class LibMpvPlaybackWindowHost : IAsyncDisposable
     public bool BbsCommentOverlayEnabled => Volatile.Read(ref _bbsCommentOverlayEnabled);
 
     public bool BbsSidePanelEnabled => Volatile.Read(ref _bbsSidePanelEnabled);
+
+    public PeerCast.Nova.Playback.Bbs.BbsNgFilter CurrentBbsNgFilter => WindowState.CreateBbsNgFilter();
 
     public LibMpvPlaybackWindowState WindowState
     {
@@ -764,11 +779,17 @@ internal sealed partial class LibMpvPlaybackWindowHost : IAsyncDisposable
                     (nint)BbsSendButtonId,
                     instance,
                     0);
+                var initialNgFilter = WindowState.CreateBbsNgFilter();
                 _bbsPopup = new LibMpvPlaybackBbsPopup(instance, window);
-                _bbsPopup.UpdatePosts(_options.BbsSession.Snapshot.Posts, _options.BbsSession.Snapshot.StatusMessage);
+                _bbsPopup.UpdatePosts(_options.BbsSession.Snapshot.Posts, initialNgFilter, _options.BbsSession.Snapshot.StatusMessage);
+                _bbsPopup.PostQuoteRequested += post => InsertBbsQuote(post.Number);
+                _bbsPopup.UrlOpenRequested += OpenExternalBbsUrl;
+                _bbsPopup.ContextMenuRequested += post => ShowBbsThreadMenuAtCursor(window, post);
                 _bbsSidePanel = new LibMpvPlaybackBbsPopup(instance, window, embedded: true);
-                _bbsSidePanel.UpdatePosts(_options.BbsSession.Snapshot.Posts, _options.BbsSession.Snapshot.StatusMessage);
-                _bbsSidePanel.RightClicked += () => ShowBbsThreadMenuAtCursor(window);
+                _bbsSidePanel.UpdatePosts(_options.BbsSession.Snapshot.Posts, initialNgFilter, _options.BbsSession.Snapshot.StatusMessage);
+                _bbsSidePanel.PostQuoteRequested += post => InsertBbsQuote(post.Number);
+                _bbsSidePanel.UrlOpenRequested += OpenExternalBbsUrl;
+                _bbsSidePanel.ContextMenuRequested += post => ShowBbsThreadMenuAtCursor(window, post);
             }
             _volumeButton = CreateWindowExW(
                 0,

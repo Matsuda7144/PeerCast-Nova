@@ -139,12 +139,23 @@ public sealed record BbsSessionSnapshot(
     IReadOnlyList<BbsThreadSummary> Threads,
     IReadOnlyList<BbsPost> Posts,
     string? StatusMessage,
-    bool IsLoading)
+    bool IsLoading,
+    BbsThreadSummary? NextThreadCandidate = null)
 {
     public string FormatThreadBarText()
     {
         if (!string.IsNullOrWhiteSpace(ThreadTitle))
         {
+            if (NextThreadCandidate is not null)
+            {
+                return $"[ {ThreadTitle} ] ({PostCount}) [次スレあり]";
+            }
+
+            if (PostCount >= BbsNextThreadDetector.ThreadFullCount)
+            {
+                return $"[ {ThreadTitle} ] ({PostCount}) [満了]";
+            }
+
             return $"[ {ThreadTitle} ] ({PostCount})";
         }
 

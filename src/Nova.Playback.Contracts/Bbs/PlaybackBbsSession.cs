@@ -4,6 +4,8 @@ public sealed class PlaybackBbsSession : IAsyncDisposable
 {
     public static readonly TimeSpan DefaultPollInterval = TimeSpan.FromSeconds(15);
 
+    private static readonly TimeSpan NextThreadRefreshCooldown = TimeSpan.FromSeconds(30);
+
     private readonly IPlaybackBbsClient _client;
     private readonly bool _ownsClient;
     private readonly TimeSpan _pollInterval;
@@ -18,6 +20,8 @@ public sealed class PlaybackBbsSession : IAsyncDisposable
     private string? _statusMessage;
     private bool _isLoading;
     private bool _initialPostsLoaded;
+    private bool _threadsRefreshedNearFull;
+    private DateTimeOffset _lastThreadsFetchedAtUtc = DateTimeOffset.MinValue;
     private Task? _pollLoop;
     private int _disposed;
 
@@ -84,11 +88,50 @@ public sealed class PlaybackBbsSession : IAsyncDisposable
             _posts.Clear();
             _fetchState = BbsFetchState.Initial;
             _initialPostsLoaded = false;
+            _threadsRefreshedNearFull = false;
             var known = _threads.FirstOrDefault(t => string.Equals(t.Key, threadKey, StringComparison.Ordinal));
             _threadTitle = known?.Title ?? string.Empty;
             _statusMessage = null;
             PublishSnapshot();
             await RefreshCoreAsync(linked.Token).ConfigureAwait(false);
+        }
+        finally
+        {
+            _operationGate.Release();
+        }
+    }
+
+    public async Task RefreshThreadsAsync(CancellationToken cancellationToken = default)
+    {
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token, cancellationToken);
+        await _operationGate.WaitAsync(linked.Token).ConfigureAwait(false);
+        try
+        {
+            _isLoading = true;
+            PublishSnapshot();
+            try
+            {
+                var threads = await _client.GetThreadsAsync(_target, linked.Token).ConfigureAwait(false);
+                _threads = threads;
+                _lastThreadsFetchedAtUtc = DateTimeOffset.UtcNow;
+                if (!string.IsNullOrEmpty(_target.ThreadKey))
+                {
+                    var matched = threads.FirstOrDefault(t => string.Equals(t.Key, _target.ThreadKey, StringComparison.Ordinal));
+                    if (matched is not null && string.IsNullOrWhiteSpace(_threadTitle))
+                    {
+                        _threadTitle = matched.Title;
+                    }
+                }
+            }
+            catch (Exception exception) when (exception is HttpRequestException or InvalidOperationException or InvalidDataException)
+            {
+                _statusMessage = "掲示板の取得に失敗しました";
+            }
+            finally
+            {
+                _isLoading = false;
+                PublishSnapshot();
+            }
         }
         finally
         {
@@ -240,6 +283,22 @@ public sealed class PlaybackBbsSession : IAsyncDisposable
 
             _initialPostsLoaded = true;
             _statusMessage = null;
+
+            var latestPostNumber = _posts.Count > 0 ? _posts[^1].Number : 0;
+            if (latestPostNumber >= BbsNextThreadDetector.DefaultNearFullThreshold &&
+                (!_threadsRefreshedNearFull || DateTimeOffset.UtcNow - _lastThreadsFetchedAtUtc >= NextThreadRefreshCooldown))
+            {
+                _threadsRefreshedNearFull = true;
+                try
+                {
+                    _threads = await _client.GetThreadsAsync(_target, cancellationToken).ConfigureAwait(false);
+                    _lastThreadsFetchedAtUtc = DateTimeOffset.UtcNow;
+                }
+                catch (Exception exception) when (exception is HttpRequestException or InvalidOperationException or InvalidDataException)
+                {
+                    // 次スレ候補の補助取得失敗では既存のレス表示を維持する。
+                }
+            }
         }
         catch (OperationCanceledException)
         {
@@ -265,6 +324,7 @@ public sealed class PlaybackBbsSession : IAsyncDisposable
     {
         var threads = await _client.GetThreadsAsync(_target, cancellationToken).ConfigureAwait(false);
         _threads = threads;
+        _lastThreadsFetchedAtUtc = DateTimeOffset.UtcNow;
         if (threads.Count == 0)
         {
             return;
@@ -298,14 +358,23 @@ public sealed class PlaybackBbsSession : IAsyncDisposable
         StateChanged?.Invoke(next);
     }
 
-    private BbsSessionSnapshot BuildSnapshot() =>
-        new(
+    private BbsSessionSnapshot BuildSnapshot()
+    {
+        var postCount = _posts.Count > 0 ? _posts[^1].Number : 0;
+        var nextThreadCandidate = BbsNextThreadDetector.DetectNextThread(
+            _target.ThreadKey,
+            _threadTitle,
+            postCount,
+            _threads);
+        return new(
             _target,
             _target.ThreadKey,
             _threadTitle,
-            _posts.Count > 0 ? _posts[^1].Number : 0,
+            postCount,
             _threads,
             _posts.ToArray(),
             _statusMessage,
-            _isLoading);
+            _isLoading,
+            nextThreadCandidate);
+    }
 }
