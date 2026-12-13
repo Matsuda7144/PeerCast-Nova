@@ -15,8 +15,9 @@ internal readonly record struct GenesisGuiNextSettingsLayout(int Width, int Heig
     internal GenesisGuiNextAppShellPlacement.WindowRectangle CardTitle => Box(32, 116, Width - 64, 24);
     internal GenesisGuiNextAppShellPlacement.WindowRectangle UpdateNotice => Box(32, 150, Width - 64, 36);
     internal GenesisGuiNextAppShellPlacement.WindowRectangle UpdateStatus => Box(32, 196, Width - 64, 44);
-    internal static GenesisGuiNextAppShellPlacement.WindowRectangle CheckUpdates => Box(32, 250, 156, 30);
-    internal static GenesisGuiNextAppShellPlacement.WindowRectangle OpenReleasePage => Box(200, 250, 196, 30);
+    internal static GenesisGuiNextAppShellPlacement.WindowRectangle CheckUpdates => Box(32, 250, 148, 30);
+    internal static GenesisGuiNextAppShellPlacement.WindowRectangle InstallUpdate => Box(192, 250, 224, 30);
+    internal static GenesisGuiNextAppShellPlacement.WindowRectangle OpenReleasePage => Box(428, 250, 176, 30);
     internal GenesisGuiNextAppShellPlacement.WindowRectangle Back => Box(16, Height - 44, 108, 30);
     internal GenesisGuiNextAppShellPlacement.WindowRectangle Cancel => Box(Width - 240, Height - 44, 108, 30);
     internal GenesisGuiNextAppShellPlacement.WindowRectangle Save => Box(Width - 124, Height - 44, 108, 30);

@@ -16,7 +16,7 @@ public sealed class GenesisGuiNextSettingsLayoutTests
             GenesisGuiNextAppShellPlacement.WindowRectangle[] boxes = [layout.Title,
                 GenesisGuiNextSettingsLayout.PlaybackTab, GenesisGuiNextSettingsLayout.RecordingTab, GenesisGuiNextSettingsLayout.NotificationsTab,
                 GenesisGuiNextSettingsLayout.ConnectionTab, GenesisGuiNextSettingsLayout.YellowPagesTab, GenesisGuiNextSettingsLayout.BackupTab, GenesisGuiNextSettingsLayout.UpdateTab,
-                layout.CardTitle, layout.UpdateNotice, layout.UpdateStatus, GenesisGuiNextSettingsLayout.CheckUpdates, GenesisGuiNextSettingsLayout.OpenReleasePage, layout.Back];
+                layout.CardTitle, layout.UpdateNotice, layout.UpdateStatus, GenesisGuiNextSettingsLayout.CheckUpdates, GenesisGuiNextSettingsLayout.InstallUpdate, GenesisGuiNextSettingsLayout.OpenReleasePage, layout.Back];
             foreach (var b in boxes)
             {
                 Assert.True(b.Width > 0 && b.Height > 0);

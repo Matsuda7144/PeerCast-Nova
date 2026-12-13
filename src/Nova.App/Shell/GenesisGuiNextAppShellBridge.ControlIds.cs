@@ -25,6 +25,7 @@ internal sealed partial class GenesisGuiNextAppShellBridge
     internal const int GeneralBackId = 1186;
     internal const int CheckUpdatesId = 1187;
     internal const int OpenReleasePageId = 1188;
+    internal const int InstallUpdateId = 1189;
     internal const int PlaybackCategoryId = 1190;
     internal const int RecordingCategoryId = 1191;
     internal const int NotificationsCategoryId = 1192;

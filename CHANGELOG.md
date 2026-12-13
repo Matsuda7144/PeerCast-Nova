@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+- **アプリ内ワンクリック自動更新（SHA-256 検証付き）機能を追加**:
+  - 統合設定の「更新」画面に「ダウンロードして更新」ボタンを追加し、GitHub Releases の最新インストーラー（またはポータブル ZIP）と `SHA256SUMS.txt` を取得・ダウンロード進捗表示・SHA-256 整合性検証（定数時間比較）したうえで、確認後にインストーラーを起動して PeerCast-Nova を安全に終了できるようにしました（`NovaReleaseUpdater` / `NovaReleaseUpdateChecker` / `GenesisIntegratedSettingsController`）。
+  - 承認済み GitHub リリース／CDN ホストへの HTTPS リダイレクト検証・サイズ上限チェック・ファイル名サニタイズを行い、ハッシュ不一致や未承認リダイレクト時は一時ファイルを即破棄して起動をブロックします。
+
 - **OBS ブラウザソース向けオーバーレイ出力機能を追加**:
   - ループバック（`127.0.0.1`）専用の軽量 HTTP / SSE（Server-Sent Events）サーバーを内蔵し、OBS の「ブラウザ」ソースに URL を登録するだけで視聴者数・リレー数・実効ビットレート・配信経過時間・配信ステータスおよびコンタクト URL の最新 BBS コメントをリアルタイム表示・背景透過出力できるようにしました（`PublishingOverlayHttpServer` / `PublishingOverlayController` / `ObsPublishOverlaySnapshot`）。
   - 統合（ステータス＋コメント）／ステータスバー／BBS コメント欄の 3 種類の専用 URL、ダーク（透過）・ライト（透過）・コンパクトの 3 テーマ、内蔵プレイヤーと共通の NG ワード／NG ID フィルタ自動適用に対応し、配信タブ下部の「OBS オーバーレイ…」ボタンから有効化・URL コピー・テーマ切替・ブラウザプレビューを行えます。

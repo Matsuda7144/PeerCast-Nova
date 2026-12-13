@@ -22,8 +22,11 @@ internal sealed partial class GenesisIntegratedSettingsController
     private nint _generalCancel;
     private nint _generalBack;
     private nint _checkUpdates;
+    private nint _installUpdate;
     private nint _openReleasePage;
     private bool _checkingUpdates;
+    private bool _installingUpdate;
+    private string? _updateInstallStatusText;
     private NovaUpdateCheckResult? _lastUpdateResult;
 
     internal GenesisIntegratedSettingsController(IGenesisGuiNextShellHost host)
@@ -42,6 +45,7 @@ internal sealed partial class GenesisIntegratedSettingsController
     [
         _updateCategory,
         _checkUpdates,
+        _installUpdate,
         _openReleasePage,
         _generalSave,
         _generalCancel,
@@ -127,6 +131,7 @@ internal sealed partial class GenesisIntegratedSettingsController
         _updateStatus = Text("「更新を確認」を押すと GitHub Releases の最新バージョンを確認します。");
         _updateCategory = Button("更新", UpdateCategoryId);
         _checkUpdates = Button("更新を確認", CheckUpdatesId);
+        _installUpdate = Button("ダウンロードして更新", InstallUpdateId);
         _openReleasePage = Button("配布ページを開く", OpenReleasePageId);
         _generalBack = Button("戻る", GeneralBackId);
         _generalCancel = Button("キャンセル", GeneralCancelId);
@@ -244,6 +249,12 @@ internal sealed partial class GenesisIntegratedSettingsController
                 return true;
             }
 
+            if (id == InstallUpdateId && control == _installUpdate)
+            {
+                StartUpdateInstall();
+                return true;
+            }
+
             if (id == OpenReleasePageId && control == _openReleasePage)
             {
                 if (!NovaReleaseUpdateChecker.TryOpenApprovedReleaseUrl(_lastUpdateResult?.ReleasePageUrl))
@@ -343,14 +354,21 @@ internal sealed partial class GenesisIntegratedSettingsController
         {
             var currentVersion = NovaReleaseUpdateChecker.GetCurrentVersion().ToTagString();
             _ = SetWindowTextW(_generalTitle, $"アプリの更新（現在: {currentVersion}）");
-            _ = SetWindowTextW(_generalNotice, "GitHub Releases で最新バージョンの公開状況を確認します。");
-            var updateStatusText = _checkingUpdates
-                ? "GitHub Releases で最新バージョンを確認しています…"
-                : _lastUpdateResult?.Message ?? "「更新を確認」を押すと GitHub Releases の最新バージョンを確認します。";
+            _ = SetWindowTextW(_generalNotice, "GitHub Releases の最新バージョンを確認し、SHA-256 検証付きで自動更新できます。");
+            var updateStatusText = _installingUpdate
+                ? _updateInstallStatusText ?? "更新パッケージをダウンロードしています…"
+                : _checkingUpdates
+                    ? "GitHub Releases で最新バージョンを確認しています…"
+                    : _updateInstallStatusText ??
+                      _lastUpdateResult?.Message ??
+                      "「更新を確認」を押すと GitHub Releases の最新バージョンを確認します。";
             _ = SetWindowTextW(_updateStatus, updateStatusText);
             _ = SetWindowTextW(_checkUpdates, _checkingUpdates ? "確認中…" : "更新を確認");
-            _ = EnableWindow(_checkUpdates, !_checkingUpdates);
+            _ = EnableWindow(_checkUpdates, !_checkingUpdates && !_installingUpdate);
+            _ = SetWindowTextW(_installUpdate, _installingUpdate ? "更新を準備中…" : "ダウンロードして更新");
+            _ = EnableWindow(_installUpdate, !_checkingUpdates && !_installingUpdate && _lastUpdateResult is { CanSelfUpdate: true });
             var canOpenRelease = !_checkingUpdates &&
+                !_installingUpdate &&
                 _lastUpdateResult?.Status == NovaUpdateCheckStatus.UpdateAvailable &&
                 NovaReleaseUpdateChecker.IsApprovedReleasePageUrl(_lastUpdateResult.ReleasePageUrl);
             _ = EnableWindow(_openReleasePage, canOpenRelease);
@@ -383,6 +401,7 @@ internal sealed partial class GenesisIntegratedSettingsController
 
         MoveControl(_updateStatus, layout.UpdateStatus);
         MoveControl(_checkUpdates, GenesisGuiNextSettingsLayout.CheckUpdates);
+        MoveControl(_installUpdate, GenesisGuiNextSettingsLayout.InstallUpdate);
         MoveControl(_openReleasePage, GenesisGuiNextSettingsLayout.OpenReleasePage);
         MoveControl(_generalSave, layout.Save);
         MoveControl(_generalCancel, layout.Cancel);
@@ -530,7 +549,7 @@ internal sealed partial class GenesisIntegratedSettingsController
         var focused = (draw.ItemState & DrawItemFocused) != 0;
         var colors = selected
             ? GenesisGuiNextDesign.RecordingButtonColors(true, disabled, hot, pressed, focused)
-            : GenesisGuiNextDesign.TopButtonColors(draw.ControlId == GeneralSaveId, disabled, hot, pressed, focused);
+            : GenesisGuiNextDesign.TopButtonColors(draw.ControlId == GeneralSaveId || draw.ControlId == InstallUpdateId, disabled, hot, pressed, focused);
         _host.FillRectangle(draw.DeviceContext, draw.ItemRectangle, colors.Background);
         using var pen = new GenesisVisualPen(draw.DeviceContext, _host.Scale(1), colors.Border);
         var box = draw.ItemRectangle;

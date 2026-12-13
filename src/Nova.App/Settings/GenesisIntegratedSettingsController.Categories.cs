@@ -323,6 +323,7 @@ internal sealed partial class GenesisIntegratedSettingsController
         void Show(nint control, bool visible) => _ = ShowWindow(control, visible ? ShowWindowShowNoActivate : ShowWindowHide);
         Show(_updateStatus, update);
         Show(_checkUpdates, update);
+        Show(_installUpdate, update);
         Show(_openReleasePage, update);
         Show(_generalNotice, true); // YP タブで非表示にする共通テキストを他カテゴリでは復元する。
         Show(_generalStatus, !update);
@@ -906,12 +907,13 @@ internal sealed partial class GenesisIntegratedSettingsController
 
     private void StartUpdateCheck()
     {
-        if (_checkingUpdates || _settingsPane == 0)
+        if (_checkingUpdates || _installingUpdate || _settingsPane == 0)
         {
             return;
         }
 
         _checkingUpdates = true;
+        _updateInstallStatusText = null;
         Refresh();
 
         BackgroundTaskRunner.Run(async () =>
@@ -950,6 +952,113 @@ internal sealed partial class GenesisIntegratedSettingsController
                 }
             });
         }, "Settings.CheckUpdates");
+    }
+
+    private void StartUpdateInstall()
+    {
+        if (_installingUpdate ||
+            _checkingUpdates ||
+            _settingsPane == 0 ||
+            _lastUpdateResult is not { CanSelfUpdate: true } checkResult ||
+            checkResult.LatestVersion is not { } latestVersion)
+        {
+            return;
+        }
+
+        _installingUpdate = true;
+        _updateInstallStatusText = $"{latestVersion.ToTagString()} の検証用ハッシュを取得しています…";
+        Refresh();
+
+        var progress = new Progress<NovaUpdateInstallProgress>(report => _host.EnqueueUiAction(() =>
+        {
+            if (!_installingUpdate || _settingsPane == 0)
+            {
+                return;
+            }
+
+            _updateInstallStatusText = report.FormatStatus();
+            if (UpdateCategory)
+            {
+                _ = SetWindowTextW(_updateStatus, _updateInstallStatusText);
+            }
+        }));
+
+        BackgroundTaskRunner.Run(async () =>
+        {
+            NovaUpdateDownloadResult result;
+            try
+            {
+                using var updater = new NovaReleaseUpdater();
+                result = await updater.DownloadAndVerifyAsync(checkResult, progress: progress).ConfigureAwait(false);
+            }
+            catch (Exception exception)
+            {
+                FileNovaLogger.Default.Log(LogLevel.Warning, "Update download background operation failed.", exception);
+                result = new NovaUpdateDownloadResult(false, null, null, false, "更新のダウンロード中に予期しないエラーが発生しました。");
+            }
+
+            _host.EnqueueUiAction(() =>
+            {
+                _installingUpdate = false;
+                if (_settingsPane == 0)
+                {
+                    return;
+                }
+
+                if (!result.Succeeded)
+                {
+                    _updateInstallStatusText = result.Message;
+                    if (UpdateCategory)
+                    {
+                        Refresh();
+                    }
+
+                    return;
+                }
+
+                if (result.IsInstallerExecutable)
+                {
+                    _updateInstallStatusText = result.Message;
+                    if (UpdateCategory)
+                    {
+                        Refresh();
+                    }
+
+                    const uint messageBoxYesNoQuestion = 0x00000024; // MB_YESNO | MB_ICONQUESTION
+                    const int dialogResultYes = 6;
+                    const uint windowMessageClose = 0x0010;
+                    var answer = MessageBoxW(
+                        _host.Owner,
+                        $"最新バージョン {latestVersion.ToTagString()} のダウンロードと SHA-256 検証が完了しました。\n\nPeerCast-Nova を終了してインストーラーを起動しますか？\n（配信中・録画中の場合は停止後に実行してください）",
+                        "PeerCast Nova の更新",
+                        messageBoxYesNoQuestion);
+                    if (answer == dialogResultYes)
+                    {
+                        if (NovaReleaseUpdater.TryLaunchVerifiedUpdate(result, out var launchError))
+                        {
+                            _ = PostMessageW(_host.Owner, windowMessageClose, 0, 0);
+                            return;
+                        }
+
+                        _updateInstallStatusText = launchError ?? "インストーラーの起動に失敗しました。";
+                    }
+                    else
+                    {
+                        _updateInstallStatusText = $"検証済みインストーラーを保存しました: {result.VerifiedFilePath}";
+                    }
+                }
+                else
+                {
+                    _ = NovaReleaseUpdater.TryLaunchVerifiedUpdate(result, out _);
+                    _updateInstallStatusText = $"検証済みパッケージを保存しました: {result.VerifiedFilePath}";
+                }
+
+                if (UpdateCategory)
+                {
+                    Refresh();
+                }
+            });
+        }, "Settings.InstallUpdate");
     }
 
     private void ObserveRecordingSave(Task<GenesisRecordingOutputDirectorySaveResult> save, bool focusBackOnSuccess)
