@@ -17,7 +17,16 @@ internal sealed record LibMpvPlaybackWindowOptions
     public string? ApplicationIconPath { get; init; } = Environment.ProcessPath;
     public PlaybackBbsSession? BbsSession { get; init; }
     public bool IsTimeshift { get; init; }
+    public bool SupportsClipExport { get; init; }
+    public string? ClipOutputDirectory { get; init; }
 }
+
+internal sealed record LibMpvClipExportResult(
+    bool Succeeded,
+    string? OutputPath = null,
+    TimeSpan Duration = default,
+    long OutputBytes = 0,
+    string? Message = null);
 
 internal sealed partial class LibMpvPlaybackWindowHost : IAsyncDisposable
 {
@@ -195,6 +204,11 @@ internal sealed partial class LibMpvPlaybackWindowHost : IAsyncDisposable
     private const uint MenuCmdTogglePerChannelVolume = 2235;
     private const uint MenuCmdResetChannelVolume = 2236;
     private const uint MenuCmdClearAllChannelVolumes = 2237;
+    private const uint MenuCmdClipSetStart = 2240;
+    private const uint MenuCmdClipSetEnd = 2241;
+    private const uint MenuCmdClipExport = 2242;
+    private const uint MenuCmdClipClear = 2243;
+    private const uint MenuCmdClipOpenFolder = 2244;
     private const uint MenuCmdThreadBase = 3000;
     private const int MaxAudioDeviceMenuItems = 32;
 
@@ -211,13 +225,17 @@ internal sealed partial class LibMpvPlaybackWindowHost : IAsyncDisposable
     private const nuint VirtualKeyDown = 0x28;
     private const nuint VirtualKeyB = 0x42;
     private const nuint VirtualKeyC = 0x43;
+    private const nuint VirtualKeyE = 0x45;
     private const nuint VirtualKeyF = 0x46;
+    private const nuint VirtualKeyI = 0x49;
     private const nuint VirtualKeyM = 0x4D;
     private const nuint VirtualKeyN = 0x4E;
+    private const nuint VirtualKeyO = 0x4F;
     private const nuint VirtualKeyP = 0x50;
     private const nuint VirtualKeyR = 0x52;
     private const nuint VirtualKeyS = 0x53;
     private const nuint VirtualKeyT = 0x54;
+    private const nuint VirtualKeyX = 0x58;
     private const nuint VirtualKeyOemOpenBrackets = 0xDB;
     private const nuint VirtualKeyOemCloseBrackets = 0xDD;
     private static readonly int[] VolumePresets = [100, 80, 60, 40, 20];
@@ -289,6 +307,9 @@ internal sealed partial class LibMpvPlaybackWindowHost : IAsyncDisposable
     private double _timeshiftPositionSeconds;
     private double _timeshiftDurationSeconds;
     private double? _timeshiftCacheEndSeconds;
+    private double? _clipStartSeconds;
+    private double? _clipEndSeconds;
+    private bool _clipExportInProgress;
     private bool _timeshiftRecordingActive = true;
     private bool _timeshiftDragging;
     private double _timeshiftDragSeconds;
@@ -372,6 +393,29 @@ internal sealed partial class LibMpvPlaybackWindowHost : IAsyncDisposable
     public event Action? SeekToStartRequested;
 
     public event Action? JumpToLiveRequested;
+
+    public event Action<TimeSpan, TimeSpan>? ClipExportRequested;
+
+    private bool SupportsClipExport => IsTimeshift && _options.SupportsClipExport;
+
+    public void SetClipExportInProgress(bool inProgress)
+    {
+        lock (_timeshiftSync)
+        {
+            _clipExportInProgress = inProgress;
+        }
+
+        nint window;
+        lock (_sync)
+        {
+            window = _window;
+        }
+
+        if (window != 0 && IsWindow(window))
+        {
+            _ = PostMessageW(window, WindowMessageTimeshiftInvalidate, 0, 0);
+        }
+    }
 
     public Func<(IReadOnlyList<LibMpvAudioDevice> Devices, string? CurrentDevice)>? AudioDevicesProvider { get; set; }
 

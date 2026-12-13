@@ -2,6 +2,7 @@ using System.Buffers.Binary;
 using PeerCast.Nova.Core.Channels;
 using PeerCast.Nova.Core.Media;
 using PeerCast.Nova.Core.Recording;
+using PeerCast.Nova.Windows;
 
 namespace PeerCast.Nova.App.Tests;
 
@@ -254,6 +255,60 @@ public sealed class GenesisRecordingRemuxServiceTests : IDisposable
         Assert.Equal(GenesisRecordingRemuxStatus.Failed, result.Status);
         var entry = Assert.Single(logger.Entries, e => e.Level == PeerCast.Nova.Foundation.Logging.LogLevel.Warning);
         Assert.IsType<IOException>(entry.Exception);
+    }
+
+    [Fact]
+    public async Task ExportClipToMp4Async_exports_to_parent_from_timeshift_and_avoids_name_collisions()
+    {
+        Directory.CreateDirectory(_directory);
+        var timeshiftDir = Path.Combine(_directory, "Timeshift");
+        Directory.CreateDirectory(timeshiftDir);
+        var logicalFlv = Path.Combine(timeshiftDir, "channel_rec.flv");
+        var partialFile = logicalFlv + ".partial";
+        await File.WriteAllBytesAsync(partialFile, BuildMinimalValidFlv());
+
+        await using var service = new GenesisRecordingRemuxService(static () => []);
+        var range = new FlvToMp4TrimRange(TimeSpan.FromSeconds(0), TimeSpan.FromSeconds(5));
+
+        var first = await service.ExportClipToMp4Async(() => partialFile, logicalFlv, range);
+        Assert.True(first.Succeeded);
+        Assert.Equal(Path.Combine(_directory, "channel_rec_clip_00m00s-00m05s.mp4"), first.DestinationPath);
+        Assert.True(File.Exists(first.DestinationPath));
+        Assert.True(File.Exists(partialFile));
+
+        // 同一区間の再書き出しでは _1.mp4 に連番回避される
+        var second = await service.ExportClipToMp4Async(() => partialFile, logicalFlv, range);
+        Assert.True(second.Succeeded);
+        Assert.Equal(Path.Combine(_directory, "channel_rec_clip_00m00s-00m05s_1.mp4"), second.DestinationPath);
+        Assert.True(File.Exists(second.DestinationPath));
+    }
+
+    [Fact]
+    public void LibMpv_clip_point_helpers_update_start_and_end_safely()
+    {
+        var s1 = LibMpvPlaybackWindowHost.ApplyClipStartPoint(12.0, null);
+        Assert.Equal(12.0, s1.Start);
+        Assert.Null(s1.End);
+
+        var e1 = LibMpvPlaybackWindowHost.ApplyClipEndPoint(25.0, s1.Start, s1.End);
+        Assert.Equal(12.0, e1.Start);
+        Assert.Equal(25.0, e1.End);
+
+        // 終了点が開始点以前の場合は既存終了点を上書きしない
+        var eInvalid = LibMpvPlaybackWindowHost.ApplyClipEndPoint(10.0, e1.Start, e1.End);
+        Assert.Equal(12.0, eInvalid.Start);
+        Assert.Equal(25.0, eInvalid.End);
+        Assert.Contains("より後", eInvalid.OsdText);
+
+        // 開始点未設定で終了点を押した場合は 0:00 から開始する
+        var eAutoStart = LibMpvPlaybackWindowHost.ApplyClipEndPoint(30.0, null, null);
+        Assert.Equal(0.0, eAutoStart.Start);
+        Assert.Equal(30.0, eAutoStart.End);
+
+        // 開始点を既存終了点より後に設定した場合は終了点をクリアする
+        var sLater = LibMpvPlaybackWindowHost.ApplyClipStartPoint(40.0, 25.0);
+        Assert.Equal(40.0, sLater.Start);
+        Assert.Null(sLater.End);
     }
 
     private sealed class TestNovaLogger : PeerCast.Nova.Foundation.Logging.INovaLogger

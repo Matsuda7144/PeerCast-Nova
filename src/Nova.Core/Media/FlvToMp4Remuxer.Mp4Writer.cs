@@ -9,9 +9,16 @@ public static partial class FlvToMp4Remuxer
         Stream source,
         Stream destination,
         ScanOutcome scan,
+        FlvToMp4TrimRange? trimRange,
         IProgress<FlvToMp4RemuxProgress>? progress,
         CancellationToken cancellationToken)
     {
+        if (!TryApplyTrimRange(scan, trimRange, out var activeScan, out var trimError))
+        {
+            return trimError!;
+        }
+
+        scan = activeScan;
         var hasVideo = scan.VideoSamples.Count > 0;
         var hasAudio = scan.AudioSamples.Count > 0;
 
@@ -270,5 +277,144 @@ public static partial class FlvToMp4Remuxer
             hasNonZeroCts,
             hasNegativeCts,
             allSync);
+    }
+
+    private static bool TryApplyTrimRange(
+        ScanOutcome scan,
+        FlvToMp4TrimRange? trimRange,
+        out ScanOutcome trimmedScan,
+        out FlvToMp4RemuxResult? errorResult)
+    {
+        if (trimRange is not { } range)
+        {
+            trimmedScan = scan;
+            errorResult = null;
+            return true;
+        }
+
+        if (!range.IsValid)
+        {
+            trimmedScan = scan;
+            errorResult = new(FlvToMp4RemuxStatus.InvalidRange, ErrorMessage: "切り出し区間が不正です。開始時刻より後の終了時刻を指定してください。");
+            return false;
+        }
+
+        long? minDts = null;
+        if (scan.VideoSamples.Count > 0)
+        {
+            minDts = scan.VideoSamples[0].RawDtsMs;
+        }
+
+        if (scan.AudioSamples.Count > 0)
+        {
+            var firstAudioDts = (long)scan.AudioSamples[0].RawDtsMs;
+            minDts = minDts is null ? firstAudioDts : Math.Min(minDts.Value, firstAudioDts);
+        }
+
+        var baselineDts = minDts ?? 0L;
+        ulong RelDts(RawSample sample) => sample.RawDtsMs >= baselineDts ? (ulong)(sample.RawDtsMs - baselineDts) : 0UL;
+
+        var requestedStartMs = (ulong)Math.Round(range.Start.TotalMilliseconds);
+        var requestedEndMs = (ulong)Math.Round(range.End.TotalMilliseconds);
+
+        List<RawSample> trimmedVideo = [];
+        List<RawSample> trimmedAudio = [];
+        ulong effectiveStartMs;
+
+        if (scan.VideoSamples.Count > 0)
+        {
+            var startKeyIndex = -1;
+            for (var i = 0; i < scan.VideoSamples.Count; i++)
+            {
+                var sample = scan.VideoSamples[i];
+                if (!sample.IsSync)
+                {
+                    continue;
+                }
+
+                if (RelDts(sample) <= requestedStartMs)
+                {
+                    startKeyIndex = i;
+                }
+                else
+                {
+                    break;
+                }
+            }
+
+            if (startKeyIndex < 0)
+            {
+                for (var i = 0; i < scan.VideoSamples.Count; i++)
+                {
+                    var sample = scan.VideoSamples[i];
+                    var relDts = RelDts(sample);
+                    if (sample.IsSync && relDts >= requestedStartMs && relDts <= requestedEndMs)
+                    {
+                        startKeyIndex = i;
+                        break;
+                    }
+                }
+            }
+
+            if (startKeyIndex < 0)
+            {
+                trimmedScan = scan;
+                errorResult = new(
+                    FlvToMp4RemuxStatus.NoMediaSamples,
+                    ErrorMessage: "指定された区間内に切り出し可能なキーフレームが見つかりませんでした。");
+                return false;
+            }
+
+            effectiveStartMs = RelDts(scan.VideoSamples[startKeyIndex]);
+            for (var i = startKeyIndex; i < scan.VideoSamples.Count; i++)
+            {
+                var sample = scan.VideoSamples[i];
+                if (i == startKeyIndex || RelDts(sample) <= requestedEndMs)
+                {
+                    trimmedVideo.Add(sample);
+                }
+                else
+                {
+                    break;
+                }
+            }
+
+            foreach (var audio in scan.AudioSamples)
+            {
+                var relDts = RelDts(audio);
+                if (relDts >= effectiveStartMs && relDts <= requestedEndMs)
+                {
+                    trimmedAudio.Add(audio);
+                }
+            }
+        }
+        else
+        {
+            foreach (var audio in scan.AudioSamples)
+            {
+                var relDts = RelDts(audio);
+                if (relDts >= requestedStartMs && relDts <= requestedEndMs)
+                {
+                    trimmedAudio.Add(audio);
+                }
+            }
+        }
+
+        if (trimmedVideo.Count == 0 && trimmedAudio.Count == 0)
+        {
+            trimmedScan = scan;
+            errorResult = new(
+                FlvToMp4RemuxStatus.NoMediaSamples,
+                ErrorMessage: "指定された区間内に切り出し可能な映像・音声サンプルがありません。");
+            return false;
+        }
+
+        trimmedScan = ScanOutcome.Success(
+            trimmedVideo,
+            trimmedVideo.Count > 0 ? scan.VideoSpec : null,
+            trimmedAudio,
+            trimmedAudio.Count > 0 ? scan.AudioSpec : null);
+        errorResult = null;
+        return true;
     }
 }

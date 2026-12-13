@@ -12,6 +12,13 @@ public enum FlvToMp4RemuxStatus
     NoMediaSamples = 4,
     Cancelled = 5,
     IoError = 6,
+    InvalidRange = 7,
+}
+
+/// <summary>無劣化 MP4 変換時の切り出し区間（動画先頭からの相対時刻）。</summary>
+public readonly record struct FlvToMp4TrimRange(TimeSpan Start, TimeSpan End)
+{
+    public bool IsValid => Start >= TimeSpan.Zero && End > Start;
 }
 
 /// <summary>無劣化 FLV → MP4 リマックスの進行フェーズ。</summary>
@@ -65,14 +72,31 @@ public static partial class FlvToMp4Remuxer
     /// 指定された FLV ファイルを無劣化で MP4 ファイルへ変換する。
     /// 出力先は同一フォルダーの一時ファイル（.partial）経由でアトミックに確定し、失敗時は自動削除する。
     /// </summary>
+    public static Task<FlvToMp4RemuxResult> RemuxFileAsync(
+        string sourcePath,
+        string destinationPath,
+        IProgress<FlvToMp4RemuxProgress>? progress = null,
+        CancellationToken cancellationToken = default) =>
+        RemuxFileAsync(sourcePath, destinationPath, trimRange: null, progress, cancellationToken);
+
+    /// <summary>
+    /// 指定された FLV ファイル（または指定区間）を無劣化で MP4 ファイルへ変換する。
+    /// 出力先は同一フォルダーの一時ファイル（.partial）経由でアトミックに確定し、失敗時は自動削除する。
+    /// </summary>
     public static async Task<FlvToMp4RemuxResult> RemuxFileAsync(
         string sourcePath,
         string destinationPath,
+        FlvToMp4TrimRange? trimRange,
         IProgress<FlvToMp4RemuxProgress>? progress = null,
         CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(sourcePath);
         ArgumentException.ThrowIfNullOrWhiteSpace(destinationPath);
+
+        if (trimRange is { IsValid: false })
+        {
+            return new(FlvToMp4RemuxStatus.InvalidRange, ErrorMessage: "切り出し区間が不正です。開始時刻より後の終了時刻を指定してください。");
+        }
 
         if (cancellationToken.IsCancellationRequested)
         {
@@ -109,7 +133,7 @@ public static partial class FlvToMp4Remuxer
                 bufferSize: CopyBufferSize,
                 useAsync: true))
             {
-                result = await RemuxStreamAsync(sourceStream, destinationStream, progress, cancellationToken)
+                result = await RemuxStreamAsync(sourceStream, destinationStream, trimRange, progress, cancellationToken)
                     .ConfigureAwait(false);
                 if (result.Succeeded)
                 {
@@ -142,9 +166,20 @@ public static partial class FlvToMp4Remuxer
     /// <summary>
     /// シーク可能な FLV ストリームを無劣化で FastStart MP4 ストリームへ変換する。
     /// </summary>
+    public static Task<FlvToMp4RemuxResult> RemuxStreamAsync(
+        Stream source,
+        Stream destination,
+        IProgress<FlvToMp4RemuxProgress>? progress = null,
+        CancellationToken cancellationToken = default) =>
+        RemuxStreamAsync(source, destination, trimRange: null, progress, cancellationToken);
+
+    /// <summary>
+    /// シーク可能な FLV ストリーム（または指定区間）を無劣化で FastStart MP4 ストリームへ変換する。
+    /// </summary>
     public static async Task<FlvToMp4RemuxResult> RemuxStreamAsync(
         Stream source,
         Stream destination,
+        FlvToMp4TrimRange? trimRange,
         IProgress<FlvToMp4RemuxProgress>? progress = null,
         CancellationToken cancellationToken = default)
     {
@@ -160,6 +195,11 @@ public static partial class FlvToMp4Remuxer
             throw new ArgumentException("出力ストリームは書き込み可能である必要があります。", nameof(destination));
         }
 
+        if (trimRange is { IsValid: false })
+        {
+            return new(FlvToMp4RemuxStatus.InvalidRange, ErrorMessage: "切り出し区間が不正です。開始時刻より後の終了時刻を指定してください。");
+        }
+
         if (cancellationToken.IsCancellationRequested)
         {
             return new(FlvToMp4RemuxStatus.Cancelled, ErrorMessage: "MP4 変換がキャンセルされました。");
@@ -173,7 +213,7 @@ public static partial class FlvToMp4Remuxer
                 return scan.ErrorResult!;
             }
 
-            return await WriteMp4Async(source, destination, scan, progress, cancellationToken)
+            return await WriteMp4Async(source, destination, scan, trimRange, progress, cancellationToken)
                 .ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)

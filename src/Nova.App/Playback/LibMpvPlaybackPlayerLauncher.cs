@@ -23,6 +23,8 @@ internal interface ILibMpvPlaybackWindow : IAsyncDisposable
     event Action<double>? SeekAbsoluteRequested { add { } remove { } }
     event Action? SeekToStartRequested { add { } remove { } }
     event Action? JumpToLiveRequested { add { } remove { } }
+    event Action<TimeSpan, TimeSpan>? ClipExportRequested { add { } remove { } }
+    void SetClipExportInProgress(bool inProgress) { }
     Func<(IReadOnlyList<LibMpvAudioDevice> Devices, string? CurrentDevice)>? AudioDevicesProvider { get => null; set { } }
     event Action<string>? AudioDeviceSelected { add { } remove { } }
     event Action<LibMpvVideoAdjustment, string>? VideoAdjustmentChanged { add { } remove { } }
@@ -286,6 +288,8 @@ internal sealed class LibMpvPlaybackPlayerLauncher : IDailyPlaybackPlayerLaunche
             InitialWindowState = initialWindowState,
             BbsSession = bbsSession,
             IsTimeshift = source.IsTimeshift || source.IsLocalRecordedFile,
+            SupportsClipExport = source.ClipExportHandler is not null,
+            ClipOutputDirectory = source.ClipOutputDirectory,
         });
         Action<Func<LibMpvPlaybackWindowState, LibMpvPlaybackWindowState>>? applyWindowStateMutation = null;
         if (windowStateStore is not null)
@@ -355,6 +359,7 @@ internal sealed class LibMpvPlaybackPlayerLauncher : IDailyPlaybackPlayerLaunche
             _host.SeekAbsoluteRequested += OnSeekAbsoluteRequested;
             _host.SeekToStartRequested += OnSeekToStartRequested;
             _host.JumpToLiveRequested += OnJumpToLiveRequested;
+            _host.ClipExportRequested += OnClipExportRequested;
             _host.AudioDeviceSelected += OnAudioDeviceSelected;
             _host.VideoAdjustmentChanged += OnVideoAdjustmentChanged;
             _host.OsdMessageRequested += OnOsdMessageRequested;
@@ -376,6 +381,7 @@ internal sealed class LibMpvPlaybackPlayerLauncher : IDailyPlaybackPlayerLaunche
         public event Action<double>? SeekAbsoluteRequested;
         public event Action? SeekToStartRequested;
         public event Action? JumpToLiveRequested;
+        public event Action<TimeSpan, TimeSpan>? ClipExportRequested;
         public event Action<string>? AudioDeviceSelected;
         public Func<(IReadOnlyList<LibMpvAudioDevice> Devices, string? CurrentDevice)>? AudioDevicesProvider
         {
@@ -398,6 +404,8 @@ internal sealed class LibMpvPlaybackPlayerLauncher : IDailyPlaybackPlayerLaunche
             bool? isPaused) =>
             _host.UpdateTimeshiftProgress(positionSeconds, durationSeconds, cacheEndSeconds, isRecordingActive, isPaused);
 
+        public void SetClipExportInProgress(bool inProgress) => _host.SetClipExportInProgress(inProgress);
+
         public async ValueTask DisposeAsync()
         {
             _host.AudioStateChanged -= OnAudioStateChanged;
@@ -410,6 +418,7 @@ internal sealed class LibMpvPlaybackPlayerLauncher : IDailyPlaybackPlayerLaunche
             _host.SeekAbsoluteRequested -= OnSeekAbsoluteRequested;
             _host.SeekToStartRequested -= OnSeekToStartRequested;
             _host.JumpToLiveRequested -= OnJumpToLiveRequested;
+            _host.ClipExportRequested -= OnClipExportRequested;
             _host.AudioDeviceSelected -= OnAudioDeviceSelected;
             _host.VideoAdjustmentChanged -= OnVideoAdjustmentChanged;
             _host.OsdMessageRequested -= OnOsdMessageRequested;
@@ -468,6 +477,9 @@ internal sealed class LibMpvPlaybackPlayerLauncher : IDailyPlaybackPlayerLaunche
 
         private void OnJumpToLiveRequested() =>
             JumpToLiveRequested?.Invoke();
+
+        private void OnClipExportRequested(TimeSpan start, TimeSpan end) =>
+            ClipExportRequested?.Invoke(start, end);
 
         private void OnAudioDeviceSelected(string deviceName) =>
             AudioDeviceSelected?.Invoke(deviceName);
@@ -791,6 +803,49 @@ internal sealed class LibMpvPlaybackPlayerLauncher : IDailyPlaybackPlayerLaunche
                 client.ShowOsdText($"音声出力: {label}", 2000);
             }
 
+            void OnClipExportRequested(TimeSpan start, TimeSpan end)
+            {
+                if (source.ClipExportHandler is not { } handler)
+                {
+                    return;
+                }
+
+                async Task RunExportAsync()
+                {
+                    window.SetClipExportInProgress(true);
+                    client.ShowOsdText(
+                        $"クリップ書き出し中 ({LibMpvPlaybackWindowHost.FormatTimeshiftClock(start.TotalSeconds)} - {LibMpvPlaybackWindowHost.FormatTimeshiftClock(end.TotalSeconds)})...",
+                        3000);
+                    try
+                    {
+                        var result = await handler(start, end, _stop.Token).ConfigureAwait(false);
+                        if (result.Succeeded && !string.IsNullOrWhiteSpace(result.OutputPath))
+                        {
+                            client.ShowOsdText(
+                                $"クリップ保存: {Path.GetFileName(result.OutputPath)} ({LibMpvPlaybackWindowHost.FormatTimeshiftClock(result.Duration.TotalSeconds)})",
+                                4000);
+                        }
+                        else
+                        {
+                            client.ShowOsdText($"クリップ失敗: {result.Message ?? "書き出しに失敗しました。"}", 4000);
+                        }
+                    }
+                    catch (OperationCanceledException)
+                    {
+                    }
+                    catch (Exception exception)
+                    {
+                        client.ShowOsdText($"クリップ失敗: {exception.Message}", 4000);
+                    }
+                    finally
+                    {
+                        window.SetClipExportInProgress(false);
+                    }
+                }
+
+                PeerCast.Nova.Foundation.Threading.BackgroundTaskRunner.Observe(RunExportAsync(), "LibMpv.ClipExport");
+            }
+
             window.AudioDevicesProvider = () => (client.GetAudioDevices(), client.GetCurrentAudioDevice());
             window.AudioStateChanged += OnAudioStateChanged;
             window.LoudnessNormalizationChanged += OnLoudnessNormalizationChanged;
@@ -802,6 +857,7 @@ internal sealed class LibMpvPlaybackPlayerLauncher : IDailyPlaybackPlayerLaunche
             window.SeekAbsoluteRequested += OnSeekAbsoluteRequested;
             window.SeekToStartRequested += OnSeekToStartRequested;
             window.JumpToLiveRequested += OnJumpToLiveRequested;
+            window.ClipExportRequested += OnClipExportRequested;
             window.AudioDeviceSelected += OnAudioDeviceSelected;
             window.VideoAdjustmentChanged += OnVideoAdjustmentChanged;
             window.OsdMessageRequested += OnOsdMessageRequested;
@@ -896,6 +952,7 @@ internal sealed class LibMpvPlaybackPlayerLauncher : IDailyPlaybackPlayerLaunche
                 window.VideoAdjustmentChanged -= OnVideoAdjustmentChanged;
                 window.AudioDeviceSelected -= OnAudioDeviceSelected;
                 window.AudioDevicesProvider = null;
+                window.ClipExportRequested -= OnClipExportRequested;
                 window.JumpToLiveRequested -= OnJumpToLiveRequested;
                 window.SeekToStartRequested -= OnSeekToStartRequested;
                 window.SeekAbsoluteRequested -= OnSeekAbsoluteRequested;

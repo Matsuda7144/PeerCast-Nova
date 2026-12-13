@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using static PeerCast.Nova.Windows.Win32WindowNativeMethods;
 
 namespace PeerCast.Nova.Windows;
@@ -72,7 +73,7 @@ internal sealed partial class LibMpvPlaybackWindowHost
         }
 
         double pos, dur;
-        double? cacheEnd;
+        double? cacheEnd, clipStart, clipEnd;
         bool isRec, dragging;
         double dragSec;
         lock (_timeshiftSync)
@@ -80,6 +81,8 @@ internal sealed partial class LibMpvPlaybackWindowHost
             pos = _timeshiftPositionSeconds;
             dur = _timeshiftDurationSeconds;
             cacheEnd = _timeshiftCacheEndSeconds;
+            clipStart = _clipStartSeconds;
+            clipEnd = _clipEndSeconds;
             isRec = _timeshiftRecordingActive;
             dragging = _timeshiftDragging;
             dragSec = _timeshiftDragSeconds;
@@ -160,6 +163,46 @@ internal sealed partial class LibMpvPlaybackWindowHost
                     if (_accentBrush != 0)
                     {
                         _ = FillRect(hdc, ref thumbRect, _accentBrush);
+                    }
+
+                    if (clipStart is { } cs && clipEnd is { } ce && ce > cs && _selectedBrush != 0)
+                    {
+                        var startRatio = Math.Clamp(cs / effectiveDur, 0.0, 1.0);
+                        var endRatio = Math.Clamp(ce / effectiveDur, 0.0, 1.0);
+                        var clipRect = new WindowRectangle
+                        {
+                            Left = track.Left + (int)Math.Round(trackWidth * startRatio),
+                            Top = track.Top - 1,
+                            Right = Math.Max(track.Left + (int)Math.Round(trackWidth * startRatio) + 2, track.Left + (int)Math.Round(trackWidth * endRatio)),
+                            Bottom = track.Bottom + 1,
+                        };
+                        _ = FillRect(hdc, ref clipRect, _selectedBrush);
+                    }
+
+                    if (clipStart is { } startSec && _accentBrush != 0)
+                    {
+                        var markerX = track.Left + (int)Math.Round(trackWidth * Math.Clamp(startSec / effectiveDur, 0.0, 1.0));
+                        var markerRect = new WindowRectangle
+                        {
+                            Left = markerX - 1,
+                            Top = track.Top - 4,
+                            Right = markerX + 1,
+                            Bottom = track.Bottom + 4,
+                        };
+                        _ = FillRect(hdc, ref markerRect, _accentBrush);
+                    }
+
+                    if (clipEnd is { } endSec && _accentBrush != 0)
+                    {
+                        var markerX = track.Left + (int)Math.Round(trackWidth * Math.Clamp(endSec / effectiveDur, 0.0, 1.0));
+                        var markerRect = new WindowRectangle
+                        {
+                            Left = markerX - 1,
+                            Top = track.Top - 4,
+                            Right = markerX + 1,
+                            Bottom = track.Bottom + 4,
+                        };
+                        _ = FillRect(hdc, ref markerRect, _accentBrush);
                     }
                 }
             }
@@ -290,5 +333,129 @@ internal sealed partial class LibMpvPlaybackWindowHost
         }
 
         _ = InvalidateRect(window, 0, false);
+    }
+
+    internal static (double? Start, double? End, string OsdText) ApplyClipStartPoint(
+        double currentSeconds,
+        double? currentEnd)
+    {
+        var start = double.IsFinite(currentSeconds) ? Math.Max(0.0, currentSeconds) : 0.0;
+        double? nextEnd = currentEnd is { } e && e > start ? e : null;
+        var text = nextEnd is { } endSec
+            ? $"クリップ開始点: {FormatTimeshiftClock(start)} (長さ {FormatTimeshiftClock(endSec - start)})"
+            : $"クリップ開始点: {FormatTimeshiftClock(start)}";
+        return (start, nextEnd, text);
+    }
+
+    internal static (double? Start, double? End, string OsdText) ApplyClipEndPoint(
+        double currentSeconds,
+        double? currentStart,
+        double? currentEnd = null)
+    {
+        var end = double.IsFinite(currentSeconds) ? Math.Max(0.0, currentSeconds) : 0.0;
+        if (currentStart is null)
+        {
+            if (end <= 0.0)
+            {
+                return (null, currentEnd, "終了点は 0:00 より後を指定してください");
+            }
+
+            return (0.0, end, $"クリップ終了点: {FormatTimeshiftClock(end)} (長さ {FormatTimeshiftClock(end)})");
+        }
+
+        var start = currentStart.Value;
+        if (end <= start)
+        {
+            return (start, currentEnd, $"終了点は開始点 ({FormatTimeshiftClock(start)}) より後を指定してください");
+        }
+
+        return (start, end, $"クリップ終了点: {FormatTimeshiftClock(end)} (長さ {FormatTimeshiftClock(end - start)})");
+    }
+
+    private void SetClipStartAtCurrentPosition(nint window)
+    {
+        string osd;
+        lock (_timeshiftSync)
+        {
+            var pos = _timeshiftDragging ? _timeshiftDragSeconds : _timeshiftPositionSeconds;
+            (_clipStartSeconds, _clipEndSeconds, osd) = ApplyClipStartPoint(pos, _clipEndSeconds);
+        }
+
+        _ = InvalidateRect(window, 0, false);
+        OsdMessageRequested?.Invoke(osd, 2000);
+    }
+
+    private void SetClipEndAtCurrentPosition(nint window)
+    {
+        string osd;
+        lock (_timeshiftSync)
+        {
+            var pos = _timeshiftDragging ? _timeshiftDragSeconds : _timeshiftPositionSeconds;
+            (_clipStartSeconds, _clipEndSeconds, osd) = ApplyClipEndPoint(pos, _clipStartSeconds, _clipEndSeconds);
+        }
+
+        _ = InvalidateRect(window, 0, false);
+        OsdMessageRequested?.Invoke(osd, 2000);
+    }
+
+    private void ClearClipSelection(nint window)
+    {
+        lock (_timeshiftSync)
+        {
+            _clipStartSeconds = null;
+            _clipEndSeconds = null;
+        }
+
+        _ = InvalidateRect(window, 0, false);
+        OsdMessageRequested?.Invoke("クリップ選択区間をクリアしました", 1500);
+    }
+
+    private void RequestClipExport(nint window)
+    {
+        double? start;
+        double? end;
+        bool exporting;
+        lock (_timeshiftSync)
+        {
+            start = _clipStartSeconds;
+            end = _clipEndSeconds;
+            exporting = _clipExportInProgress;
+        }
+
+        if (exporting)
+        {
+            OsdMessageRequested?.Invoke("クリップを書き出し中です…", 2000);
+            return;
+        }
+
+        if (start is not { } s || end is not { } e || e <= s)
+        {
+            OsdMessageRequested?.Invoke("I キーで開始点、O キーで終了点を設定してください", 2500);
+            return;
+        }
+
+        _ = InvalidateRect(window, 0, false);
+        ClipExportRequested?.Invoke(TimeSpan.FromSeconds(s), TimeSpan.FromSeconds(e));
+    }
+
+    private void OpenClipOutputFolder()
+    {
+        var dir = _options.ClipOutputDirectory;
+        if (string.IsNullOrWhiteSpace(dir) || !Directory.Exists(dir))
+        {
+            OsdMessageRequested?.Invoke("クリップ保存先フォルダーが見つかりません", 2500);
+            return;
+        }
+
+        try
+        {
+            var startInfo = new ProcessStartInfo("explorer.exe") { UseShellExecute = true };
+            startInfo.ArgumentList.Add(dir);
+            _ = Process.Start(startInfo);
+        }
+        catch
+        {
+            OsdMessageRequested?.Invoke("クリップ保存先フォルダーを開けませんでした", 2500);
+        }
     }
 }
