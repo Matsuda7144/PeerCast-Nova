@@ -3,11 +3,12 @@ using PeerCast.Nova.Network.Publishing;
 namespace PeerCast.Nova.App;
 
 // Modern presentation owns one existing editor, never persistence or runtime application.
-internal sealed class GenesisPublishingBasicEditor(PublishingSettingsController settings) : IDisposable
+internal sealed class GenesisPublishingBasicEditor(PublishingSettingsController settings, Func<bool>? isPublishing = null) : IDisposable
 {
     private readonly object _gate = new();
     private PublishingSettingsEditor? _editor;
     private bool _saving, _released;
+    private bool IsPublishingLive => isPublishing?.Invoke() == true;
     internal bool Editing { get { lock (_gate) return _editor is not null; } }
     internal bool Saving { get { lock (_gate) return _saving; } }
     internal PublishingSettingsInput? Input { get { lock (_gate) return _editor?.Input; } }
@@ -30,7 +31,11 @@ internal sealed class GenesisPublishingBasicEditor(PublishingSettingsController 
                 Result = new(false, "配信設定が別の画面で編集中です。先に保存またはキャンセルしてください。");
                 return false;
             }
-            Result = new(false, "編集中です。保存またはキャンセルしてください。変更は次回開始から適用されます。");
+            Result = new(
+                false,
+                IsPublishingLive
+                    ? "配信中の基本設定を編集中です。「保存して反映」で配信中チャンネル・YP・視聴者へ即時反映されます。"
+                    : "編集中です。保存またはキャンセルしてください。変更は次回開始から適用されます。");
             return true;
         }
     }
@@ -63,7 +68,11 @@ internal sealed class GenesisPublishingBasicEditor(PublishingSettingsController 
         {
             if (_released || _saving || _editor is null) return false;
             _editor.Edit(preset.ApplyTo(_editor.Input));
-            Result = new(false, $"プリセット「{preset.Name}」を反映しました。保存して次回配信から適用してください。");
+            Result = new(
+                false,
+                IsPublishingLive
+                    ? $"プリセット「{preset.Name}」を反映しました。「保存して反映」で配信中へ即時反映されます。"
+                    : $"プリセット「{preset.Name}」を反映しました。保存して次回配信から適用してください。");
             return true;
         }
     }

@@ -233,6 +233,7 @@ internal sealed partial class GenesisPublishingTabController
     private void SynchronizeInline(bool visible)
     {
         var editing = _publishingEditor?.Editing == true && !_publishingEditAdvanced;
+        var isLive = IsPublishingLive;
         _ = _host.PresentVisible(_publishingBasic, visible && !editing ? ShowWindowShowNoActivate : ShowWindowHide);
         foreach (var h in new[] { _publishingEditPane, _publishingEditNote }.Concat(_publishingInputLabels).Concat(_publishingInputs))
             _ = _host.PresentVisible(h, visible && editing ? ShowWindowShowNoActivate : ShowWindowHide);
@@ -242,8 +243,17 @@ internal sealed partial class GenesisPublishingTabController
             _ = _host.PresentVisible(h, visible && editing ? ShowWindowShowNoActivate : ShowWindowHide);
         foreach (var h in _publishingInputs.Concat(PublishingEditorButtons))
             _ = _host.PresentEnabled(h, _publishingEditor is { Saving: false });
-        _ = _host.PresentText(_publishingBasicTitle, editing ? "基本設定（編集中）" : "基本設定（保存済み）");
-        _ = _host.PresentText(_publishingEdit, _publishingEditor?.Editing == true && _publishingEditAdvanced ? "基本設定へ" : "編集");
+        _ = _host.PresentText(
+            _publishingBasicTitle,
+            editing
+                ? (isLive ? "基本設定（配信中を編集中）" : "基本設定（編集中）")
+                : (isLive ? "基本設定（配信中・即時反映可）" : "基本設定（保存済み）"));
+        _ = _host.PresentText(
+            _publishingEdit,
+            _publishingEditor?.Editing == true && _publishingEditAdvanced
+                ? "基本設定へ"
+                : isLive ? "配信中を編集" : "編集");
+        _ = _host.PresentText(_publishingSave, isLive ? "保存して反映" : "保存");
         SynchronizeAdvanced(visible);
     }
 
@@ -256,8 +266,8 @@ internal sealed partial class GenesisPublishingTabController
         _ = _host.PresentBounds(_publishingPresetButton, preset.Left, preset.Top, preset.Width, preset.Height, true);
         var action = layout.BasicAction;
         _ = _host.PresentBounds(_publishingEdit, action.Left, action.Top, action.Width, action.Height, true);
-        _ = _host.PresentBounds(_publishingSave, action.Left, action.Top, 88, action.Height, true);
-        _ = _host.PresentBounds(_publishingCancel, action.Left + 100, action.Top, 128, action.Height, true);
+        _ = _host.PresentBounds(_publishingSave, action.Left, action.Top, 112, action.Height, true);
+        _ = _host.PresentBounds(_publishingCancel, action.Left + 124, action.Top, 108, action.Height, true);
         PlaceInlineInputs();
         PlaceAdvanced(layout);
     }

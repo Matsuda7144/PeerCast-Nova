@@ -17,6 +17,41 @@ public sealed partial class PcpDownstreamChildSession : IPcpRelayPacingBackpress
         try
         {
             await _handshakeReady.Task.WaitAsync(_options.WriteTimeout, pacing.Clock, operation.Token).ConfigureAwait(false);
+
+            if (_liveMetadata is not null)
+            {
+                var (version, payload) = _liveMetadata.Current;
+                if (version > _sentMetadataVersion && !payload.IsEmpty)
+                {
+                    pacing.ConsumeControl(payload.Length);
+                    operation.Token.ThrowIfCancellationRequested();
+                    if (remainingWriteTime <= TimeSpan.Zero)
+                    {
+                        throw new TimeoutException();
+                    }
+
+                    using var writeTimeout = new CancellationTokenSource(remainingWriteTime, pacing.Clock);
+                    using var write = CancellationTokenSource.CreateLinkedTokenSource(operation.Token, writeTimeout.Token);
+                    var started = pacing.Clock.GetTimestamp();
+                    Volatile.Write(ref _packetWriteIncomplete, 1);
+                    try
+                    {
+                        await _packetWriter.WriteAsync(payload, write.Token).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException exception) when (writeTimeout.IsCancellationRequested && !operation.IsCancellationRequested)
+                    {
+                        throw new TimeoutException("The bounded downstream network write timed out.", exception);
+                    }
+                    finally
+                    {
+                        remainingWriteTime -= pacing.Clock.GetElapsedTime(started);
+                    }
+
+                    Volatile.Write(ref _packetWriteIncomplete, 0);
+                    _sentMetadataVersion = version;
+                }
+            }
+
             var prefixLength = PcpChannelPacketWireWriter.WritePrefix(_packetPrefix, _channelId.Value, packet, _options.MaxPacketBytes);
             await WriteMediaAsync(_packetPrefix.AsMemory(0, prefixLength)).ConfigureAwait(false);
             await WriteMediaAsync(packet.Payload).ConfigureAwait(false);

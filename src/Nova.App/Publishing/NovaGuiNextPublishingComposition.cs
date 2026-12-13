@@ -1,5 +1,3 @@
-using PeerCast.Nova.Foundation.Logging;
-
 namespace PeerCast.Nova.App;
 
 /// <summary>
@@ -13,6 +11,7 @@ internal sealed class NovaGuiNextPublishingComposition : INovaObsPublishingReadO
     private readonly object _gate = new();
     private readonly INovaObsPublishingRuntimeFactory _factory;
     private readonly TimeProvider _finishTimeProvider;
+    private readonly Func<PublishingSettingsSnapshot, bool> _liveMetadataUpdater;
     internal PublishingSettingsController? Settings { get; }
     private readonly System.Runtime.CompilerServices.ConditionalWeakTable<INovaObsPublishingRuntime, object> _seenOwners = new();
     private readonly HashSet<Guid> _seenSessions = [];
@@ -35,7 +34,8 @@ internal sealed class NovaGuiNextPublishingComposition : INovaObsPublishingReadO
         catch { owner = null; } // Startup remains available; no raw exception text.
         _current = new(1, owner, _finishTimeProvider, preparedSettings);
         if (owner is not null) _seenOwners.Add(owner, new());
-        if (settings is not null) settings.SavedUpdated += OnSettingsSavedUpdated;
+        _liveMetadataUpdater = TryApplyLiveMetadata;
+        if (settings is not null) settings.LiveMetadataUpdater = _liveMetadataUpdater;
     }
 
     internal bool TryApplyLiveMetadata(PublishingSettingsSnapshot snapshot)
@@ -49,15 +49,6 @@ internal sealed class NovaGuiNextPublishingComposition : INovaObsPublishingReadO
         }
 
         return generation.Lifecycle.TryUpdateLiveMetadata(snapshot.Values.ToOptions().CreateMetadata());
-    }
-
-    private void OnSettingsSavedUpdated(PublishingSettingsSnapshot snapshot)
-    {
-        try { _ = TryApplyLiveMetadata(snapshot); }
-        catch (Exception exception)
-        {
-            FileNovaLogger.Default.Log(LogLevel.Warning, "Failed to apply live publishing metadata update.", exception);
-        }
     }
 
     // Application/testing access only. GUI binding receives stable interfaces.
@@ -412,7 +403,10 @@ internal sealed class NovaGuiNextPublishingComposition : INovaObsPublishingReadO
 
     public ValueTask DisposeAsync()
     {
-        if (Settings is not null) Settings.SavedUpdated -= OnSettingsSavedUpdated;
+        if (Settings is not null && ReferenceEquals(Settings.LiveMetadataUpdater, _liveMetadataUpdater))
+        {
+            Settings.LiveMetadataUpdater = null;
+        }
         lock (_gate)
         {
             CloseAdmission();

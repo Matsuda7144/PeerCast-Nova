@@ -74,9 +74,12 @@ internal sealed partial class GenesisPublishingTabController(IGenesisGuiNextShel
         }
     }
 
+    private bool IsPublishingLive =>
+        _host.Tabs.PublishingCommands.CanInterrupt || _host.Tabs.PublishingCommands.CanFinish;
+
     internal void AttachEditor()
     {
-        if (_host.Tabs.PublishingSettings is { } settings) _publishingEditor = new(settings);
+        if (_host.Tabs.PublishingSettings is { } settings) _publishingEditor = new(settings, () => IsPublishingLive);
     }
 
     internal void Detach()

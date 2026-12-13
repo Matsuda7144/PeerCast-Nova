@@ -103,3 +103,44 @@ internal static class PcpInitialChannelMetadata
         PcpAtomWriter.WriteLeaf(writer, name, PcpWireValueCodec.EncodeNullTerminatedUtf8(text));
     }
 }
+
+/// <summary>
+/// 配信中の最新エンコード済みチャンネルメタデータ（CHAN）と単調増加バージョンを保持する。
+/// </summary>
+internal sealed class PcpLiveMetadataState
+{
+    private sealed record Entry(long Version, ReadOnlyMemory<byte> Payload);
+
+    private readonly object _gate = new();
+    private Entry _current;
+
+    internal PcpLiveMetadataState(ReadOnlyMemory<byte> initialMetadata = default)
+    {
+        _current = initialMetadata.IsEmpty
+            ? new Entry(0, default)
+            : new Entry(1, initialMetadata);
+    }
+
+    internal (long Version, ReadOnlyMemory<byte> Payload) Current
+    {
+        get
+        {
+            var entry = Volatile.Read(ref _current);
+            return (entry.Version, entry.Payload);
+        }
+    }
+
+    internal void Update(ReadOnlyMemory<byte> encodedMetadata)
+    {
+        if (encodedMetadata.IsEmpty)
+        {
+            return;
+        }
+
+        lock (_gate)
+        {
+            var nextVersion = _current.Version + 1;
+            Volatile.Write(ref _current, new Entry(nextVersion, encodedMetadata));
+        }
+    }
+}
