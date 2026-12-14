@@ -123,7 +123,7 @@ internal sealed class GenesisChannelSearchBoxBridge : IAsyncDisposable
             WindowStyleChild |
                 WindowStyleVisible |
                 WindowStyleTabStop |
-                EditStyleAutoHorizontalScroll | 0x00800000u, // WS_BORDER
+                EditStyleAutoHorizontalScroll,
             left + labelWidth,
             2,
             editWidth,
@@ -288,6 +288,83 @@ internal sealed class GenesisChannelSearchBoxBridge : IAsyncDisposable
         return false;
     }
 
+    internal readonly record struct SearchEditFrameInsets(int Left, int Top, int Right, int Bottom);
+
+    internal readonly record struct SearchEditCaretGeometry(int BitmapHeight, int VisibleTop, int VisibleBottom);
+
+    internal static SearchEditCaretGeometry ResolveEditCaretGeometry(
+        int clientHeight,
+        int tmHeight,
+        int tmAscent,
+        int tmDescent,
+        int tmInternalLeading)
+    {
+        var bitmapHeight = Math.Max(
+            1,
+            tmHeight > 0 && clientHeight > 0
+                ? Math.Min(tmHeight, clientHeight)
+                : Math.Max(1, clientHeight > 0 ? clientHeight : tmHeight));
+        var visibleTop = Math.Clamp(Math.Max(0, tmInternalLeading / 2), 0, Math.Max(0, bitmapHeight - 1));
+        var visualBottom = tmAscent > 0
+            ? Math.Min(tmHeight > 0 ? tmHeight : bitmapHeight, tmAscent + Math.Max(2, (Math.Max(0, tmDescent) + 1) / 2))
+            : bitmapHeight;
+        var visibleBottom = visualBottom <= visibleTop
+            ? bitmapHeight
+            : Math.Clamp(visualBottom, visibleTop + 1, bitmapHeight);
+        return new(bitmapHeight, visibleTop, visibleBottom);
+    }
+
+    internal static SearchEditFrameInsets ResolveEditFrameInsets(
+        int windowWidth,
+        int windowHeight,
+        int borderWidth,
+        int tmHeight,
+        int tmAscent,
+        int tmDescent,
+        int tmInternalLeading)
+    {
+        var border = Math.Max(1, borderWidth);
+        var maxHorizontal = Math.Max(0, (windowWidth - 1) / 2);
+        var left = Math.Min(border, maxHorizontal);
+        var right = left;
+        var maxVerticalBorder = Math.Max(0, (windowHeight - 1) / 2);
+        var verticalBorder = Math.Min(border, maxVerticalBorder);
+        var innerHeight = Math.Max(1, windowHeight - verticalBorder * 2);
+        if (tmHeight <= 0)
+        {
+            return new(left, verticalBorder, right, verticalBorder);
+        }
+
+        var caret = ResolveEditCaretGeometry(tmHeight, tmHeight, tmAscent, tmDescent, tmInternalLeading);
+        var idealTop = verticalBorder + (innerHeight - (caret.VisibleBottom - caret.VisibleTop)) / 2 - caret.VisibleTop;
+        var maxTop = Math.Max(verticalBorder, windowHeight - verticalBorder - tmHeight);
+        var top = Math.Clamp(idealTop, verticalBorder, maxTop);
+        var bottom = Math.Min(verticalBorder, Math.Max(0, windowHeight - top - 1));
+        return new(left, top, right, bottom);
+    }
+
+    internal static byte[] BuildMonochromeCaretBitmapBits(
+        int caretWidth,
+        SearchEditCaretGeometry geometry)
+    {
+        var width = Math.Clamp(caretWidth, 1, 16);
+        var height = Math.Max(1, geometry.BitmapHeight);
+        var stride = ((width + 15) / 16) * 2; // 16-bit WORD alignment
+        var bits = new byte[stride * height];
+        var startY = Math.Clamp(geometry.VisibleTop, 0, height);
+        var endY = Math.Clamp(geometry.VisibleBottom, startY, height);
+        for (var y = startY; y < endY; y++)
+        {
+            var rowOffset = y * stride;
+            for (var x = 0; x < width; x++)
+            {
+                bits[rowOffset + (x >> 3)] |= (byte)(0x80 >> (x & 7));
+            }
+        }
+
+        return bits;
+    }
+
     private static void ApplyDefaultFont(nint control) => _ = GenesisWindowUiFont.Apply(control);
 
     private static string ReadWindowText(nint window)
@@ -340,11 +417,21 @@ internal sealed class GenesisChannelSearchBoxBridge : IAsyncDisposable
 
     private sealed class SearchState
     {
+        private const uint WindowMessageSize = 0x0005;
+        private const uint WindowMessageSetFocus = 0x0007;
+        private const uint WindowMessageKillFocus = 0x0008;
+        private const uint WindowMessageSetFont = 0x0030;
+        private const uint WindowMessageGetFont = 0x0031;
         private const uint WindowMessageNcDestroy = 0x0082;
+        private const uint WindowMessageNcCalcSize = 0x0083;
+        private const uint WindowMessageNcHitTest = 0x0084;
         private const uint WindowMessageKeyDown = 0x0100;
         private const uint WindowMessageImeStartComposition = 0x010D;
         private const uint WindowMessageImeEndComposition = 0x010E;
         private const uint WindowMessageTimer = 0x0113;
+        private const nint HitTestClient = 1;
+        private const uint SwpFrameChangedFlags = 0x0037;
+        private const uint SpiGetCaretWidth = 0x2006;
         private const nuint VirtualKeyReturn = 0x0D;
         private const nuint SearchDebounceTimerId = 0x50435342;
         private const nuint EditSubclassId = 0x50435343;
@@ -356,6 +443,8 @@ internal sealed class GenesisChannelSearchBoxBridge : IAsyncDisposable
         private readonly nint _yellowPageFilter;
         private readonly GenesisGuiNextTabsViewModel _tabs;
         private readonly GenesisChannelSearchInputGate _inputGate = new();
+        private nint _caretBitmap;
+        private bool _updatingFrame;
         private int _detached;
         private bool _editSubclassed;
 
@@ -381,6 +470,7 @@ internal sealed class GenesisChannelSearchBoxBridge : IAsyncDisposable
                 if (SetWindowSubclass(_edit, EditSubclassProcedureDelegate, EditSubclassId, 0))
                 {
                     _editSubclassed = true;
+                    RefreshFrame(_edit);
                 }
                 else
                 {
@@ -403,6 +493,8 @@ internal sealed class GenesisChannelSearchBoxBridge : IAsyncDisposable
                         _ = RemoveWindowSubclass(_edit, EditSubclassProcedureDelegate, EditSubclassId);
                     }
                 }
+
+                ReleaseCaretBitmap();
             }
         }
 
@@ -526,6 +618,107 @@ internal sealed class GenesisChannelSearchBoxBridge : IAsyncDisposable
             }
         }
 
+        private void RefreshFrame(nint window)
+        {
+            if (_updatingFrame || window == 0 || !IsWindow(window))
+            {
+                return;
+            }
+
+            _updatingFrame = true;
+            try
+            {
+                _ = SetWindowPos(window, 0, 0, 0, 0, 0, SwpFrameChangedFlags);
+            }
+            finally
+            {
+                _updatingFrame = false;
+            }
+        }
+
+        private void ApplyCustomCaret(nint window)
+        {
+            if (window == 0 ||
+                !IsWindow(window) ||
+                !GetClientRect(window, out var client) ||
+                client.Bottom <= 0 ||
+                !TryReadFontMetrics(window, out var tm))
+            {
+                return;
+            }
+
+            var geometry = ResolveEditCaretGeometry(client.Bottom, tm.Height, tm.Ascent, tm.Descent, tm.InternalLeading);
+            var caretWidth = SystemParametersInfoW(SpiGetCaretWidth, 0, out var width, 0)
+                ? Math.Clamp((int)width, 1, 8)
+                : 1;
+            var bits = BuildMonochromeCaretBitmapBits(caretWidth, geometry);
+            var newBitmap = CreateBitmap(caretWidth, geometry.BitmapHeight, 1, 1, bits);
+            if (newBitmap == 0)
+            {
+                return;
+            }
+
+            var hasPos = GetCaretPos(out var caretPos);
+            if (!CreateCaret(window, newBitmap, 0, 0))
+            {
+                _ = DeleteObject(newBitmap);
+                return;
+            }
+
+            var previous = Interlocked.Exchange(ref _caretBitmap, newBitmap);
+            if (previous != 0)
+            {
+                _ = DeleteObject(previous);
+            }
+
+            if (hasPos)
+            {
+                _ = SetCaretPos(caretPos.X, caretPos.Y);
+            }
+
+            _ = ShowCaret(window);
+        }
+
+        private void ReleaseCaretBitmap()
+        {
+            var previous = Interlocked.Exchange(ref _caretBitmap, 0);
+            if (previous != 0)
+            {
+                _ = DeleteObject(previous);
+            }
+        }
+
+        private static bool TryReadFontMetrics(nint window, out Win32TextMetric metrics)
+        {
+            metrics = default;
+            var dc = GetDC(window);
+            if (dc == 0)
+            {
+                return false;
+            }
+
+            try
+            {
+                var font = SendMessageW(window, WindowMessageGetFont, 0, 0);
+                var previous = font != 0 ? SelectObject(dc, font) : 0;
+                try
+                {
+                    return GetTextMetricsW(dc, out metrics);
+                }
+                finally
+                {
+                    if (previous != 0 && previous != -1)
+                    {
+                        _ = SelectObject(dc, previous);
+                    }
+                }
+            }
+            finally
+            {
+                _ = ReleaseDC(window, dc);
+            }
+        }
+
         private static nint ProcessEditMessage(
             nint window,
             uint message,
@@ -537,7 +730,11 @@ internal sealed class GenesisChannelSearchBoxBridge : IAsyncDisposable
             _ = referenceData;
             if (message == WindowMessageNcDestroy)
             {
-                _ = StatesByEdit.TryRemove(window, out _);
+                if (StatesByEdit.TryRemove(window, out var destroyedState))
+                {
+                    destroyedState.ReleaseCaretBitmap();
+                }
+
                 _ = KillTimer(window, SearchDebounceTimerId);
                 _ = RemoveWindowSubclass(window, EditSubclassProcedureDelegate, subclassId);
                 return DefSubclassProc(window, message, wParam, lParam);
@@ -551,6 +748,92 @@ internal sealed class GenesisChannelSearchBoxBridge : IAsyncDisposable
 
             switch (message)
             {
+                case WindowMessageNcCalcSize when lParam != 0:
+                    {
+                        var rect = Marshal.PtrToStructure<Win32Rect>(lParam);
+                        var windowWidth = rect.Right - rect.Left;
+                        var windowHeight = rect.Bottom - rect.Top;
+                        if (windowWidth > 0 && windowHeight > 0)
+                        {
+                            var dpi = GenesisMainWindowResizeGuard.GetDpi(window);
+                            var border = GenesisMainWindowLayout.Scale(1, dpi);
+                            var hasMetrics = TryReadFontMetrics(window, out var tm);
+                            var insets = hasMetrics
+                                ? ResolveEditFrameInsets(
+                                    windowWidth,
+                                    windowHeight,
+                                    border,
+                                    tm.Height,
+                                    tm.Ascent,
+                                    tm.Descent,
+                                    tm.InternalLeading)
+                                : ResolveEditFrameInsets(windowWidth, windowHeight, border, 0, 0, 0, 0);
+                            rect.Left += insets.Left;
+                            rect.Top += insets.Top;
+                            rect.Right -= insets.Right;
+                            rect.Bottom -= insets.Bottom;
+                            Marshal.StructureToPtr(rect, lParam, false);
+                        }
+
+                        return 0;
+                    }
+
+                case WindowMessageNcHitTest:
+                    {
+                        var hit = DefSubclassProc(window, message, wParam, lParam);
+                        if (hit != HitTestClient && GetWindowRect(window, out var windowRect))
+                        {
+                            var x = (short)((long)lParam & 0xffff);
+                            var y = (short)(((long)lParam >> 16) & 0xffff);
+                            if (x >= windowRect.Left &&
+                                x < windowRect.Right &&
+                                y >= windowRect.Top &&
+                                y < windowRect.Bottom)
+                            {
+                                return HitTestClient;
+                            }
+                        }
+
+                        return hit;
+                    }
+
+                case WindowMessageSetFont:
+                    {
+                        var result = DefSubclassProc(window, message, wParam, lParam);
+                        state.RefreshFrame(window);
+                        if (GetFocus() == window)
+                        {
+                            state.ApplyCustomCaret(window);
+                        }
+
+                        return result;
+                    }
+
+                case WindowMessageSetFocus:
+                    {
+                        var result = DefSubclassProc(window, message, wParam, lParam);
+                        state.ApplyCustomCaret(window);
+                        return result;
+                    }
+
+                case WindowMessageKillFocus:
+                    {
+                        var result = DefSubclassProc(window, message, wParam, lParam);
+                        state.ReleaseCaretBitmap();
+                        return result;
+                    }
+
+                case WindowMessageSize:
+                    {
+                        var result = DefSubclassProc(window, message, wParam, lParam);
+                        if (GetFocus() == window)
+                        {
+                            state.ApplyCustomCaret(window);
+                        }
+
+                        return result;
+                    }
+
                 case WindowMessageImeStartComposition:
                     _ = KillTimer(window, SearchDebounceTimerId);
                     state._inputGate.OnCompositionStart();
@@ -563,6 +846,11 @@ internal sealed class GenesisChannelSearchBoxBridge : IAsyncDisposable
                         {
                             _ = KillTimer(window, SearchDebounceTimerId);
                             state.CommitSearchText();
+                        }
+
+                        if (GetFocus() == window)
+                        {
+                            state.ApplyCustomCaret(window);
                         }
 
                         return result;

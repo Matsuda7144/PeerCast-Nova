@@ -380,4 +380,36 @@ internal static partial class Win32NativeMethods
     [DllImport("user32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     internal static extern bool GetComboBoxInfo(nint comboWindow, ref Win32ComboBoxInfo info);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool SystemParametersInfoW(uint action, uint parameter, out uint value, uint flags);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool CreateCaret(nint window, nint bitmap, int width, int height);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool ShowCaret(nint window);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool GetCaretPos(out Win32Point point);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool SetCaretPos(int x, int y);
+
+    [DllImport("gdi32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool GetTextMetricsW(nint deviceContext, out Win32TextMetric metrics);
+
+    [DllImport("gdi32.dll")]
+    internal static extern nint CreateBitmap(
+        int width,
+        int height,
+        uint planes,
+        uint bitsPerPixel,
+        [In] byte[] bits);
 }
