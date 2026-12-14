@@ -191,6 +191,33 @@ internal sealed partial class GenesisGuiNextAppShellBridge
                     Line(dc, x - Scale(4), y - Scale(2), x, y + Scale(2));
                     Line(dc, x, y + Scale(2), x + Scale(4), y - Scale(2));
                 }
+                else if (window == _searchBox.EditWindow && GetClientRect(window, out var clientRect))
+                {
+                    var clientOrigin = new Win32Point(0, 0);
+                    if (ClientToScreen(window, ref clientOrigin))
+                    {
+                        var clientLeft = Math.Clamp(clientOrigin.X - windowBounds.Left, 0, bounds.Right);
+                        var clientTop = Math.Clamp(clientOrigin.Y - windowBounds.Top, 0, bounds.Bottom);
+                        var clientRight = Math.Clamp(clientLeft + clientRect.Right, clientLeft, bounds.Right);
+                        var clientBottom = Math.Clamp(clientTop + clientRect.Bottom, clientTop, bounds.Bottom);
+                        if (clientTop > 0)
+                        {
+                            FillRectangle(dc, new Win32Rect { Left = 0, Top = 0, Right = bounds.Right, Bottom = clientTop }, GenesisGuiNextDesign.Input);
+                        }
+                        if (clientBottom < bounds.Bottom)
+                        {
+                            FillRectangle(dc, new Win32Rect { Left = 0, Top = clientBottom, Right = bounds.Right, Bottom = bounds.Bottom }, GenesisGuiNextDesign.Input);
+                        }
+                        if (clientLeft > 0 && clientBottom > clientTop)
+                        {
+                            FillRectangle(dc, new Win32Rect { Left = 0, Top = clientTop, Right = clientLeft, Bottom = clientBottom }, GenesisGuiNextDesign.Input);
+                        }
+                        if (clientRight < bounds.Right && clientBottom > clientTop)
+                        {
+                            FillRectangle(dc, new Win32Rect { Left = clientRight, Top = clientTop, Right = bounds.Right, Bottom = clientBottom }, GenesisGuiNextDesign.Input);
+                        }
+                    }
+                }
                 _ = GdiRectangle(dc, 0, 0, bounds.Right, bounds.Bottom);
             }
             finally { _ = ReleaseDC(window, dc); }
