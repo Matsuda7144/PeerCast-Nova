@@ -76,8 +76,7 @@ internal sealed partial class LibMpvPlaybackPlayerLauncher : IDailyPlaybackPlaye
     }
 
     internal static bool IsLibraryPath(string path) =>
-        Path.IsPathFullyQualified(path) &&
-        string.Equals(Path.GetExtension(path), ".dll", StringComparison.OrdinalIgnoreCase);
+        GenesisGuiNextPlaybackSettings.IsSafeLocalBinaryPath(path, ".dll");
 
     public void ValidateConfiguration()
     {
@@ -149,12 +148,21 @@ internal sealed partial class LibMpvPlaybackPlayerLauncher : IDailyPlaybackPlaye
 
     internal static bool IsLocalRecordedFilePath(string path)
     {
-        if (string.IsNullOrWhiteSpace(path) || !Path.IsPathFullyQualified(path))
+        if (string.IsNullOrWhiteSpace(path) ||
+            path.Any(char.IsControl) ||
+            GenesisGuiNextPlaybackSettings.IsUncOrDevicePath(path) ||
+            !Path.IsPathFullyQualified(path))
         {
             return false;
         }
 
-        var ext = Path.GetExtension(path);
+        var fileName = Path.GetFileName(path);
+        if (string.IsNullOrEmpty(fileName) || fileName.Contains(':', StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        var ext = Path.GetExtension(fileName);
         if (!string.Equals(ext, ".flv", StringComparison.OrdinalIgnoreCase) &&
             !string.Equals(ext, ".mp4", StringComparison.OrdinalIgnoreCase) &&
             !string.Equals(ext, ".bin", StringComparison.OrdinalIgnoreCase))

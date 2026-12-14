@@ -110,10 +110,17 @@ public static partial class BbsTextCodec
             return string.Empty;
         }
 
-        var withNewlines = BreakTagRegex().Replace(html, "\n");
-        var withoutTags = HtmlTagRegex().Replace(withNewlines, string.Empty);
-        var decoded = WebUtility.HtmlDecode(withoutTags);
-        return decoded.Trim();
+        try
+        {
+            var withNewlines = BreakTagRegex().Replace(html, "\n");
+            var withoutTags = HtmlTagRegex().Replace(withNewlines, string.Empty);
+            var decoded = WebUtility.HtmlDecode(withoutTags);
+            return decoded.Trim();
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            return WebUtility.HtmlDecode(html).Trim();
+        }
     }
 
     private static void AppendPercentEncoded(StringBuilder builder, string value, Encoding encoding)
@@ -143,9 +150,9 @@ public static partial class BbsTextCodec
         (b >= (byte)'0' && b <= (byte)'9') ||
         b is (byte)'-' or (byte)'_' or (byte)'.' or (byte)'*';
 
-    [GeneratedRegex(@"<br\s*/?>", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"<br\s*/?>", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 1000)]
     private static partial Regex BreakTagRegex();
 
-    [GeneratedRegex(@"<[^>]+>", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"<[^>]+>", RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 1000)]
     private static partial Regex HtmlTagRegex();
 }

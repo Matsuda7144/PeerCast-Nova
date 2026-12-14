@@ -62,9 +62,16 @@ internal static class GenesisNotificationSoundPath
             return (null, "使用できない文字がパスに含まれています。");
         }
 
-        if (!Path.IsPathFullyQualified(normalized))
+        if (GenesisGuiNextPlaybackSettings.IsUncOrDevicePath(normalized) ||
+            !Path.IsPathFullyQualified(normalized))
         {
-            return (null, "絶対パスを指定してください。");
+            return (null, "ローカルの絶対パスを指定してください。");
+        }
+
+        var fileName = Path.GetFileName(normalized);
+        if (string.IsNullOrEmpty(fileName) || fileName.Contains(':', StringComparison.Ordinal))
+        {
+            return (null, "不正なファイル名が指定されています。");
         }
 
         if ((directoryExists ?? Directory.Exists)(normalized))

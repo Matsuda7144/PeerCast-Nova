@@ -461,6 +461,16 @@ public sealed class PeCaRecorderImporterTests : IDisposable
         Assert.Single(bundle.Diagnostics, d => d.Code == "ExternalPlayerArgsNotConverted" && d.Section == "Player0");
     }
 
+    [Fact]
+    public void UncPathsAreRejectedWithoutProbingFileSystem()
+    {
+        var probeCount = 0;
+        Assert.False(PeCaRecorderImportSource.IsValidLocalFilePath(@"\\attacker.example\share\player.exe", ".exe", _ => { probeCount++; return true; }));
+        Assert.False(PeCaRecorderImportSource.IsValidLocalFilePath(@"C:\temp\player.exe:stream.exe", ".exe", _ => { probeCount++; return true; }));
+        Assert.False(PeCaRecorderImportSource.IsValidExistingDirectoryPath(@"\\attacker.example\share\rec", _ => { probeCount++; return true; }));
+        Assert.Equal(0, probeCount);
+    }
+
     private static string BuildStructHex(byte[] payload)
     {
         var sum = 0;

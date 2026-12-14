@@ -529,6 +529,7 @@ internal static class NovaBackupArchive
             windowState = LibMpvPlaybackWindowState.Default;
         }
 
+        ValidateRestoredPaths(settings, playback, notifications);
         var warnings = CollectPathWarnings(settings, playback, notifications);
         return new NovaBackupBundle(
             manifest,
@@ -547,6 +548,49 @@ internal static class NovaBackupArchive
             publishingPresets);
     }
 
+    private static void ValidateRestoredPaths(
+        NovaOptions settings,
+        GenesisGuiNextPlaybackPreferences playback,
+        GenesisChannelNotificationPreferences notifications)
+    {
+        if (!string.IsNullOrWhiteSpace(settings.RecordingOutputDirectory))
+        {
+            var dir = settings.RecordingOutputDirectory.Trim();
+            if (dir.Any(char.IsControl) || GenesisGuiNextPlaybackSettings.IsUncOrDevicePath(dir))
+            {
+                throw new InvalidDataException("settings.json の録画保存先フォルダーに不正なパス（UNC・デバイスパス等）が含まれています。");
+            }
+        }
+
+        var playerPath = GenesisGuiNextPlaybackSettings.NormalizePath(playback.PcrPlayerExecutablePath);
+        if (playerPath is not null &&
+            !string.Equals(playerPath, PcrPlayerExternalPlayerLauncher.ExecutableFileName, StringComparison.OrdinalIgnoreCase) &&
+            !GenesisGuiNextPlaybackSettings.IsSafeLocalBinaryPath(playerPath, ".exe"))
+        {
+            throw new InvalidDataException("playback-preferences.json の外部プレイヤーパスが不正です（ローカルの .exe パスのみ許可されます）。");
+        }
+
+        var libMpvPath = GenesisGuiNextPlaybackSettings.NormalizePath(playback.LibMpvLibraryPath);
+        if (libMpvPath is not null &&
+            !GenesisGuiNextPlaybackSettings.IsSafeLocalBinaryPath(libMpvPath, ".dll"))
+        {
+            throw new InvalidDataException("playback-preferences.json の libmpv DLL パスが不正です（ローカルの .dll パスのみ許可されます）。");
+        }
+
+        var soundPath = GenesisNotificationSoundPath.Normalize(notifications.CustomSoundFilePath);
+        if (soundPath is not null)
+        {
+            var fileName = Path.GetFileName(soundPath);
+            if (soundPath.Any(char.IsControl) ||
+                GenesisGuiNextPlaybackSettings.IsUncOrDevicePath(soundPath) ||
+                string.IsNullOrEmpty(fileName) ||
+                fileName.Contains(':', StringComparison.Ordinal))
+            {
+                throw new InvalidDataException("notification-preferences.json のカスタム通知音パスに不正なパスが含まれています。");
+            }
+        }
+    }
+
     private static System.Collections.ObjectModel.ReadOnlyCollection<string> CollectPathWarnings(
         NovaOptions settings,
         GenesisGuiNextPlaybackPreferences playback,
@@ -559,16 +603,28 @@ internal static class NovaBackupArchive
             warnings.Add($"録画保存先フォルダーが見つかりません: {settings.RecordingOutputDirectory}");
         }
 
-        if (!string.IsNullOrWhiteSpace(playback.PcrPlayerExecutablePath) &&
-            !File.Exists(playback.PcrPlayerExecutablePath))
+        if (!string.IsNullOrWhiteSpace(playback.PcrPlayerExecutablePath))
         {
-            warnings.Add($"外部プレイヤーが見つかりません: {playback.PcrPlayerExecutablePath}");
+            warnings.Add($"外部プレイヤー実行ファイルが設定されています（信頼できるバックアップのみ復元してください）: {playback.PcrPlayerExecutablePath}");
+            if (!string.Equals(playback.PcrPlayerExecutablePath, PcrPlayerExternalPlayerLauncher.ExecutableFileName, StringComparison.OrdinalIgnoreCase) &&
+                !File.Exists(playback.PcrPlayerExecutablePath))
+            {
+                warnings.Add($"外部プレイヤーが見つかりません: {playback.PcrPlayerExecutablePath}");
+            }
         }
 
-        if (!string.IsNullOrWhiteSpace(playback.LibMpvLibraryPath) &&
-            !File.Exists(playback.LibMpvLibraryPath))
+        if (!string.IsNullOrWhiteSpace(playback.ExternalPlayerArguments))
         {
-            warnings.Add($"libmpv DLL が見つかりません: {playback.LibMpvLibraryPath}");
+            warnings.Add($"外部プレイヤー起動引数が設定されています（内容を確認してください）: {playback.ExternalPlayerArguments}");
+        }
+
+        if (!string.IsNullOrWhiteSpace(playback.LibMpvLibraryPath))
+        {
+            warnings.Add($"libmpv DLL パスが設定されています（信頼できるバックアップのみ復元してください）: {playback.LibMpvLibraryPath}");
+            if (!File.Exists(playback.LibMpvLibraryPath))
+            {
+                warnings.Add($"libmpv DLL が見つかりません: {playback.LibMpvLibraryPath}");
+            }
         }
 
         if (!string.IsNullOrWhiteSpace(notifications.CustomSoundFilePath) &&

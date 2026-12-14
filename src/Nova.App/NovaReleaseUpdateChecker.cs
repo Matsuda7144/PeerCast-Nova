@@ -46,7 +46,7 @@ internal readonly record struct NovaSemanticVersion(
         {
             corePart = trimmed[..preSeparator];
             var candidatePre = trimmed[(preSeparator + 1)..];
-            if (string.IsNullOrWhiteSpace(candidatePre))
+            if (string.IsNullOrWhiteSpace(candidatePre) || !IsValidPreRelease(candidatePre))
             {
                 return false;
             }
@@ -84,6 +84,33 @@ internal readonly record struct NovaSemanticVersion(
         }
 
         version = new NovaSemanticVersion(major, minor, patch, preRelease);
+        return true;
+    }
+
+    private static bool IsValidPreRelease(string value)
+    {
+        if (value.Length is 0 or > 64)
+        {
+            return false;
+        }
+
+        var segments = value.Split('.');
+        foreach (var segment in segments)
+        {
+            if (segment.Length == 0)
+            {
+                return false;
+            }
+
+            foreach (var ch in segment)
+            {
+                if (!char.IsAsciiLetterOrDigit(ch) && ch != '-')
+                {
+                    return false;
+                }
+            }
+        }
+
         return true;
     }
 
@@ -286,14 +313,14 @@ internal sealed class NovaReleaseUpdateChecker : IDisposable
 
     public static bool TryOpenApprovedReleaseUrl(string? url)
     {
-        if (!IsApprovedReleasePageUrl(url) && !IsApprovedDownloadUrl(url))
+        if (!TryNormalizeApprovedReleaseUrl(url, out var normalizedUrl))
         {
             return false;
         }
 
         try
         {
-            _ = Process.Start(new ProcessStartInfo(url!)
+            _ = Process.Start(new ProcessStartInfo(normalizedUrl)
             {
                 UseShellExecute = true,
             });
@@ -303,6 +330,36 @@ internal sealed class NovaReleaseUpdateChecker : IDisposable
         {
             return false;
         }
+    }
+
+    private static bool TryNormalizeApprovedReleaseUrl(string? url, out string normalizedUrl)
+    {
+        normalizedUrl = string.Empty;
+        if (string.IsNullOrWhiteSpace(url) ||
+            url.Any(char.IsControl) ||
+            url.Contains('\\', StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        var trimmed = url.Trim();
+        if (trimmed.Any(char.IsWhiteSpace) ||
+            !Uri.TryCreate(trimmed, UriKind.Absolute, out var uri) ||
+            !string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) ||
+            !string.IsNullOrEmpty(uri.UserInfo))
+        {
+            return false;
+        }
+
+        var absolute = uri.AbsoluteUri;
+        if (!absolute.StartsWith(ApprovedReleasePagePrefix, StringComparison.OrdinalIgnoreCase) &&
+            !absolute.StartsWith(ApprovedDownloadPrefix, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        normalizedUrl = absolute;
+        return true;
     }
 
     public async Task<NovaUpdateCheckResult> CheckForUpdatesAsync(CancellationToken cancellationToken = default)

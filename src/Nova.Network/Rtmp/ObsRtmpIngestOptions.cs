@@ -3,11 +3,13 @@ namespace PeerCast.Nova.Network.Rtmp;
 /// <summary>Finite limits for one loopback OBS publishing generation.</summary>
 public sealed record ObsRtmpIngestOptions
 {
+    public const string DefaultStreamName = "nova";
+
     public int Port { get; init; } = 7145;
 
     public string Application { get; init; } = "live";
 
-    public string StreamName { get; init; } = "nova";
+    public string StreamName { get; init; } = DefaultStreamName;
 
     public int MaximumMessageBytes { get; init; } = 1024 * 1024;
 

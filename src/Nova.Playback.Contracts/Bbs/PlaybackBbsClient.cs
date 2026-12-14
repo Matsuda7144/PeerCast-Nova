@@ -299,15 +299,21 @@ public sealed partial class PlaybackBbsClient : IPlaybackBbsClient
 
         // Standard 2ch/jpnkn confirmation flow: resubmit once with confirmation hidden inputs and received cookies.
         var confirmFields = new List<KeyValuePair<string, string>>(baseFields);
-        foreach (Match match in HiddenInputRegex().Matches(html))
+        try
         {
-            var name = match.Groups["name"].Value;
-            var value = WebUtility.HtmlDecode(match.Groups["value"].Value);
-            if (!string.IsNullOrEmpty(name) &&
-                !confirmFields.Any(kv => kv.Key.Equals(name, StringComparison.OrdinalIgnoreCase)))
+            foreach (Match match in HiddenInputRegex().Matches(html))
             {
-                confirmFields.Add(new(name, value));
+                var name = match.Groups["name"].Value;
+                var value = WebUtility.HtmlDecode(match.Groups["value"].Value);
+                if (!string.IsNullOrEmpty(name) &&
+                    !confirmFields.Any(kv => kv.Key.Equals(name, StringComparison.OrdinalIgnoreCase)))
+                {
+                    confirmFields.Add(new(name, value));
+                }
             }
+        }
+        catch (RegexMatchTimeoutException)
+        {
         }
 
         var (confirmOk, confirmHtml) = await SendJpnknPostAsync(writeUrl, target.ThreadUrl, confirmFields, cancellationToken)
@@ -485,8 +491,16 @@ public sealed partial class PlaybackBbsClient : IPlaybackBbsClient
             return new BbsPostResult(true);
         }
 
-        var titleMatch = HtmlTitleRegex().Match(html);
-        var title = titleMatch.Success ? BbsTextCodec.ConvertHtmlToPlainText(titleMatch.Groups["title"].Value) : string.Empty;
+        string title;
+        try
+        {
+            var titleMatch = HtmlTitleRegex().Match(html);
+            title = titleMatch.Success ? BbsTextCodec.ConvertHtmlToPlainText(titleMatch.Groups["title"].Value) : string.Empty;
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            title = string.Empty;
+        }
         if (title.Contains("書きこみました", StringComparison.Ordinal) ||
             title.Contains("書き込みました", StringComparison.Ordinal))
         {
@@ -513,9 +527,9 @@ public sealed partial class PlaybackBbsClient : IPlaybackBbsClient
         html.Contains("2ch_X:cookie", StringComparison.OrdinalIgnoreCase) ||
         html.Contains("承諾して書き込む", StringComparison.Ordinal);
 
-    [GeneratedRegex(@"<title[^>]*>(?<title>.*?)</title>", RegexOptions.IgnoreCase | RegexOptions.Singleline | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"<title[^>]*>(?<title>.*?)</title>", RegexOptions.IgnoreCase | RegexOptions.Singleline | RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 1000)]
     private static partial Regex HtmlTitleRegex();
 
-    [GeneratedRegex(@"<input[^>]*type\s*=\s*[""']?hidden[""']?[^>]*name\s*=\s*[""'](?<name>[^""']+)[""'][^>]*value\s*=\s*[""'](?<value>[^""']*)[""']", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"<input[^>]*type\s*=\s*[""']?hidden[""']?[^>]*name\s*=\s*[""'](?<name>[^""']+)[""'][^>]*value\s*=\s*[""'](?<value>[^""']*)[""']", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 1000)]
     private static partial Regex HiddenInputRegex();
 }

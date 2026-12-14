@@ -17,10 +17,12 @@ internal sealed class RecordingTimeshiftHttpHost : IAsyncDisposable
     private const int MaximumRequestHeaderBytes = 8 * 1024;
     private const int StreamBufferSize = 64 * 1024;
     private const string TimeshiftPathPrefix = "/timeshift/";
+    private static readonly TimeSpan DefaultHeaderReadTimeout = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan InitialDataTimeout = TimeSpan.FromSeconds(15);
 
     private readonly object _gate = new();
     private readonly TcpListener _listener;
+    private readonly TimeSpan _headerReadTimeout;
     private readonly ConcurrentDictionary<Guid, RecordingLiveFileHandle> _sessions = new();
     private readonly ConcurrentDictionary<long, Task> _clients = new();
     private readonly SemaphoreSlim _clientSlots = new(MaximumConcurrentClients, MaximumConcurrentClients);
@@ -33,13 +35,21 @@ internal sealed class RecordingTimeshiftHttpHost : IAsyncDisposable
     private bool _disposed;
 
     public RecordingTimeshiftHttpHost(int port = 0)
+        : this(port, DefaultHeaderReadTimeout)
+    {
+    }
+
+    internal RecordingTimeshiftHttpHost(int port, TimeSpan headerReadTimeout)
     {
         if (port < 0 || port > 65535)
         {
             throw new ArgumentOutOfRangeException(nameof(port));
         }
 
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(headerReadTimeout, TimeSpan.Zero);
+
         _listener = new TcpListener(IPAddress.Loopback, port);
+        _headerReadTimeout = headerReadTimeout;
     }
 
     public int Port
@@ -265,10 +275,28 @@ internal sealed class RecordingTimeshiftHttpHost : IAsyncDisposable
         NetworkStream stream,
         CancellationToken cancellationToken)
     {
-        var request = await ReadRequestAsync(stream, cancellationToken).ConfigureAwait(false);
+        using var headerTimeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        headerTimeoutCts.CancelAfter(_headerReadTimeout);
+
+        (string Method, string Target, Dictionary<string, string> Headers)? request;
+        try
+        {
+            request = await ReadRequestAsync(stream, headerTimeoutCts.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return;
+        }
+
         if (request is null)
         {
             await WriteErrorResponseAsync(stream, 400, "Bad Request", cancellationToken).ConfigureAwait(false);
+            return;
+        }
+
+        if (!IsAllowedRequestHeaders(request.Value.Headers, _port))
+        {
+            await WriteErrorResponseAsync(stream, 403, "Forbidden", cancellationToken).ConfigureAwait(false);
             return;
         }
 
@@ -496,7 +524,7 @@ internal sealed class RecordingTimeshiftHttpHost : IAsyncDisposable
         }
     }
 
-    private static async Task<(string Method, string Target)?> ReadRequestAsync(
+    private static async Task<(string Method, string Target, Dictionary<string, string> Headers)?> ReadRequestAsync(
         NetworkStream stream,
         CancellationToken cancellationToken)
     {
@@ -516,10 +544,14 @@ internal sealed class RecordingTimeshiftHttpHost : IAsyncDisposable
             var headerEnd = span.IndexOf("\r\n\r\n"u8);
             if (headerEnd >= 0)
             {
-                var lineEnd = span[..headerEnd].IndexOf("\r\n"u8);
-                var requestLineBytes = lineEnd >= 0 ? span[..lineEnd] : span[..headerEnd];
-                var requestLine = Encoding.ASCII.GetString(requestLineBytes);
-                var parts = requestLine.Split(' ');
+                var headerText = Encoding.ASCII.GetString(span[..headerEnd]);
+                var lines = headerText.Split("\r\n", StringSplitOptions.None);
+                if (lines.Length == 0)
+                {
+                    return null;
+                }
+
+                var parts = lines[0].Split(' ');
                 if (parts.Length != 3 ||
                     string.IsNullOrWhiteSpace(parts[0]) ||
                     string.IsNullOrWhiteSpace(parts[1]) ||
@@ -528,12 +560,54 @@ internal sealed class RecordingTimeshiftHttpHost : IAsyncDisposable
                     return null;
                 }
 
-                return (parts[0], parts[1]);
+                var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                for (var i = 1; i < lines.Length; i++)
+                {
+                    var line = lines[i];
+                    if (line.Length == 0)
+                    {
+                        continue;
+                    }
+
+                    var colon = line.IndexOf(':');
+                    if (colon <= 0)
+                    {
+                        return null;
+                    }
+
+                    var name = line[..colon].Trim();
+                    if (name.Length == 0)
+                    {
+                        return null;
+                    }
+
+                    var value = line[(colon + 1)..].Trim();
+                    if (headers.ContainsKey(name))
+                    {
+                        if (name.Equals("Host", StringComparison.OrdinalIgnoreCase) ||
+                            name.Equals("Origin", StringComparison.OrdinalIgnoreCase) ||
+                            name.Equals("Sec-Fetch-Site", StringComparison.OrdinalIgnoreCase))
+                        {
+                            return null;
+                        }
+
+                        continue;
+                    }
+
+                    headers[name] = value;
+                }
+
+                return (parts[0], parts[1], headers);
             }
         }
 
         return null;
     }
+
+    internal static bool IsAllowedRequestHeaders(
+        IReadOnlyDictionary<string, string> headers,
+        int listeningPort) =>
+        PublishingOverlayHttpServer.IsAllowedRequestHeaders(headers, listeningPort);
 
     private static bool TryParseTarget(
         string target,

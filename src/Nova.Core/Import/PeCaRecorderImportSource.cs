@@ -213,12 +213,20 @@ public sealed class PeCaRecorderImportSource
         string? requiredExtension,
         Func<string, bool> fileExists)
     {
-        if (path.Any(static ch => ch < ' ' || ch is '"' or '<' or '>' or '|' or '?' or '*'))
+        if (string.IsNullOrWhiteSpace(path) ||
+            IsUncOrDevicePath(path) ||
+            path.Any(static ch => ch < ' ' || ch is '"' or '<' or '>' or '|' or '?' or '*'))
         {
             return false;
         }
 
         if (!Path.IsPathFullyQualified(path))
+        {
+            return false;
+        }
+
+        var fileName = Path.GetFileName(path);
+        if (string.IsNullOrEmpty(fileName) || fileName.Contains(':', StringComparison.Ordinal))
         {
             return false;
         }
@@ -236,7 +244,9 @@ public sealed class PeCaRecorderImportSource
         string path,
         Func<string, bool> directoryExists)
     {
-        if (path.Any(static ch => ch < ' ' || ch is '"' or '<' or '>' or '|' or '?' or '*'))
+        if (string.IsNullOrWhiteSpace(path) ||
+            IsUncOrDevicePath(path) ||
+            path.Any(static ch => ch < ' ' || ch is '"' or '<' or '>' or '|' or '?' or '*'))
         {
             return false;
         }
@@ -248,4 +258,9 @@ public sealed class PeCaRecorderImportSource
 
         return directoryExists(path);
     }
+
+    private static bool IsUncOrDevicePath(string path) =>
+        path.Length >= 2 &&
+        path[0] is '\\' or '/' &&
+        path[1] is '\\' or '/';
 }

@@ -54,9 +54,11 @@ internal sealed partial class GenesisGuiNextApplicationState : IAsyncDisposable
         Func<string, string?>? readEnvironment = null,
         PeerCast.Nova.Network.Publishing.PublishingAnnounceOwner? announceOwner = null,
         GenesisWatchHistoryCollection? watchHistory = null,
-        IGenesisWatchHistoryStore? watchHistoryStore = null)
+        IGenesisWatchHistoryStore? watchHistoryStore = null,
+        string? publishingStreamKey = null)
     {
         AnnounceOwner = announceOwner ?? new();
+        PublishingStreamKey = publishingStreamKey;
         Favorites = favorites;
         NgChannels = ngChannels;
         ChannelFilters = channelFilters;
@@ -157,6 +159,7 @@ internal sealed partial class GenesisGuiNextApplicationState : IAsyncDisposable
     public GenesisGuiNextNetworkPolicies NetworkPolicies { get; }
 
     internal PeerCast.Nova.Network.Publishing.PublishingAnnounceOwner AnnounceOwner { get; }
+    internal string? PublishingStreamKey { get; }
     public GenesisDownstreamRelayOwnerRegistry DownstreamRelays { get; }
 
     public GenesisGuiNextPublicChannelComposition PublicChannels { get; }
