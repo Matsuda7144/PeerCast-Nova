@@ -143,10 +143,24 @@ internal sealed class GenesisGuiNextPlaybackSettings
     internal GenesisGuiNextPlaybackSettingsUpdateResult Restore(GenesisGuiNextPlaybackPreferences preferences)
     {
         ArgumentNullException.ThrowIfNull(preferences);
+        var normalizedExecutable = NormalizePath(preferences.PcrPlayerExecutablePath);
+        if (normalizedExecutable is not null &&
+            !string.Equals(normalizedExecutable, PcrPlayerExternalPlayerLauncher.ExecutableFileName, StringComparison.OrdinalIgnoreCase) &&
+            !IsSafeLocalBinaryPath(normalizedExecutable, ".exe"))
+        {
+            normalizedExecutable = null;
+        }
+
+        var normalizedLibrary = NormalizePath(preferences.LibMpvLibraryPath);
+        if (normalizedLibrary is not null && !IsSafeLocalBinaryPath(normalizedLibrary, ".dll"))
+        {
+            normalizedLibrary = null;
+        }
+
         var normalized = preferences with
         {
-            PcrPlayerExecutablePath = NormalizePath(preferences.PcrPlayerExecutablePath),
-            LibMpvLibraryPath = NormalizePath(preferences.LibMpvLibraryPath),
+            PcrPlayerExecutablePath = normalizedExecutable,
+            LibMpvLibraryPath = normalizedLibrary,
             PlayerMode = preferences.PlayerMode == GenesisPlaybackPlayerMode.Internal
                 ? GenesisPlaybackPlayerMode.Internal
                 : GenesisPlaybackPlayerMode.External,
@@ -190,6 +204,32 @@ internal sealed class GenesisGuiNextPlaybackSettings
                 using var file = File.Open(candidatePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
             });
 
+    internal static bool IsUncOrDevicePath(string path) =>
+        path.Length >= 2 &&
+        path[0] is '\\' or '/' &&
+        path[1] is '\\' or '/';
+
+    internal static bool IsSafeLocalBinaryPath(string? path, string requiredExtension)
+    {
+        if (string.IsNullOrWhiteSpace(path) ||
+            path.Any(char.IsControl) ||
+            IsUncOrDevicePath(path) ||
+            !Path.IsPathFullyQualified(path))
+        {
+            return false;
+        }
+
+        var fileName = Path.GetFileName(path);
+        if (string.IsNullOrEmpty(fileName) ||
+            fileName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 ||
+            fileName.Contains(':', StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        return string.Equals(Path.GetExtension(fileName), requiredExtension, StringComparison.OrdinalIgnoreCase);
+    }
+
     internal static GenesisGuiNextPlaybackSettingsUpdateResult? ValidatePlayerPath(
         string path,
         string extension,
@@ -205,13 +245,18 @@ internal sealed class GenesisGuiNextPlaybackSettings
 
         try
         {
-            if (!isPathFullyQualified(path))
+            if (string.IsNullOrWhiteSpace(path) ||
+                path.Any(char.IsControl) ||
+                IsUncOrDevicePath(path) ||
+                !isPathFullyQualified(path))
             {
                 return GenesisGuiNextPlaybackSettingsUpdateResult.InvalidPath;
             }
 
             var fileName = getFileName(path);
-            if (fileName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+            if (string.IsNullOrEmpty(fileName) ||
+                fileName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 ||
+                fileName.Contains(':', StringComparison.Ordinal))
             {
                 return GenesisGuiNextPlaybackSettingsUpdateResult.InvalidPath;
             }

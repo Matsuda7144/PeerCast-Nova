@@ -158,11 +158,17 @@ public static partial class BbsParsers
 
     private static (string Title, int Count) SplitTitleAndCount(string titleAndCount)
     {
-        var match = TrailingCountRegex().Match(titleAndCount);
-        if (match.Success &&
-            int.TryParse(match.Groups["count"].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var count))
+        try
         {
-            return (titleAndCount[..match.Index].TrimEnd(), count);
+            var match = TrailingCountRegex().Match(titleAndCount);
+            if (match.Success &&
+                int.TryParse(match.Groups["count"].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var count))
+            {
+                return (titleAndCount[..match.Index].TrimEnd(), count);
+            }
+        }
+        catch (RegexMatchTimeoutException)
+        {
         }
 
         return (titleAndCount.Trim(), 0);
@@ -170,20 +176,27 @@ public static partial class BbsParsers
 
     private static (string Timestamp, string Id) SplitTimestampAndId(string rawDate)
     {
-        var match = IdTokenRegex().Match(rawDate);
-        if (!match.Success)
+        try
+        {
+            var match = IdTokenRegex().Match(rawDate);
+            if (!match.Success)
+            {
+                return (rawDate.Trim(), string.Empty);
+            }
+
+            var id = match.Groups["id"].Value.Trim();
+            var timestamp = rawDate[..match.Index].Trim();
+            return (timestamp, id);
+        }
+        catch (RegexMatchTimeoutException)
         {
             return (rawDate.Trim(), string.Empty);
         }
-
-        var id = match.Groups["id"].Value.Trim();
-        var timestamp = rawDate[..match.Index].Trim();
-        return (timestamp, id);
     }
 
-    [GeneratedRegex(@"\s*\((?<count>\d+)\)\s*$", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\s*\((?<count>\d+)\)\s*$", RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 1000)]
     private static partial Regex TrailingCountRegex();
 
-    [GeneratedRegex(@"\s+ID:(?<id>[^\s]+)", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\s+ID:(?<id>[^\s]+)", RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 1000)]
     private static partial Regex IdTokenRegex();
 }

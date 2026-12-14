@@ -148,6 +148,7 @@ internal sealed partial class GenesisGuiNextApplicationState
         IGenesisNgChannelStore? ngStore,
         IGenesisChannelFilterStore? filterStore,
         IGenesisWatchHistoryStore? watchHistoryStore = null,
+        string? publishingStreamKey = null,
         CancellationToken cancellationToken = default) =>
         LoadCoreAsync(
             favoriteStore,
@@ -162,7 +163,8 @@ internal sealed partial class GenesisGuiNextApplicationState
             announceOwner: announceOwner,
             ngStore: ngStore,
             filterStore: filterStore,
-            watchHistoryStore: watchHistoryStore);
+            watchHistoryStore: watchHistoryStore,
+            publishingStreamKey: publishingStreamKey);
 
     private static async ValueTask<GenesisGuiNextApplicationState> LoadCoreAsync(
         IGenesisFavoriteChannelStore favoriteStore,
@@ -178,7 +180,8 @@ internal sealed partial class GenesisGuiNextApplicationState
         PeerCast.Nova.Network.Publishing.PublishingAnnounceOwner? announceOwner = null,
         IGenesisNgChannelStore? ngStore = null,
         IGenesisChannelFilterStore? filterStore = null,
-        IGenesisWatchHistoryStore? watchHistoryStore = null)
+        IGenesisWatchHistoryStore? watchHistoryStore = null,
+        string? publishingStreamKey = null)
     {
         ArgumentNullException.ThrowIfNull(favoriteStore);
         ArgumentNullException.ThrowIfNull(notificationStore);
@@ -339,7 +342,8 @@ internal sealed partial class GenesisGuiNextApplicationState
                 recordingRuleRepository,
                 loadFailures, readEnvironment, announceOwner,
                 new GenesisWatchHistoryCollection(loadedWatchHistory),
-                watchHistoryStore);
+                watchHistoryStore,
+                publishingStreamKey);
         }
         catch
         {

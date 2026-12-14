@@ -115,7 +115,7 @@ internal sealed partial class GenesisIntegratedSettingsController
         _ = SetWindowTextW(
             _generalNotice,
             "設定・YP・お気に入り・NG・フィルタ・録画ルール・チャンネル別音量記憶を 1 つの ZIP ファイルに保存・復元します。\r\n" +
-            "※ 配信者 ID（publishing-bcid.txt）・録画履歴・ウィンドウ位置は含まれません。復元時は直前の状態を自動退避します。");
+            "※ 配信者 ID（publishing-bcid.txt）・配信ストリームキー（publishing-stream-key.txt）・録画履歴・ウィンドウ位置は含まれません。復元時は直前の状態を自動退避します。");
 
         if (_host.ViewModel.BackupService is { } backupService)
         {

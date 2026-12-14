@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using PeerCast.Nova.Foundation.Storage;
 
 namespace PeerCast.Nova.App;
@@ -15,6 +16,7 @@ internal static class SystemGenesisGuiNextApplicationState
     private const string ConnectionPreferencesFileName = "connection-preferences.json";
     private const string WatchHistoryFileName = "watch-history.json";
     private const string PublishingBroadcastIdFileName = "publishing-bcid.txt";
+    private const string PublishingStreamKeyFileName = "publishing-stream-key.txt";
 
     public static ValueTask<GenesisGuiNextApplicationState> LoadAsync(
         CancellationToken cancellationToken = default) =>
@@ -30,7 +32,7 @@ internal static class SystemGenesisGuiNextApplicationState
         GenesisGuiNextApplicationState state;
         if (string.IsNullOrWhiteSpace(localApplicationData))
         {
-            state = await GenesisGuiNextApplicationState.LoadWithRecordingRuleRepositoryFactoryAsync(
+            state = await GenesisGuiNextApplicationState.LoadWithRecordingRuleRepositoryAndAnnounceOwnerAsync(
                     EmptyFavoriteStore.Instance,
                     EmptyNotificationPreferenceStore.Instance,
                     DefaultGenesisYellowPageConfigurationStore.Instance,
@@ -39,7 +41,12 @@ internal static class SystemGenesisGuiNextApplicationState
                     pathSource,
                     GenesisRecordingRuleRepository.CreateSystem,
                     UnavailableGenesisGuiNextConnectionPreferencesStore.Instance,
-                    cancellationToken)
+                    announceOwner: null,
+                    ngStore: null,
+                    filterStore: null,
+                    watchHistoryStore: null,
+                    publishingStreamKey: PublishingStreamKeyStore.GenerateKey(),
+                    cancellationToken: cancellationToken)
                 .ConfigureAwait(false);
         }
         else
@@ -49,6 +56,8 @@ internal static class SystemGenesisGuiNextApplicationState
                 ApplicationDirectoryName);
             var announceOwner = PublishingBroadcastIdStore.LoadOrCreateOwner(
                 Path.Combine(applicationDirectory, PublishingBroadcastIdFileName));
+            var publishingStreamKey = PublishingStreamKeyStore.LoadOrCreateKey(
+                Path.Combine(applicationDirectory, PublishingStreamKeyFileName));
             state = await GenesisGuiNextApplicationState.LoadWithRecordingRuleRepositoryAndAnnounceOwnerAsync(
                     new JsonGenesisFavoriteChannelStore(
                         Path.Combine(applicationDirectory, FavoriteFileName)),
@@ -70,7 +79,8 @@ internal static class SystemGenesisGuiNextApplicationState
                         Path.Combine(applicationDirectory, ChannelFilterFileName)),
                     watchHistoryStore: new JsonGenesisWatchHistoryStore(
                         Path.Combine(applicationDirectory, WatchHistoryFileName)),
-                    cancellationToken)
+                    publishingStreamKey: publishingStreamKey,
+                    cancellationToken: cancellationToken)
                 .ConfigureAwait(false);
         }
 
@@ -119,6 +129,83 @@ internal static class SystemGenesisGuiNextApplicationState
             try
             {
                 AtomicFileWriter.WriteText(filePath, serializedBroadcastId);
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or NotSupportedException)
+            {
+            }
+        }
+    }
+
+    internal static class PublishingStreamKeyStore
+    {
+        internal static string LoadOrCreateKey(string filePath)
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(filePath);
+            string? existingText = null;
+            var existed = false;
+
+            try
+            {
+                if (File.Exists(filePath))
+                {
+                    existed = true;
+                    existingText = File.ReadAllText(filePath).Trim();
+                    if (IsValidPersistedKey(existingText))
+                    {
+                        return existingText;
+                    }
+                }
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or NotSupportedException)
+            {
+            }
+
+            var generated = GenerateKey();
+            if (!existed || !string.Equals(existingText, generated, StringComparison.Ordinal))
+            {
+                TryPersist(filePath, generated);
+            }
+
+            return generated;
+        }
+
+        internal static string GenerateKey()
+        {
+            Span<byte> randomBytes = stackalloc byte[16];
+            RandomNumberGenerator.Fill(randomBytes);
+            return Convert.ToHexString(randomBytes).ToLowerInvariant();
+        }
+
+        internal static bool IsValidPersistedKey(string? value)
+        {
+            if (string.IsNullOrWhiteSpace(value))
+            {
+                return false;
+            }
+
+            var trimmed = value.Trim();
+            if (trimmed.Length is < 16 or > 128 ||
+                string.Equals(trimmed, PeerCast.Nova.Network.Rtmp.ObsRtmpIngestOptions.DefaultStreamName, StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            foreach (var ch in trimmed)
+            {
+                if (!char.IsAsciiLetterOrDigit(ch) && ch is not ('-' or '_'))
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        private static void TryPersist(string filePath, string key)
+        {
+            try
+            {
+                AtomicFileWriter.WriteText(filePath, key);
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or NotSupportedException)
             {

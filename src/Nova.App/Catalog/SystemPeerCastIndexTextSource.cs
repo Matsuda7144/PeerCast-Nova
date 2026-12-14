@@ -15,15 +15,18 @@ internal sealed class SystemPeerCastIndexTextSource : IPeerCastIndexDiagnosticTe
 
     private readonly HttpClient _httpClient;
     private readonly Func<string, CancellationToken, ValueTask<IPAddress[]>>? _dnsResolver;
+    private readonly bool _enforceInitialPublicConnectTarget;
 
     public static SystemPeerCastIndexTextSource Instance { get; } =
         new((RemoteCertificateValidationCallback?)null);
 
     internal SystemPeerCastIndexTextSource(
         RemoteCertificateValidationCallback? serverCertificateCustomValidationCallback,
-        Func<string, CancellationToken, ValueTask<IPAddress[]>>? dnsResolver = null)
+        Func<string, CancellationToken, ValueTask<IPAddress[]>>? dnsResolver = null,
+        bool enforceInitialPublicConnectTarget = true)
     {
         _dnsResolver = dnsResolver;
+        _enforceInitialPublicConnectTarget = enforceInitialPublicConnectTarget;
         _httpClient = NovaHttpClientFactory.Create(
             timeout: Timeout.InfiniteTimeSpan,
             configureHandler: handler =>
@@ -99,6 +102,7 @@ internal sealed class SystemPeerCastIndexTextSource : IPeerCastIndexDiagnosticTe
         {
             var currentUri = ResolveIndexRequestUri(indexUri);
             var startedFromPublicHost = !IsRestrictedHost(currentUri);
+            stageTracker.EnforcePublicConnectTarget = startedFromPublicHost && _enforceInitialPublicConnectTarget;
             cancellationToken.ThrowIfCancellationRequested();
 
             using var timeoutCancellation = CancellationTokenSource.CreateLinkedTokenSource(

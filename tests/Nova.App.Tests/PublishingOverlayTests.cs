@@ -228,6 +228,76 @@ public sealed class PublishingOverlayTests
     }
 
     [Fact]
+    public async Task HttpServer_RejectsCrossOriginInvalidHostAndCrossSiteHeadersWithForbidden()
+    {
+        PublishingOverlaySnapshot DummySnapshot() => new(
+            false,
+            "待機中",
+            "Test",
+            string.Empty,
+            string.Empty,
+            string.Empty,
+            null,
+            null,
+            null,
+            null,
+            0,
+            0,
+            0,
+            new PublishingOverlayBbsSnapshot(false, string.Empty, 0, []),
+            DateTimeOffset.UtcNow);
+
+        await using var server = new PublishingOverlayHttpServer(DummySnapshot, port: 0, allowDynamicFallback: true);
+        server.Start();
+
+        using var http = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{server.Port}") };
+
+        using (var originReq = new HttpRequestMessage(HttpMethod.Get, "/api/overlay/snapshot"))
+        {
+            originReq.Headers.Add("Origin", "https://evil.example");
+            var res = await http.SendAsync(originReq);
+            Assert.Equal(HttpStatusCode.Forbidden, res.StatusCode);
+        }
+
+        using (var crossSiteReq = new HttpRequestMessage(HttpMethod.Get, "/api/overlay/snapshot"))
+        {
+            crossSiteReq.Headers.Add("Sec-Fetch-Site", "cross-site");
+            var res = await http.SendAsync(crossSiteReq);
+            Assert.Equal(HttpStatusCode.Forbidden, res.StatusCode);
+        }
+
+        using (var badHostReq = new HttpRequestMessage(HttpMethod.Get, "/api/overlay/snapshot"))
+        {
+            badHostReq.Headers.Host = $"evil.example:{server.Port}";
+            var res = await http.SendAsync(badHostReq);
+            Assert.Equal(HttpStatusCode.Forbidden, res.StatusCode);
+        }
+
+        using (var badPortReq = new HttpRequestMessage(HttpMethod.Get, "/api/overlay/snapshot"))
+        {
+            badPortReq.Headers.Host = "127.0.0.1:9999";
+            var res = await http.SendAsync(badPortReq);
+            Assert.Equal(HttpStatusCode.Forbidden, res.StatusCode);
+        }
+
+        using (var localhostReq = new HttpRequestMessage(HttpMethod.Get, "/api/overlay/snapshot"))
+        {
+            localhostReq.Headers.Host = $"localhost:{server.Port}";
+            localhostReq.Headers.Add("Sec-Fetch-Site", "same-origin");
+            var res = await http.SendAsync(localhostReq);
+            Assert.Equal(HttpStatusCode.OK, res.StatusCode);
+        }
+
+        using (var ipv6Req = new HttpRequestMessage(HttpMethod.Get, "/api/overlay/snapshot"))
+        {
+            ipv6Req.Headers.Host = $"[::1]:{server.Port}";
+            ipv6Req.Headers.Add("Sec-Fetch-Site", "none");
+            var res = await http.SendAsync(ipv6Req);
+            Assert.Equal(HttpStatusCode.OK, res.StatusCode);
+        }
+    }
+
+    [Fact]
     public async Task OverlayController_TracksLifecycleBbsCommentsAndAppliesNgFilter()
     {
         var tempDir = Path.Combine(Path.GetTempPath(), $"peercast-nova-overlay-ctrl-{Guid.NewGuid():N}");

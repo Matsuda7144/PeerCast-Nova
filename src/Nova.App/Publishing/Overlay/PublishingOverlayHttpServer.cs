@@ -273,8 +273,17 @@ internal sealed class PublishingOverlayHttpServer : IAsyncDisposable
         using var headerTimeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         headerTimeoutCts.CancelAfter(HeaderReadTimeout);
 
-        var requestLine = await ReadRequestLineAsync(stream, headerTimeoutCts.Token).ConfigureAwait(false);
-        if (requestLine is null)
+        (string Method, string Target, Dictionary<string, string> Headers)? request;
+        try
+        {
+            request = await ReadRequestAsync(stream, headerTimeoutCts.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return;
+        }
+
+        if (request is null)
         {
             await WriteTextResponseAsync(
                     stream,
@@ -288,22 +297,21 @@ internal sealed class PublishingOverlayHttpServer : IAsyncDisposable
             return;
         }
 
-        var parts = requestLine.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-        if (parts.Length < 2)
+        if (!IsAllowedRequestHeaders(request.Value.Headers, _port))
         {
             await WriteTextResponseAsync(
                     stream,
-                    400,
-                    "Bad Request",
+                    403,
+                    "Forbidden",
                     "text/plain; charset=utf-8",
-                    "Bad Request",
+                    "Forbidden",
                     includeBody: true,
                     cancellationToken)
                 .ConfigureAwait(false);
             return;
         }
 
-        var method = parts[0].ToUpperInvariant();
+        var method = request.Value.Method.ToUpperInvariant();
         var isHead = method == "HEAD";
         if (method != "GET" && !isHead)
         {
@@ -319,7 +327,7 @@ internal sealed class PublishingOverlayHttpServer : IAsyncDisposable
             return;
         }
 
-        var rawTarget = parts[1];
+        var rawTarget = request.Value.Target;
         var queryIndex = rawTarget.IndexOf('?');
         var path = queryIndex >= 0 ? rawTarget[..queryIndex] : rawTarget;
 
@@ -448,7 +456,9 @@ internal sealed class PublishingOverlayHttpServer : IAsyncDisposable
     private static byte[] FormatSseSnapshotEvent(string json) =>
         Encoding.UTF8.GetBytes($"event: snapshot\ndata: {json}\n\n");
 
-    private static async Task<string?> ReadRequestLineAsync(NetworkStream stream, CancellationToken cancellationToken)
+    private static async Task<(string Method, string Target, Dictionary<string, string> Headers)?> ReadRequestAsync(
+        NetworkStream stream,
+        CancellationToken cancellationToken)
     {
         var buffer = new byte[MaximumRequestHeaderBytes];
         var total = 0;
@@ -466,13 +476,197 @@ internal sealed class PublishingOverlayHttpServer : IAsyncDisposable
             var headerEnd = span.IndexOf("\r\n\r\n"u8);
             if (headerEnd >= 0)
             {
-                var firstLineEnd = span.IndexOf("\r\n"u8);
-                var lineLength = firstLineEnd >= 0 ? firstLineEnd : headerEnd;
-                return Encoding.ASCII.GetString(span[..lineLength]);
+                var headerText = Encoding.ASCII.GetString(span[..headerEnd]);
+                var lines = headerText.Split("\r\n", StringSplitOptions.None);
+                if (lines.Length == 0)
+                {
+                    return null;
+                }
+
+                var parts = lines[0].Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                if (parts.Length < 2 ||
+                    string.IsNullOrWhiteSpace(parts[0]) ||
+                    string.IsNullOrWhiteSpace(parts[1]))
+                {
+                    return null;
+                }
+
+                var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                for (var i = 1; i < lines.Length; i++)
+                {
+                    var line = lines[i];
+                    if (line.Length == 0)
+                    {
+                        continue;
+                    }
+
+                    var colon = line.IndexOf(':');
+                    if (colon <= 0)
+                    {
+                        return null;
+                    }
+
+                    var name = line[..colon].Trim();
+                    if (name.Length == 0)
+                    {
+                        return null;
+                    }
+
+                    var value = line[(colon + 1)..].Trim();
+                    if (headers.ContainsKey(name))
+                    {
+                        if (name.Equals("Host", StringComparison.OrdinalIgnoreCase) ||
+                            name.Equals("Origin", StringComparison.OrdinalIgnoreCase) ||
+                            name.Equals("Sec-Fetch-Site", StringComparison.OrdinalIgnoreCase))
+                        {
+                            return null;
+                        }
+
+                        continue;
+                    }
+
+                    headers[name] = value;
+                }
+
+                return (parts[0], parts[1], headers);
             }
         }
 
         return null;
+    }
+
+    internal static bool IsAllowedRequestHeaders(
+        IReadOnlyDictionary<string, string> headers,
+        int listeningPort)
+    {
+        ArgumentNullException.ThrowIfNull(headers);
+
+        if (headers.ContainsKey("Origin"))
+        {
+            return false;
+        }
+
+        if (headers.TryGetValue("Sec-Fetch-Site", out var fetchSite))
+        {
+            var normalizedFetchSite = fetchSite.Trim();
+            if (!normalizedFetchSite.Equals("same-origin", StringComparison.OrdinalIgnoreCase) &&
+                !normalizedFetchSite.Equals("none", StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+        }
+
+        if (!headers.TryGetValue("Host", out var hostValue))
+        {
+            return true;
+        }
+
+        if (!TryParseHostHeader(hostValue, out var host, out var port))
+        {
+            return false;
+        }
+
+        var isLoopbackHost =
+            string.Equals(host, "127.0.0.1", StringComparison.Ordinal) ||
+            string.Equals(host, "localhost", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(host, "[::1]", StringComparison.Ordinal);
+        if (!isLoopbackHost)
+        {
+            return false;
+        }
+
+        return !port.HasValue || port.Value == listeningPort;
+    }
+
+    private static bool TryParseHostHeader(
+        string value,
+        out string host,
+        out int? port)
+    {
+        host = string.Empty;
+        port = null;
+
+        var trimmed = value.Trim();
+        if (trimmed.Length == 0)
+        {
+            return false;
+        }
+
+        foreach (var ch in trimmed)
+        {
+            if (ch == ',' || char.IsWhiteSpace(ch))
+            {
+                return false;
+            }
+        }
+
+        if (trimmed[0] == '[')
+        {
+            var closingBracket = trimmed.IndexOf(']');
+            if (closingBracket <= 1)
+            {
+                return false;
+            }
+
+            host = trimmed[..(closingBracket + 1)];
+            var remainder = trimmed[(closingBracket + 1)..];
+            if (remainder.Length == 0)
+            {
+                return true;
+            }
+
+            if (remainder[0] != ':')
+            {
+                return false;
+            }
+
+            return TryParseHostPort(remainder[1..], out port);
+        }
+
+        var colonIndex = trimmed.IndexOf(':');
+        if (colonIndex < 0)
+        {
+            host = trimmed;
+            return true;
+        }
+
+        if (trimmed.IndexOf(':', colonIndex + 1) >= 0)
+        {
+            return false;
+        }
+
+        host = trimmed[..colonIndex];
+        if (host.Length == 0)
+        {
+            return false;
+        }
+
+        return TryParseHostPort(trimmed[(colonIndex + 1)..], out port);
+    }
+
+    private static bool TryParseHostPort(string portText, out int? port)
+    {
+        port = null;
+        if (portText.Length is < 1 or > 5)
+        {
+            return false;
+        }
+
+        foreach (var ch in portText)
+        {
+            if (!char.IsAsciiDigit(ch))
+            {
+                return false;
+            }
+        }
+
+        if (!int.TryParse(portText, CultureInfo.InvariantCulture, out var parsed) || parsed is < 1 or > 65535)
+        {
+            return false;
+        }
+
+        port = parsed;
+        return true;
     }
 
     private static Task WriteHtmlResponseAsync(

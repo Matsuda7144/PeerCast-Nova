@@ -399,13 +399,43 @@ public sealed class SystemPeerCastIndexTextSourceTests
                 dnsResolver: (host, _) => ValueTask.FromResult(
                     host.Equals("rebind.example.com", StringComparison.OrdinalIgnoreCase)
                         ? new[] { IPAddress.Parse(resolvedIp) }
-                        : new[] { IPAddress.Loopback }));
+                        : new[] { IPAddress.Loopback }),
+                enforceInitialPublicConnectTarget: false);
 
             await Assert.ThrowsAsync<InvalidDataException>(async () =>
                 await source.ReadAsync(
                     new Uri($"http://yp.example.com:{endpoint.Port}/index.txt"),
                     serverCancellation.Token));
             await server;
+            Assert.False(listener.Pending());
+        }
+        finally
+        {
+            listener.Stop();
+        }
+    }
+
+    [Theory]
+    [InlineData("127.0.0.1")]
+    [InlineData("192.168.1.10")]
+    [InlineData("169.254.169.254")]
+    [InlineData("::1")]
+    public async Task PublicHostInitiallyResolvingToRestrictedIpIsBlockedAtConnect(string resolvedIp)
+    {
+        using var serverCancellation = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        try
+        {
+            var endpoint = Assert.IsType<IPEndPoint>(listener.LocalEndpoint);
+            using var source = new SystemPeerCastIndexTextSource(
+                serverCertificateCustomValidationCallback: null,
+                dnsResolver: (_, _) => ValueTask.FromResult(new[] { IPAddress.Parse(resolvedIp) }));
+
+            await Assert.ThrowsAsync<InvalidDataException>(async () =>
+                await source.ReadAsync(
+                    new Uri($"http://yp.example.com:{endpoint.Port}/index.txt"),
+                    serverCancellation.Token));
             Assert.False(listener.Pending());
         }
         finally

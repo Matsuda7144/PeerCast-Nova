@@ -31,6 +31,11 @@ public sealed class NovaReleaseUpdateCheckerTests
     [InlineData("  ")]
     [InlineData("v1")]
     [InlineData("v1.2.3-")]
+    [InlineData("v1.0.0-../evil")]
+    [InlineData("v1.0.0-a/b")]
+    [InlineData("v1.0.0-a..b")]
+    [InlineData("v1.0.0-a\\b")]
+    [InlineData("v1.0.0-a b")]
     [InlineData("abc.def.ghi")]
     public void TryParse_InvalidVersionsReturnFalse(string? raw)
     {

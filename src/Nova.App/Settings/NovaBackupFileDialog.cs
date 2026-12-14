@@ -100,7 +100,7 @@ internal static class NovaBackupFileDialog
             $"作成日時: {localTime}\r\n" +
             $"作成アプリ: {inspection.Manifest.AppVersion}\r\n" +
             $"内容: YP {summary.YellowPageCount}件 / お気に入り {summary.FavoriteCount}件 / NG {summary.NgChannelCount}件 / " +
-            $"フィルタ {summary.ChannelFilterCount}件 / 録画ルール {summary.RecordingRuleCount}件 / チャンネル別音量 {summary.RememberedChannelVolumeCount}件");
+            $"フィルタ {summary.ChannelFilterCount}件 / 録画ルール {summary.RecordingRuleCount}件 / チャンネル別音量 {summary.RememberedChannelVolumeCount}件 / 配信プリセット {summary.PublishingPresetCount}件");
         if (inspection.Warnings.Count > 0)
         {
             message += "\r\n\r\n注意:\r\n・" + string.Join("\r\n・", inspection.Warnings);

@@ -11,13 +11,13 @@ public static partial class BbsPostTextAnalyzer
     public const int MaxPostNumber = 10000;
     private const int MaxRangeExpansion = 5;
 
-    [GeneratedRegex(@"(?:>>|＞＞)\s*([0-9０-９]+(?:\s*(?:[-－]|[,\s，、])\s*[0-9０-９]+)*)")]
+    [GeneratedRegex(@"(?:>>|＞＞)\s*([0-9０-９]+(?:\s*(?:[-－]|[,\s，、])\s*[0-9０-９]+)*)", RegexOptions.None, matchTimeoutMilliseconds: 1000)]
     private static partial Regex AnchorRegex();
 
-    [GeneratedRegex(@"(?<![A-Za-z0-9_])(?:h?ttps?://)[^\s\u3000<>""'「」『』【】（）〈〉《》。、]+", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"(?<![A-Za-z0-9_])(?:h?ttps?://)[^\s\u3000<>""'「」『』【】（）〈〉《》。、]+", RegexOptions.IgnoreCase, matchTimeoutMilliseconds: 1000)]
     private static partial Regex UrlRegex();
 
-    [GeneratedRegex(@"^(?:\s*(?:>>|＞＞)\s*[0-9０-９]+(?:\s*(?:[-－]|[,\s，、])\s*[0-9０-９]+)*\s*)+")]
+    [GeneratedRegex(@"^(?:\s*(?:>>|＞＞)\s*[0-9０-９]+(?:\s*(?:[-－]|[,\s，、])\s*[0-9０-９]+)*\s*)+", RegexOptions.None, matchTimeoutMilliseconds: 1000)]
     private static partial Regex LeadingAnchorPrefixRegex();
 
     public static IReadOnlyList<int> ExtractAnchorNumbers(string? body, int maxCount = 8)
@@ -30,51 +30,57 @@ public static partial class BbsPostTextAnalyzer
         var results = new List<int>(Math.Min(maxCount, 8));
         var seen = new HashSet<int>();
 
-        foreach (Match match in AnchorRegex().Matches(body))
+        try
         {
-            var tokenText = NormalizeAsciiDigits(match.Groups[1].Value);
-            var segments = tokenText.Split([',', '，', '、', ' ', '\t'], StringSplitOptions.RemoveEmptyEntries);
-            foreach (var segment in segments)
+            foreach (Match match in AnchorRegex().Matches(body))
             {
-                var dashIndex = segment.IndexOfAny(['-', '－']);
-                if (dashIndex > 0 && dashIndex < segment.Length - 1)
+                var tokenText = NormalizeAsciiDigits(match.Groups[1].Value);
+                var segments = tokenText.Split([',', '，', '、', ' ', '\t'], StringSplitOptions.RemoveEmptyEntries);
+                foreach (var segment in segments)
                 {
-                    var leftSpan = segment.AsSpan(0, dashIndex);
-                    var rightSpan = segment.AsSpan(dashIndex + 1);
-                    if (int.TryParse(leftSpan, NumberStyles.None, CultureInfo.InvariantCulture, out var start) &&
-                        int.TryParse(rightSpan, NumberStyles.None, CultureInfo.InvariantCulture, out var end) &&
-                        start >= 1 &&
-                        end >= start)
+                    var dashIndex = segment.IndexOfAny(['-', '－']);
+                    if (dashIndex > 0 && dashIndex < segment.Length - 1)
                     {
-                        var limit = Math.Min(end, start + MaxRangeExpansion - 1);
-                        for (var number = start; number <= limit; number++)
+                        var leftSpan = segment.AsSpan(0, dashIndex);
+                        var rightSpan = segment.AsSpan(dashIndex + 1);
+                        if (int.TryParse(leftSpan, NumberStyles.None, CultureInfo.InvariantCulture, out var start) &&
+                            int.TryParse(rightSpan, NumberStyles.None, CultureInfo.InvariantCulture, out var end) &&
+                            start >= 1 &&
+                            end >= start)
                         {
-                            if (number <= MaxPostNumber && seen.Add(number))
+                            var limit = Math.Min(end, start + MaxRangeExpansion - 1);
+                            for (var number = start; number <= limit; number++)
                             {
-                                results.Add(number);
-                                if (results.Count >= maxCount)
+                                if (number <= MaxPostNumber && seen.Add(number))
                                 {
-                                    return results;
+                                    results.Add(number);
+                                    if (results.Count >= maxCount)
+                                    {
+                                        return results;
+                                    }
                                 }
                             }
                         }
+
+                        continue;
                     }
 
-                    continue;
-                }
-
-                if (int.TryParse(segment, NumberStyles.None, CultureInfo.InvariantCulture, out var single) &&
-                    single >= 1 &&
-                    single <= MaxPostNumber &&
-                    seen.Add(single))
-                {
-                    results.Add(single);
-                    if (results.Count >= maxCount)
+                    if (int.TryParse(segment, NumberStyles.None, CultureInfo.InvariantCulture, out var single) &&
+                        single >= 1 &&
+                        single <= MaxPostNumber &&
+                        seen.Add(single))
                     {
-                        return results;
+                        results.Add(single);
+                        if (results.Count >= maxCount)
+                        {
+                            return results;
+                        }
                     }
                 }
             }
+        }
+        catch (RegexMatchTimeoutException)
+        {
         }
 
         return results;
@@ -90,39 +96,45 @@ public static partial class BbsPostTextAnalyzer
         var results = new List<string>(Math.Min(maxCount, 6));
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-        foreach (Match match in UrlRegex().Matches(body))
+        try
         {
-            var raw = match.Value.TrimEnd('.', ',', ';', ':', '!', '?', ')', ']', '}', '」', '』', '】', '）', '〉', '》', '。', '、');
-            if (raw.StartsWith("ttps://", StringComparison.OrdinalIgnoreCase))
+            foreach (Match match in UrlRegex().Matches(body))
             {
-                raw = string.Concat("https://", raw.AsSpan("ttps://".Length));
-            }
-            else if (raw.StartsWith("ttp://", StringComparison.OrdinalIgnoreCase))
-            {
-                raw = string.Concat("http://", raw.AsSpan("ttp://".Length));
-            }
-
-            if (!Uri.TryCreate(raw, UriKind.Absolute, out var uri))
-            {
-                continue;
-            }
-
-            if ((uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps) ||
-                string.IsNullOrWhiteSpace(uri.Host) ||
-                !string.IsNullOrEmpty(uri.UserInfo))
-            {
-                continue;
-            }
-
-            var normalized = uri.AbsoluteUri;
-            if (seen.Add(normalized))
-            {
-                results.Add(normalized);
-                if (results.Count >= maxCount)
+                var raw = match.Value.TrimEnd('.', ',', ';', ':', '!', '?', ')', ']', '}', '」', '』', '】', '）', '〉', '》', '。', '、');
+                if (raw.StartsWith("ttps://", StringComparison.OrdinalIgnoreCase))
                 {
-                    break;
+                    raw = string.Concat("https://", raw.AsSpan("ttps://".Length));
+                }
+                else if (raw.StartsWith("ttp://", StringComparison.OrdinalIgnoreCase))
+                {
+                    raw = string.Concat("http://", raw.AsSpan("ttp://".Length));
+                }
+
+                if (!Uri.TryCreate(raw, UriKind.Absolute, out var uri))
+                {
+                    continue;
+                }
+
+                if ((uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps) ||
+                    string.IsNullOrWhiteSpace(uri.Host) ||
+                    !string.IsNullOrEmpty(uri.UserInfo))
+                {
+                    continue;
+                }
+
+                var normalized = uri.AbsoluteUri;
+                if (seen.Add(normalized))
+                {
+                    results.Add(normalized);
+                    if (results.Count >= maxCount)
+                    {
+                        break;
+                    }
                 }
             }
+        }
+        catch (RegexMatchTimeoutException)
+        {
         }
 
         return results;
@@ -157,7 +169,16 @@ public static partial class BbsPostTextAnalyzer
         var lines = body.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries);
         foreach (var line in lines)
         {
-            var withoutAnchors = LeadingAnchorPrefixRegex().Replace(line, string.Empty).Trim();
+            string withoutAnchors;
+            try
+            {
+                withoutAnchors = LeadingAnchorPrefixRegex().Replace(line, string.Empty).Trim();
+            }
+            catch (RegexMatchTimeoutException)
+            {
+                withoutAnchors = line.Trim();
+            }
+
             if (string.IsNullOrWhiteSpace(withoutAnchors))
             {
                 continue;

@@ -528,6 +528,23 @@ public sealed class GenesisGuiNextPlaybackSettingsTests
         Assert.Equal(
             GenesisGuiNextPlaybackSettingsUpdateResult.InvalidPath,
             GenesisGuiNextPlaybackSettings.ValidateExecutablePath(Path.Combine("relative", "OtherPlayer.exe")));
+        Assert.Equal(
+            GenesisGuiNextPlaybackSettingsUpdateResult.InvalidPath,
+            GenesisGuiNextPlaybackSettings.ValidateExecutablePath(@"\\attacker.example\share\player.exe"));
+        Assert.Equal(
+            GenesisGuiNextPlaybackSettingsUpdateResult.InvalidPath,
+            GenesisGuiNextPlaybackSettings.ValidateExecutablePath(@"\\?\C:\Player\player.exe"));
+        Assert.Equal(
+            GenesisGuiNextPlaybackSettingsUpdateResult.InvalidPath,
+            GenesisGuiNextPlaybackSettings.ValidateExecutablePath(Path.Combine(directory.Path, "player.exe:stream.exe")));
+
+        var restoreSettings = new GenesisGuiNextPlaybackSettings(GenesisGuiNextPlaybackPreferences.Default);
+        _ = restoreSettings.Restore(new GenesisGuiNextPlaybackPreferences(
+            @"\\attacker.example\share\evil.exe",
+            GenesisPlaybackPlayerMode.External,
+            @"\\attacker.example\share\evil.dll"));
+        Assert.Null(restoreSettings.Preferences.PcrPlayerExecutablePath);
+        Assert.Null(restoreSettings.Preferences.LibMpvLibraryPath);
     }
 
     [Fact]

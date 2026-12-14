@@ -94,6 +94,8 @@ public sealed class NovaBackupServiceTests
 
             var bcidPath = Path.Combine(root, "publishing-bcid.txt");
             await File.WriteAllTextAsync(bcidPath, "SECRET-BCID-DO-NOT-EXPORT");
+            var streamKeyPath = Path.Combine(root, "publishing-stream-key.txt");
+            await File.WriteAllTextAsync(streamKeyPath, "0123456789abcdef0123456789abcdef");
             var historyPath = Path.Combine(root, "recording-history.json");
             await File.WriteAllTextAsync(historyPath, "[]");
 
@@ -270,6 +272,7 @@ public sealed class NovaBackupServiceTests
         {
             var entryNames = zip.Entries.Select(e => e.FullName).ToHashSet(StringComparer.Ordinal);
             Assert.DoesNotContain("publishing-bcid.txt", entryNames);
+            Assert.DoesNotContain("publishing-stream-key.txt", entryNames);
             Assert.DoesNotContain("recording-history.json", entryNames);
             Assert.Contains(NovaBackupArchive.ManifestEntryName, entryNames);
             foreach (var expectedEntry in NovaBackupArchive.SupportedDataEntries)
@@ -656,6 +659,68 @@ public sealed class NovaBackupServiceTests
                 PeerCast.Nova.Foundation.Configuration.NovaThemeMode.Dark,
             ],
             appliedThemes);
+    }
+
+    [Fact]
+    public async Task InspectAndRestore_RejectUnsafePathsAndWarnOnExecutableOverrides()
+    {
+        await using var fixture = await TestFixture.CreateAsync();
+
+        var streamKeyEntryZip = Path.Combine(fixture.Root, "stream-key.zip");
+        using (var archive = ZipFile.Open(streamKeyEntryZip, ZipArchiveMode.Create))
+        {
+            WriteZipJson(archive, NovaBackupArchive.ManifestEntryName, new NovaBackupManifest(1, "v0.7.0", DateTimeOffset.UtcNow, []));
+            WriteZipText(archive, "publishing-stream-key.txt", "evil");
+        }
+        Assert.False((await NovaBackupService.InspectAsync(streamKeyEntryZip)).Succeeded);
+
+        var uncPlayerZip = Path.Combine(fixture.Root, "unc-player.zip");
+        using (var archive = ZipFile.Open(uncPlayerZip, ZipArchiveMode.Create))
+        {
+            WriteZipJson(archive, NovaBackupArchive.ManifestEntryName, new NovaBackupManifest(1, "v0.7.0", DateTimeOffset.UtcNow, [NovaBackupArchive.PlaybackEntryName]));
+            WriteZipJson(archive, NovaBackupArchive.PlaybackEntryName, new GenesisGuiNextPlaybackPreferences(@"\\attacker.example\share\evil.exe"));
+        }
+        Assert.False((await NovaBackupService.InspectAsync(uncPlayerZip)).Succeeded);
+        Assert.False((await fixture.Service.RestoreAsync(uncPlayerZip)).Succeeded);
+
+        var badExtPlayerZip = Path.Combine(fixture.Root, "bad-ext-player.zip");
+        using (var archive = ZipFile.Open(badExtPlayerZip, ZipArchiveMode.Create))
+        {
+            WriteZipJson(archive, NovaBackupArchive.ManifestEntryName, new NovaBackupManifest(1, "v0.7.0", DateTimeOffset.UtcNow, [NovaBackupArchive.PlaybackEntryName]));
+            WriteZipJson(archive, NovaBackupArchive.PlaybackEntryName, new GenesisGuiNextPlaybackPreferences(@"C:\Windows\System32\cmd.bat"));
+        }
+        Assert.False((await NovaBackupService.InspectAsync(badExtPlayerZip)).Succeeded);
+
+        var uncRecordingZip = Path.Combine(fixture.Root, "unc-rec.zip");
+        using (var archive = ZipFile.Open(uncRecordingZip, ZipArchiveMode.Create))
+        {
+            WriteZipJson(archive, NovaBackupArchive.ManifestEntryName, new NovaBackupManifest(1, "v0.7.0", DateTimeOffset.UtcNow, [NovaBackupArchive.SettingsEntryName]));
+            WriteZipJson(archive, NovaBackupArchive.SettingsEntryName, new NovaOptions { RecordingOutputDirectory = @"\\attacker.example\share" });
+        }
+        Assert.False((await NovaBackupService.InspectAsync(uncRecordingZip)).Succeeded);
+
+        var localPlayer = Path.Combine(fixture.Root, "local-player.exe");
+        await File.WriteAllTextAsync(localPlayer, "dummy");
+        var localLibMpv = Path.Combine(fixture.Root, "libmpv-2.dll");
+        await File.WriteAllTextAsync(localLibMpv, "dummy");
+
+        var warnZip = Path.Combine(fixture.Root, "warn-exec.zip");
+        using (var archive = ZipFile.Open(warnZip, ZipArchiveMode.Create))
+        {
+            WriteZipJson(archive, NovaBackupArchive.ManifestEntryName, new NovaBackupManifest(1, "v0.7.0", DateTimeOffset.UtcNow, [NovaBackupArchive.PlaybackEntryName]));
+            WriteZipJson(archive, NovaBackupArchive.PlaybackEntryName, new GenesisGuiNextPlaybackPreferences(
+                localPlayer,
+                GenesisPlaybackPlayerMode.External,
+                localLibMpv,
+                ExternalPlayerArguments: "/c evil {url}"));
+        }
+
+        var inspected = await NovaBackupService.InspectAsync(warnZip);
+        Assert.True(inspected.Succeeded, inspected.Message);
+        Assert.NotNull(inspected.Inspection);
+        Assert.Contains(inspected.Inspection.Warnings, w => w.Contains("外部プレイヤー実行ファイルが設定されています", StringComparison.Ordinal));
+        Assert.Contains(inspected.Inspection.Warnings, w => w.Contains("外部プレイヤー起動引数が設定されています", StringComparison.Ordinal));
+        Assert.Contains(inspected.Inspection.Warnings, w => w.Contains("libmpv DLL パスが設定されています", StringComparison.Ordinal));
     }
 
     private sealed class FailingOnFirstSavePublishingStore : IPublishingPreferencesStore

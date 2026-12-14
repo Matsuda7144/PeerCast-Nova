@@ -90,6 +90,12 @@ internal sealed class SystemNovaObsPublishingRuntimeFactory : INovaObsPublishing
     }
     internal NovaObsPublishingRuntime Create(ObsPublishChannelOptions options)
     {
+        if (_state?.PublishingStreamKey is { Length: > 0 } streamKey &&
+            string.Equals(options.Ingest.StreamName, PeerCast.Nova.Network.Rtmp.ObsRtmpIngestOptions.DefaultStreamName, StringComparison.Ordinal))
+        {
+            options = options with { Ingest = options.Ingest with { StreamName = streamKey } };
+        }
+
         ObsPublishChannelHost? created = null;
         created = new ObsPublishChannelHost(options, interfaces: _interfaces,
             registerRelay: (channel, session, fanout) => Register(channel, session, fanout, options.BitrateKbps,

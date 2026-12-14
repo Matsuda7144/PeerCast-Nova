@@ -118,6 +118,39 @@ public sealed class RecordingTimeshiftHttpHostTests : IDisposable
         using var post = new HttpRequestMessage(HttpMethod.Post, $"http://127.0.0.1:{host.Port}/timeshift/{Guid.NewGuid():N}");
         var methodNotAllowed = await http.SendAsync(post);
         Assert.Equal(HttpStatusCode.MethodNotAllowed, methodNotAllowed.StatusCode);
+
+        using var originReq = new HttpRequestMessage(HttpMethod.Get, $"http://127.0.0.1:{host.Port}/timeshift/{Guid.NewGuid():N}");
+        originReq.Headers.Add("Origin", "https://evil.example");
+        Assert.Equal(HttpStatusCode.Forbidden, (await http.SendAsync(originReq)).StatusCode);
+
+        using var badHostReq = new HttpRequestMessage(HttpMethod.Get, $"http://127.0.0.1:{host.Port}/timeshift/{Guid.NewGuid():N}");
+        badHostReq.Headers.Host = $"evil.example:{host.Port}";
+        Assert.Equal(HttpStatusCode.Forbidden, (await http.SendAsync(badHostReq)).StatusCode);
+
+        using var crossSiteReq = new HttpRequestMessage(HttpMethod.Get, $"http://127.0.0.1:{host.Port}/timeshift/{Guid.NewGuid():N}");
+        crossSiteReq.Headers.Add("Sec-Fetch-Site", "cross-site");
+        Assert.Equal(HttpStatusCode.Forbidden, (await http.SendAsync(crossSiteReq)).StatusCode);
+    }
+
+    [Fact]
+    public async Task SlowHeaderClientTimesOutAndReleasesSlot()
+    {
+        await using var host = new RecordingTimeshiftHttpHost(port: 0, headerReadTimeout: TimeSpan.FromMilliseconds(200));
+        host.Start();
+
+        using var stalledClient = new System.Net.Sockets.TcpClient();
+        await stalledClient.ConnectAsync(IPAddress.Loopback, host.Port);
+        await using var stream = stalledClient.GetStream();
+        await stream.WriteAsync("GET /timeshift/00000000000000000000000000000000 HTTP/1.1\r\n"u8.ToArray());
+        await stream.FlushAsync();
+
+        var buf = new byte[16];
+        var read = await stream.ReadAsync(buf);
+        Assert.Equal(0, read);
+
+        using var http = new HttpClient();
+        var normal = await http.GetAsync($"http://127.0.0.1:{host.Port}/timeshift/{Guid.NewGuid():N}");
+        Assert.Equal(HttpStatusCode.NotFound, normal.StatusCode);
     }
 
     public void Dispose()

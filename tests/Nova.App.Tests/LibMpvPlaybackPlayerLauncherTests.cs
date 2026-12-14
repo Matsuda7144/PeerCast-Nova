@@ -1604,4 +1604,14 @@ public sealed class LibMpvPlaybackPlayerLauncherTests
             isIconic);
         Assert.Equal(expected, actual);
     }
+
+    [Theory]
+    [InlineData(@"\\attacker.example\share\libmpv-2.dll")]
+    [InlineData(@"\\?\C:\mpv\libmpv-2.dll")]
+    [InlineData(@"C:\mpv\libmpv-2.dll:ads.dll")]
+    public void IsLibraryPathAndRecordedFilePathRejectUncAndAdsPaths(string unsafePath)
+    {
+        Assert.False(LibMpvPlaybackPlayerLauncher.IsLibraryPath(unsafePath));
+        Assert.False(LibMpvPlaybackPlayerLauncher.IsLocalRecordedFilePath(unsafePath.Replace(".dll", ".flv", StringComparison.Ordinal)));
+    }
 }
