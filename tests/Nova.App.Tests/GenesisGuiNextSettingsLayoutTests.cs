@@ -189,6 +189,7 @@ public sealed class GenesisGuiNextSettingsLayoutTests
 
     [Theory]
     [InlineData(96u)]
+    [InlineData(120u)]
     [InlineData(144u)]
     [InlineData(192u)]
     public void BackupCategoryControlsFitMinimumInitialAndExpandedShellsWithoutOverlap(uint dpi)
@@ -222,6 +223,13 @@ public sealed class GenesisGuiNextSettingsLayoutTests
                     Assert.False(S(a.Left) < S(b.Right) && S(b.Left) < S(a.Right) && S(a.Top) < S(b.Bottom) && S(b.Top) < S(a.Bottom));
                 }
             Assert.True(layout.Card.Top < layout.CardTitle.Top && layout.BackupStatus.Bottom < layout.Card.Bottom);
+            Assert.True(layout.BackupNotice.Height >= 66);
+            Assert.True(layout.BackupSummary.Height >= 44);
+            Assert.True(GenesisGuiNextSettingsLayout.BackupImportPeCaRecorder.Width >= 240);
+            Assert.True(layout.BackupStatus.Height >= 22);
+            Assert.True(layout.BackupNotice.Bottom < layout.BackupSummary.Top);
+            Assert.True(layout.BackupSummary.Bottom < GenesisGuiNextSettingsLayout.BackupExport.Top);
+            Assert.True(GenesisGuiNextSettingsLayout.BackupExport.Bottom < layout.BackupStatus.Top);
         }
     }
 
