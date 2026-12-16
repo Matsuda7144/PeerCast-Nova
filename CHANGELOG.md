@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+- **内蔵プレイヤーの視聴体験・映像コントロールを強化**:
+  - **A/V 音ズレ補正**: `A` / `Shift+A` キーおよび映像右クリックメニュー「音量 → 音ズレ補正」から ±50ms 刻み（±5,000ms）の音声遅延微調整・リセットに対応しました（`LibMpvAudioDelay` / `LibMpvPlaybackClient.SetAudioDelay`）。
+  - **アスペクト比・ズーム・黒帯クロップ切替**: 映像右クリックメニュー「映像表示」および `G`（アスペクト比：自動 / 16:9 / 4:3 / 21:9 / 1:1）・`K`（黒帯カット `panscan`）・`Z` / `Shift+Z`（ズーム拡大／縮小）・`0`（リセット）キーに対応しました（`LibMpvVideoTransform`）。
+  - **ハードウェアデコード（`hwdec`）切替**: 「映像表示 → ハードウェアデコード」から `auto-safe` / `auto-copy` / `d3d11va` / `no` を再生中に即時切り替えられるようにし、`embedded-player-window.json` へ永続化しました（`LibMpvHardwareDecodeModes`）。
+  - **スナップショットのクリップボードコピー＆保存先設定**: `Shift+S` キーおよび「スナップショット → クリップボードにコピー」で映像フレームを Win32 `CF_DIB` 画像としてクリップボードへ直接コピーできるようにし、保存先フォルダの変更・既定復元・パス検証（UNC／デバイスパス／ADS 拒否、バックアップ復元時検証含む）を追加しました（`LibMpvClipboardImageHelper` / `LibMpvScreenshotPaths`）。
+  - **複数窓視聴時の排他音声フォーカス**: 「音量 → アクティブ窓以外を自動ミュート」を有効にすると、アクティブなプレイヤー窓以外の音声を自動で一時ミュートし、窓の切替・終了・無効化時に自動復帰するようにしました（`LibMpvExclusiveAudioFocusCoordinator`）。
+
 - **UPnP IGD ポート自動開放の実機ルーター互換性を強化**:
   - SSDP 探索（`UpnpIgdProtocol`）において、従来の `upnp:rootdevice` に加えて `InternetGatewayDevice:2` / `InternetGatewayDevice:1` の検索ターゲット（`ST`）を送信・受理するようにし、マルチキャスト時の短時間ドレイン待機および応答ステータス行（`HTTP/1.0 200` 等）・LF 改行・`USN`（`uuid:` 大文字小文字）への対応を追加しました。
   - デバイス説明 XML（`URLBase` 空要素・前後空白／改行・名前空間省略 `<root>`）および SOAP レスポンス（名前空間省略要素・`GetSpecificPortMappingEntryResponse` の値前後空白）の許容範囲を広げ、セキュリティ検証（ゲートウェイ IPv4 限定・XXE/SSRF 拒否）を維持したまま家庭用ルーター実機との互換性を向上させました（`UpnpIgdProtocol` / `UpnpIgdMappingBackend`）。

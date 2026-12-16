@@ -325,6 +325,11 @@ internal sealed partial class LibMpvPlaybackPlayerLauncher : IDailyPlaybackPlaye
             _host.ClipExportRequested += OnClipExportRequested;
             _host.AudioDeviceSelected += OnAudioDeviceSelected;
             _host.VideoAdjustmentChanged += OnVideoAdjustmentChanged;
+            _host.AudioDelayChanged += OnAudioDelayChanged;
+            _host.VideoTransformChanged += OnVideoTransformChanged;
+            _host.HardwareDecodeModeChanged += OnHardwareDecodeModeChanged;
+            _host.ScreenshotClipboardRequested += OnScreenshotClipboardRequested;
+            _host.EffectiveMuteChanged += OnEffectiveMuteChanged;
             _host.OsdMessageRequested += OnOsdMessageRequested;
             GenesisGuiNextDesign.ThemeChanged += OnDesignThemeChanged;
             _host.SetLightTheme(GenesisGuiNextDesign.IsLightTheme);
@@ -333,6 +338,9 @@ internal sealed partial class LibMpvPlaybackPlayerLauncher : IDailyPlaybackPlaye
         public uint WindowId { get; }
         public LibMpvPlaybackAudioState AudioState => _host.AudioState;
         public LibMpvLoudnessNormalizationMode LoudnessNormalization => _host.LoudnessNormalization;
+        public LibMpvHardwareDecodeMode HardwareDecodeMode => _host.HardwareDecodeMode;
+        public string? ScreenshotOutputDirectory => _host.ScreenshotOutputDirectory;
+        public bool EffectiveMuted => _host.EffectiveMuted;
         public bool RestoredChannelVolume => _host.RestoredChannelVolume;
         public PlaybackBbsSession? BbsSession => _bbsSession;
         public bool BbsCommentOverlayEnabled => _host.BbsCommentOverlayEnabled;
@@ -355,6 +363,11 @@ internal sealed partial class LibMpvPlaybackPlayerLauncher : IDailyPlaybackPlaye
             set => _host.AudioDevicesProvider = value;
         }
         public event Action<LibMpvVideoAdjustment, string>? VideoAdjustmentChanged;
+        public event Action<double>? AudioDelayChanged;
+        public event Action<LibMpvVideoTransform, string>? VideoTransformChanged;
+        public event Action<LibMpvHardwareDecodeMode>? HardwareDecodeModeChanged;
+        public event Action? ScreenshotClipboardRequested;
+        public event Action<bool>? EffectiveMuteChanged;
         public event Action<string, int>? OsdMessageRequested;
         public Task Closed => _host.Closed;
 
@@ -388,6 +401,11 @@ internal sealed partial class LibMpvPlaybackPlayerLauncher : IDailyPlaybackPlaye
             _host.ClipExportRequested -= OnClipExportRequested;
             _host.AudioDeviceSelected -= OnAudioDeviceSelected;
             _host.VideoAdjustmentChanged -= OnVideoAdjustmentChanged;
+            _host.AudioDelayChanged -= OnAudioDelayChanged;
+            _host.VideoTransformChanged -= OnVideoTransformChanged;
+            _host.HardwareDecodeModeChanged -= OnHardwareDecodeModeChanged;
+            _host.ScreenshotClipboardRequested -= OnScreenshotClipboardRequested;
+            _host.EffectiveMuteChanged -= OnEffectiveMuteChanged;
             _host.OsdMessageRequested -= OnOsdMessageRequested;
             _host.AudioDevicesProvider = null;
             _host.RememberedChannelVolumeCountProvider = null;
@@ -453,6 +471,21 @@ internal sealed partial class LibMpvPlaybackPlayerLauncher : IDailyPlaybackPlaye
 
         private void OnVideoAdjustmentChanged(LibMpvVideoAdjustment adjustment, string summary) =>
             VideoAdjustmentChanged?.Invoke(adjustment, summary);
+
+        private void OnAudioDelayChanged(double seconds) =>
+            AudioDelayChanged?.Invoke(seconds);
+
+        private void OnVideoTransformChanged(LibMpvVideoTransform transform, string summary) =>
+            VideoTransformChanged?.Invoke(transform, summary);
+
+        private void OnHardwareDecodeModeChanged(LibMpvHardwareDecodeMode mode) =>
+            HardwareDecodeModeChanged?.Invoke(mode);
+
+        private void OnScreenshotClipboardRequested() =>
+            ScreenshotClipboardRequested?.Invoke();
+
+        private void OnEffectiveMuteChanged(bool muted) =>
+            EffectiveMuteChanged?.Invoke(muted);
 
         private void OnOsdMessageRequested(string text, int durationMs) =>
             OsdMessageRequested?.Invoke(text, durationMs);

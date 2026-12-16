@@ -50,7 +50,51 @@ internal sealed partial class LibMpvPlaybackWindowHost
 
         if (virtualKey == VirtualKeyS)
         {
-            ScreenshotRequested?.Invoke();
+            if ((GetKeyState(VirtualKeyShift) & 0x8000) != 0)
+            {
+                ScreenshotClipboardRequested?.Invoke();
+            }
+            else
+            {
+                ScreenshotRequested?.Invoke();
+            }
+
+            return true;
+        }
+
+        if (virtualKey == VirtualKeyA)
+        {
+            var delta = (GetKeyState(VirtualKeyShift) & 0x8000) != 0
+                ? -LibMpvAudioDelay.StepSeconds
+                : LibMpvAudioDelay.StepSeconds;
+            AdjustAudioDelay(delta);
+            return true;
+        }
+
+        if (virtualKey == VirtualKeyG)
+        {
+            CycleAspectRatio();
+            return true;
+        }
+
+        if (virtualKey == VirtualKeyK)
+        {
+            ToggleCropBlackBars();
+            return true;
+        }
+
+        if (virtualKey == VirtualKeyZ)
+        {
+            var delta = (GetKeyState(VirtualKeyShift) & 0x8000) != 0
+                ? -LibMpvVideoTransform.ZoomStep
+                : LibMpvVideoTransform.ZoomStep;
+            AdjustVideoZoom(delta);
+            return true;
+        }
+
+        if (virtualKey == VirtualKey0)
+        {
+            ResetVideoTransform();
             return true;
         }
 
@@ -370,6 +414,10 @@ internal sealed partial class LibMpvPlaybackWindowHost
                 {
                     HideBbsPopup();
                 }
+                else
+                {
+                    LibMpvExclusiveAudioFocusCoordinator.Shared.NotifyActivated(_exclusiveFocusWindowId);
+                }
 
                 return DefWindowProcW(window, message, wParam, lParam);
 
@@ -483,6 +531,10 @@ internal sealed partial class LibMpvPlaybackWindowHost
                 ApplyBbsThemeOnUiThread(wParam != 0);
                 return 0;
 
+            case WindowMessageExclusiveMuteChanged:
+                SyncControls();
+                return 0;
+
             case WindowMessageClose:
                 CaptureNormalWindowBounds(window);
                 _ = Win32AccessibilityAnnotation.Clear(_videoWindow);
@@ -501,6 +553,7 @@ internal sealed partial class LibMpvPlaybackWindowHost
                 return 0;
 
             case WindowMessageDestroy:
+                LibMpvExclusiveAudioFocusCoordinator.Shared.Unregister(_exclusiveFocusWindowId);
                 PostQuitMessage(0);
                 return 0;
 

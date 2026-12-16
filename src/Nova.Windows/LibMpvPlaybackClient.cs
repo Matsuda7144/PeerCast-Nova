@@ -51,6 +51,8 @@ internal sealed partial class LibMpvPlaybackClient : ILibMpvPlaybackClient
     private LibMpvPlaybackAudioState _desiredAudio = LibMpvPlaybackAudioState.Default;
     private string? _currentStreamUrl;
     private int _pendingReloadEndFiles;
+    private ulong _nextScreenshotReplyId = 1000;
+    private readonly Dictionary<ulong, TaskCompletionSource<bool>> _pendingScreenshotReplies = [];
 
     private LibMpvPlaybackClient(nint library)
     {
@@ -117,7 +119,11 @@ internal sealed partial class LibMpvPlaybackClient : ILibMpvPlaybackClient
         LoadFile(streamUrl, container, windowId, initialAudio, lowLatency, isTimeshift: false);
 
     public void LoadFile(
-        string streamUrl, PlaybackMediaContainer container, uint windowId, LibMpvPlaybackAudioState initialAudio, bool lowLatency, bool isTimeshift)
+        string streamUrl, PlaybackMediaContainer container, uint windowId, LibMpvPlaybackAudioState initialAudio, bool lowLatency, bool isTimeshift) =>
+        LoadFile(streamUrl, container, windowId, initialAudio, lowLatency, isTimeshift, LibMpvHardwareDecodeMode.AutoSafe);
+
+    public void LoadFile(
+        string streamUrl, PlaybackMediaContainer container, uint windowId, LibMpvPlaybackAudioState initialAudio, bool lowLatency, bool isTimeshift, LibMpvHardwareDecodeMode hardwareDecodeMode)
     {
         var normalized = initialAudio.Normalized();
         lock (_clientGate)
@@ -132,7 +138,7 @@ internal sealed partial class LibMpvPlaybackClient : ILibMpvPlaybackClient
             _pendingReloadEndFiles = 0;
             var forceDemuxerFormat = !Path.IsPathFullyQualified(streamUrl) ||
                                      string.Equals(Path.GetExtension(streamUrl), ".flv", StringComparison.OrdinalIgnoreCase);
-            SetStartupOptions(SetOption, container, windowId, normalized, lowLatency, isTimeshift, forceDemuxerFormat);
+            SetStartupOptions(SetOption, container, windowId, normalized, lowLatency, isTimeshift, forceDemuxerFormat, hardwareDecodeMode);
             _ = ApplyUserConfigIfPresent(TrySetUserOption);
             Check(_initialize(_client), "initialize playback");
             _initialized = true;
@@ -158,13 +164,13 @@ internal sealed partial class LibMpvPlaybackClient : ILibMpvPlaybackClient
         SetStartupOptions(setOption, container, windowId, audio, lowLatency, isTimeshift: false);
 
     internal static void SetStartupOptions(
-        Action<string, string> setOption, PlaybackMediaContainer container, uint windowId, LibMpvPlaybackAudioState audio, bool lowLatency, bool isTimeshift, bool forceDemuxerFormat = true)
+        Action<string, string> setOption, PlaybackMediaContainer container, uint windowId, LibMpvPlaybackAudioState audio, bool lowLatency, bool isTimeshift, bool forceDemuxerFormat = true, LibMpvHardwareDecodeMode hardwareDecodeMode = LibMpvHardwareDecodeMode.AutoSafe)
     {
         setOption("config", "no");
         setOption("load-scripts", "no");
         setOption("input-default-bindings", "no");
         setOption("wid", windowId.ToString(CultureInfo.InvariantCulture));
-        setOption("hwdec", "auto-safe");
+        setOption("hwdec", LibMpvHardwareDecodeModes.ToMpvOption(hardwareDecodeMode));
         setOption("demuxer", "lavf");
         if (forceDemuxerFormat)
         {
@@ -250,6 +256,14 @@ internal sealed partial class LibMpvPlaybackClient : ILibMpvPlaybackClient
                     ShowOsdText("音量自動調整: この libmpv では利用できません", 2500);
                 }
                 break;
+            case EventId.CommandReply:
+                TaskCompletionSource<bool>? screenshotTcs = null;
+                lock (_clientGate)
+                {
+                    _ = _pendingScreenshotReplies.Remove(notification.ReplyUserdata, out screenshotTcs);
+                }
+                screenshotTcs?.TrySetResult(notification.Error >= 0);
+                break;
             case EventId.EndFile:
                 var reason = notification.Data != 0 ? Marshal.ReadInt32(notification.Data) : 0;
                 if (reason == EndFileError)
@@ -278,6 +292,7 @@ internal sealed partial class LibMpvPlaybackClient : ILibMpvPlaybackClient
 
     public void Dispose()
     {
+        List<TaskCompletionSource<bool>> pendingScreenshots = [];
         lock (_clientGate)
         {
             if (_disposed)
@@ -286,8 +301,19 @@ internal sealed partial class LibMpvPlaybackClient : ILibMpvPlaybackClient
             }
 
             _disposed = true;
+            if (_pendingScreenshotReplies.Count > 0)
+            {
+                pendingScreenshots.AddRange(_pendingScreenshotReplies.Values);
+                _pendingScreenshotReplies.Clear();
+            }
+
             _destroy(_client);
             NativeLibrary.Free(_library);
+        }
+
+        foreach (var tcs in pendingScreenshots)
+        {
+            _ = tcs.TrySetResult(false);
         }
     }
 

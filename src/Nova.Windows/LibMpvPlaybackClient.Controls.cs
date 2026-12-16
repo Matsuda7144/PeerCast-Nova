@@ -38,6 +38,21 @@ internal sealed partial class LibMpvPlaybackClient
         }
     }
 
+    public void SetAudioDelay(double seconds)
+    {
+        var clamped = LibMpvAudioDelay.Clamp(seconds);
+        lock (_clientGate)
+        {
+            if (_disposed || !_initialized)
+            {
+                return;
+            }
+
+            double value = clamped;
+            _ = _setPropertyDoubleAsync(_client, 0, "audio-delay", FormatDouble, ref value);
+        }
+    }
+
     internal static string? GetLoudnessNormalizationFilterSpec(LibMpvLoudnessNormalizationMode mode) => mode switch
     {
         LibMpvLoudnessNormalizationMode.Standard => $"@{LoudnessNormalizationFilterLabel}:lavfi=[dynaudnorm=f=150:g=15:p=0.9:m=10:s=12]",
@@ -408,6 +423,62 @@ internal sealed partial class LibMpvPlaybackClient
         }
     }
 
+    public async Task<bool> SaveScreenshotAsync(string filePath, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(filePath) || cancellationToken.IsCancellationRequested)
+        {
+            return false;
+        }
+
+        ulong replyId;
+        var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        lock (_clientGate)
+        {
+            if (_disposed || !_initialized)
+            {
+                return false;
+            }
+
+            replyId = checked(++_nextScreenshotReplyId);
+            _pendingScreenshotReplies[replyId] = tcs;
+
+            var arguments = new nint[4];
+            var queued = false;
+            try
+            {
+                arguments[0] = Marshal.StringToCoTaskMemUTF8("screenshot-to-file");
+                arguments[1] = Marshal.StringToCoTaskMemUTF8(filePath);
+                arguments[2] = Marshal.StringToCoTaskMemUTF8("video");
+                queued = _command(_client, replyId, arguments) >= 0;
+            }
+            finally
+            {
+                Marshal.FreeCoTaskMem(arguments[2]);
+                Marshal.FreeCoTaskMem(arguments[1]);
+                Marshal.FreeCoTaskMem(arguments[0]);
+            }
+
+            if (!queued)
+            {
+                _ = _pendingScreenshotReplies.Remove(replyId);
+                return false;
+            }
+        }
+
+        using var registration = cancellationToken.Register(() =>
+        {
+            TaskCompletionSource<bool>? canceled = null;
+            lock (_clientGate)
+            {
+                _ = _pendingScreenshotReplies.Remove(replyId, out canceled);
+            }
+
+            canceled?.TrySetResult(false);
+        });
+
+        return await tcs.Task.ConfigureAwait(false);
+    }
+
     public void SetVideoAdjustment(LibMpvVideoAdjustment adjustment)
     {
         var clamped = adjustment.Clamped();
@@ -426,6 +497,38 @@ internal sealed partial class LibMpvPlaybackClient
             _ = _setPropertyDoubleAsync(_client, 0, "contrast", FormatDouble, ref contrast);
             _ = _setPropertyDoubleAsync(_client, 0, "saturation", FormatDouble, ref saturation);
             _ = _setPropertyDoubleAsync(_client, 0, "gamma", FormatDouble, ref gamma);
+        }
+    }
+
+    public void SetVideoTransform(LibMpvVideoTransform transform)
+    {
+        var clamped = transform.Clamped();
+        lock (_clientGate)
+        {
+            if (_disposed || !_initialized)
+            {
+                return;
+            }
+
+            _ = _setPropertyString(_client, "video-aspect-override", clamped.ToAspectRatioOption());
+            double zoom = clamped.Zoom;
+            double panscan = clamped.CropBlackBars ? 1.0 : 0.0;
+            _ = _setPropertyDoubleAsync(_client, 0, "video-zoom", FormatDouble, ref zoom);
+            _ = _setPropertyDoubleAsync(_client, 0, "panscan", FormatDouble, ref panscan);
+        }
+    }
+
+    public void SetHardwareDecodeMode(LibMpvHardwareDecodeMode mode)
+    {
+        var option = LibMpvHardwareDecodeModes.ToMpvOption(mode);
+        lock (_clientGate)
+        {
+            if (_disposed || !_initialized)
+            {
+                return;
+            }
+
+            _ = _setPropertyString(_client, "hwdec", option);
         }
     }
 

@@ -8,6 +8,9 @@ internal interface ILibMpvPlaybackWindow : IAsyncDisposable
     uint WindowId { get; }
     LibMpvPlaybackAudioState AudioState { get; }
     LibMpvLoudnessNormalizationMode LoudnessNormalization => LibMpvLoudnessNormalizationMode.Off;
+    LibMpvHardwareDecodeMode HardwareDecodeMode => LibMpvHardwareDecodeMode.AutoSafe;
+    string? ScreenshotOutputDirectory => null;
+    bool EffectiveMuted => AudioState.Muted;
     bool RestoredChannelVolume => false;
     PlaybackBbsSession? BbsSession => null;
     bool BbsCommentOverlayEnabled => true;
@@ -27,6 +30,11 @@ internal interface ILibMpvPlaybackWindow : IAsyncDisposable
     Func<(IReadOnlyList<LibMpvAudioDevice> Devices, string? CurrentDevice)>? AudioDevicesProvider { get => null; set { } }
     event Action<string>? AudioDeviceSelected { add { } remove { } }
     event Action<LibMpvVideoAdjustment, string>? VideoAdjustmentChanged { add { } remove { } }
+    event Action<double>? AudioDelayChanged { add { } remove { } }
+    event Action<LibMpvVideoTransform, string>? VideoTransformChanged { add { } remove { } }
+    event Action<LibMpvHardwareDecodeMode>? HardwareDecodeModeChanged { add { } remove { } }
+    event Action? ScreenshotClipboardRequested { add { } remove { } }
+    event Action<bool>? EffectiveMuteChanged { add { } remove { } }
     event Action<string, int>? OsdMessageRequested { add { } remove { } }
     void UpdateStatusStats(string? statsText) { }
     void UpdateVideoStats(LibMpvPlaybackStats stats) { }
