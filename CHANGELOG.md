@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+- **UPnP IGD ポート自動開放の実機ルーター互換性を強化**:
+  - SSDP 探索（`UpnpIgdProtocol`）において、従来の `upnp:rootdevice` に加えて `InternetGatewayDevice:2` / `InternetGatewayDevice:1` の検索ターゲット（`ST`）を送信・受理するようにし、マルチキャスト時の短時間ドレイン待機および応答ステータス行（`HTTP/1.0 200` 等）・LF 改行・`USN`（`uuid:` 大文字小文字）への対応を追加しました。
+  - デバイス説明 XML（`URLBase` 空要素・前後空白／改行・名前空間省略 `<root>`）および SOAP レスポンス（名前空間省略要素・`GetSpecificPortMappingEntryResponse` の値前後空白）の許容範囲を広げ、セキュリティ検証（ゲートウェイ IPv4 限定・XXE/SSRF 拒否）を維持したまま家庭用ルーター実機との互換性を向上させました（`UpnpIgdProtocol` / `UpnpIgdMappingBackend`）。
+  - [README.md](README.md) と [ROADMAP.md](ROADMAP.md) のポート自動開放表記を「UPnP IGD / NAT-PMP」対応へ更新しました。
+
 ## [0.7.3] - 2026-12-16
 
 - **ライトモード／ダークモード／システム設定追従テーマに対応**:

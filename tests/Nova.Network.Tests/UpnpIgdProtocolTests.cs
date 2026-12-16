@@ -26,6 +26,20 @@ public sealed class UpnpIgdProtocolTests
         Assert.Null(Parse(new string('a', 8193)));
     }
 
+    [Fact]
+    public void Ssdp_ToleratesIgdTargetsHttp10LfAndUuidCase()
+    {
+        var igd1 = "HTTP/1.0 200 OK \r\nST: urn:schemas-upnp-org:device:InternetGatewayDevice:1\r\nUSN: UUID:router::urn:schemas-upnp-org:device:InternetGatewayDevice:1\r\nLOCATION: http://192.168.1.1:1234/root.xml\r\n\r\n";
+        Assert.Equal(new Uri("http://192.168.1.1:1234/root.xml"), Parse(igd1));
+
+        var igd2Lf = "HTTP/1.1 200\nST: urn:schemas-upnp-org:device:InternetGatewayDevice:2\nUSN: uuid:router::urn:schemas-upnp-org:device:InternetGatewayDevice:2\nLOCATION: http://192.168.1.1:1234/root.xml\n\n";
+        Assert.Equal(new Uri("http://192.168.1.1:1234/root.xml"), Parse(igd2Lf));
+
+        Assert.Null(Parse("HTTP/1.1 2000 OK\r\nST: upnp:rootdevice\r\nUSN: uuid:router\r\nLOCATION: http://192.168.1.1:1234/root.xml\r\n\r\n"));
+        Assert.Null(Parse("HTTP/1.1 200 OK\r\nST: upnp:rootdevice\r\nUSN: uuid:\r\nLOCATION: http://192.168.1.1:1234/root.xml\r\n\r\n"));
+        Assert.Null(Parse("HTTP/1.1 200 OK\r\nST: ssdp:all\r\nUSN: uuid:router\r\nLOCATION: http://192.168.1.1:1234/root.xml\r\n\r\n"));
+    }
+
     [Theory]
     [InlineData("http://example.com/root.xml")]
     [InlineData("http://192.168.1.3/root.xml")]
@@ -60,6 +74,26 @@ public sealed class UpnpIgdProtocolTests
         Assert.Null(UpnpIgdProtocol.ParseDescription(Description(type, "/control", "http://example.com/"), location, Home));
         Assert.Null(UpnpIgdProtocol.ParseDescription(Description(type, "/control", device: "MediaServer:1"), location, Home));
         Assert.Null(UpnpIgdProtocol.ParseDescription(Description("urn:schemas-upnp-org:service:WANIPConnection:99"), location, Home));
+        Assert.Null(UpnpIgdProtocol.ParseDescription(Encoding.UTF8.GetBytes("<root xmlns='urn:other'><device><deviceType>urn:schemas-upnp-org:device:InternetGatewayDevice:1</deviceType></device></root>"), location, Home));
+    }
+
+    [Fact]
+    public void Description_ToleratesWhitespaceEmptyUrlBaseAndOmittedNamespace()
+    {
+        var location = new Uri("http://192.168.1.1:5000/root.xml");
+        var type = "urn:schemas-upnp-org:service:WANIPConnection:1";
+        var withWhitespaceAndEmptyUrlBase = Encoding.UTF8.GetBytes(
+            $"<root xmlns='urn:schemas-upnp-org:device-1-0'><URLBase>  \n </URLBase><device><deviceType>\n urn:schemas-upnp-org:device:InternetGatewayDevice:1 \r\n</deviceType><deviceList><device><deviceType> urn:schemas-upnp-org:device:WANConnectionDevice:1 </deviceType><serviceList><service><serviceType> {type} </serviceType><controlURL> /upnp/control </controlURL></service></serviceList></device></deviceList></device></root>");
+        var parsed1 = UpnpIgdProtocol.ParseDescription(withWhitespaceAndEmptyUrlBase, location, Home);
+        Assert.NotNull(parsed1);
+        Assert.Equal(type, parsed1.ServiceType);
+        Assert.Equal(new Uri("http://192.168.1.1:5000/upnp/control"), parsed1.ControlUrl);
+
+        var omittedNamespace = Encoding.UTF8.GetBytes(
+            $"<root><URLBase> http://192.168.1.1:5000/ </URLBase><device><deviceType>urn:schemas-upnp-org:device:InternetGatewayDevice:1</deviceType><deviceList><device><deviceType>urn:schemas-upnp-org:device:WANConnectionDevice:1</deviceType><serviceList><service><serviceType>{type}</serviceType><controlURL>ctl</controlURL></service></serviceList></device></deviceList></device></root>");
+        var parsed2 = UpnpIgdProtocol.ParseDescription(omittedNamespace, location, Home);
+        Assert.NotNull(parsed2);
+        Assert.Equal(new Uri("http://192.168.1.1:5000/ctl"), parsed2.ControlUrl);
     }
 
     [Fact]
@@ -78,6 +112,12 @@ public sealed class UpnpIgdProtocolTests
         Assert.Throws<XmlException>(() => UpnpIgdTransport.ParseReply(success, type, "DeletePortMapping"));
         var fault = Encoding.UTF8.GetBytes("<s:Envelope xmlns:s='http://schemas.xmlsoap.org/soap/envelope/'><s:Body><s:Fault><detail><UPnPError xmlns='urn:schemas-upnp-org:control-1-0'><errorCode>718</errorCode></UPnPError></detail></s:Fault></s:Body></s:Envelope>");
         Assert.Equal(718, UpnpIgdTransport.ParseReply(fault, type, "AddPortMapping").ErrorCode);
+
+        var unqualified = Encoding.UTF8.GetBytes("<s:Envelope xmlns:s='http://schemas.xmlsoap.org/soap/envelope/'><s:Body><AddPortMappingResponse/></s:Body></s:Envelope>");
+        Assert.Null(UpnpIgdTransport.ParseReply(unqualified, type, "AddPortMapping").ErrorCode);
+
+        var wrongServiceNamespace = Encoding.UTF8.GetBytes("<s:Envelope xmlns:s='http://schemas.xmlsoap.org/soap/envelope/'><s:Body><u:AddPortMappingResponse xmlns:u='urn:schemas-upnp-org:service:WANIPConnection:1'/></s:Body></s:Envelope>");
+        Assert.Throws<XmlException>(() => UpnpIgdTransport.ParseReply(wrongServiceNamespace, type, "AddPortMapping"));
     }
 
     [Theory]
@@ -105,7 +145,24 @@ public sealed class UpnpIgdProtocolTests
         }, (_, _) => Task.FromResult(Description(UpnpIgdProtocol.ServiceTypes[1])), clock, default);
         Assert.Equal(UpnpIgdProtocol.ServiceTypes[1], service?.ServiceType);
         Assert.Equal("239.255.255.250:1900", multicast.SentTo?.ToString());
+        Assert.Equal(3, multicast.Requests.Count);
+        Assert.Contains(multicast.Requests, req => req.Contains("ST: upnp:rootdevice\r\n", StringComparison.Ordinal));
+        Assert.Contains(multicast.Requests, req => req.Contains("ST: urn:schemas-upnp-org:device:InternetGatewayDevice:2\r\n", StringComparison.Ordinal));
+        Assert.Contains(multicast.Requests, req => req.Contains("ST: urn:schemas-upnp-org:device:InternetGatewayDevice:1\r\n", StringComparison.Ordinal));
         Assert.True(multicast.Disposed);
+    }
+
+    [Fact]
+    public async Task Discovery_FindsRouterAnsweringOnlyInternetGatewayDevice1Target()
+    {
+        var clock = new ManualNatTimeProvider();
+        var reply = (Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\nST: urn:schemas-upnp-org:device:InternetGatewayDevice:1\r\nUSN: uuid:router::urn:schemas-upnp-org:device:InternetGatewayDevice:1\r\nLOCATION: http://192.168.1.1/igd.xml\r\n\r\n"),
+            IPAddress.Parse("192.168.1.1"));
+        var multicast = new SearchClient(clock, reply);
+        var service = await UpnpIgdProtocol.DiscoverAsync(Home, () => multicast,
+            (_, _) => Task.FromResult(Description(UpnpIgdProtocol.ServiceTypes[1])), clock, default);
+        Assert.NotNull(service);
+        Assert.Equal(new Uri("http://192.168.1.1/control"), service.ControlUrl);
     }
 
     [Theory]
@@ -220,16 +277,17 @@ public sealed class UpnpIgdProtocolTests
     {
         private readonly Queue<(byte[] Packet, IPAddress Sender)> replies = new(responses);
         public IPEndPoint? SentTo { get; private set; }
-        public string Request { get; private set; } = "";
+        public List<string> Requests { get; } = [];
+        public string Request => Requests.FirstOrDefault() ?? "";
         public bool Disposed { get; private set; }
         public CancellationTokenSource? CancelOnReceive { get; init; }
 
         public Task SendAsync(byte[] packet, IPEndPoint endpoint, CancellationToken cancellationToken)
         {
-            Assert.Null(SentTo);
+            if (SentTo is not null) Assert.Equal(SentTo, endpoint);
             cancellationToken.ThrowIfCancellationRequested();
             SentTo = endpoint;
-            Request = Encoding.ASCII.GetString(packet);
+            Requests.Add(Encoding.ASCII.GetString(packet));
             return Task.CompletedTask;
         }
 
