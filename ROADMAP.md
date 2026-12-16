@@ -10,6 +10,14 @@
 - 設定・YP・お気に入り・NG・フィルタ・録画ルール・配信プリセット・チャンネル別音量記憶の一括 ZIP バックアップ／復元、および PeCaRecorder（`PeCaRecorder.ini` / `Filter.ini`）からの設定インポーター
 - OBS RTMP / Enhanced RTMP v2（AV1・HEVC・VP9・Opus 等）取り込みとローカル配信ホスト・自局配信のローカル直接再生／録画・配信中メタデータ即時反映（YP・下流ピア）・OBS ブラウザソース向けオーバーレイ出力（HTTP / SSE）・配信プリセット管理・YP アナウンス・UPnP IGD / NAT-PMP ポート自動開放・ポート開放確認
 - スマートリレー復旧・リレーツリー表示・チャンネル通知音カスタマイズ（グローバル／チャンネル別任意音声ファイル対応）
+- セキュリティ強化（ローカル HTTP サーバーの `Host` / `Origin` / `Sec-Fetch-Site` 検証・タイムアウト、YP 初回 DNS 解決先 IP 検証による SSRF 対策、UNC／デバイスパス／ADS 拒否＆バックアップ復元時警告、暗号論的ランダム OBS RTMP ストリームキー生成）
+
+## 今後の方向性・保留事項（Post-v0.7.3）
+
+- **ネットワーク／リレーの実機検証・拡張**: Smart Relay Phase W（ルーター・PeerCastStation との WAN 実機受入検証）、IPv6 WAN リレー対応、UPnP IGD / NAT-PMP の実機ルーター互換性継続改善
+- **大規模機能（現在保留中）**:
+  - マルチトラック／マルチビットレート配信
+  - Web UI ダッシュボード
 
 ## Smart Relay Phase W
 
@@ -62,9 +70,9 @@ The accepted playback path hands PCP input through a loopback-only HTTP-FLV endp
 
 The engineering milestones below record bounded implementation and validation slices, including additional post-MVP managed-playback work. A completed parser, decoder boundary, CI run, or controlled physical observation applies only to its stated scope. Read [PROJECT_CHARTER.md](docs/PROJECT_CHARTER.md) for product principles and [README.md](README.md) for the current user-facing route.
 
-## OBS broadcasting foundation — Managed library implementation
+## OBS broadcasting foundation — Managed library implementation（初期基盤フェーズの記録）
 
-OBS配信基盤の新規レーンは [ADR-0491](docs/adr/ADR-0491-loopback-OBS-RTMP-FLV-ingest-foundation.md) / [PCN-0501](docs/reviews/PCN-0501-LOOPBACK-OBS-RTMP-FLV-INGEST-FOUNDATION.md) に記録しています。[headless publish channel foundation](docs/headless-obs-publish-channel.md) はloopback RTMPから既存relay/HTTP-FLVとmanaged parserまでを接続します。次は別途許可されたbounded実OBS相互運用・物理A/V受入です。
+OBS配信基盤の初期導入レーンは [ADR-0491](docs/adr/ADR-0491-loopback-OBS-RTMP-FLV-ingest-foundation.md) / [PCN-0501](docs/reviews/PCN-0501-LOOPBACK-OBS-RTMP-FLV-INGEST-FOUNDATION.md) に記録しています。[headless publish channel foundation](docs/headless-obs-publish-channel.md) はloopback RTMPから既存relay/HTTP-FLVとmanaged parserまでを接続します（GUI 統合・Enhanced RTMP v2・オーバーレイ等の現行実装は上記の `v0.7.3` セクションを参照してください）。
 
 ## 0.0.1-0.0.4 Network Foundation — Verified
 
@@ -75,7 +83,7 @@ OBS配信基盤の新規レーンは [ADR-0491](docs/adr/ADR-0491-loopback-OBS-R
 
 ## 0.0.5 Playback Foundation — Verified
 
-- separate `Nova.Playback` project
+- separate `Nova.Playback` project（現行ソリューションでは `Nova.Playback.Contracts` へ整理済み）
 - bounded encoded input
 - replaceable decoder lifecycle
 - canonical decoded output contract
@@ -111,7 +119,7 @@ OBS配信基盤の新規レーンは [ADR-0491](docs/adr/ADR-0491-loopback-OBS-R
 
 ## CI policy
 
-GitHub Actions is the normal automatic CI for pushes to main and Pull Requests. It runs restore, Release build, the full solution test suite, and format verification on Linux. CircleCI is retained as a manual fallback for a GitHub Actions run that cannot start, such as a provider outage or usage-limit condition; it is not a routine parallel gate. Verify results against the exact source SHA.
+GitHub Actions is the normal automatic CI for pushes to main and Pull Requests. It runs restore, Release build, the full solution test suite, and format verification on Linux (`ubuntu-latest`) and Windows (`windows-latest`). CircleCI is retained as a manual fallback for a GitHub Actions run that cannot start, such as a provider outage or usage-limit condition; it is not a routine parallel gate. Verify results against the exact source SHA.
 
 Routine CI does not perform physical Windows audio/video acceptance. Managed results, controlled native runs, operator-observed output, and release acceptance remain separate evidence.
 
