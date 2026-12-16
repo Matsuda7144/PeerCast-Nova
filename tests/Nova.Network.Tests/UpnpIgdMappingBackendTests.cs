@@ -208,6 +208,33 @@ public sealed class UpnpIgdMappingBackendTests
         Assert.Null(faultResult.ExternalAddress);
     }
 
+    [Fact]
+    public async Task MappingResponse_ToleratesWhitespaceAroundValues()
+    {
+        var router = new FakeUpnpGateway
+        {
+            EnabledValue = " true ",
+            FormatEntry = (desc, addr, lifetime, port, enabled) => new XElement("GetSpecificPortMappingEntryResponse",
+                new XElement("NewInternalClient", $" {addr}\r\n"),
+                new XElement("NewInternalPort", $" {port} "),
+                new XElement("NewEnabled", enabled),
+                new XElement("NewPortMappingDescription", desc),
+                new XElement("NewLeaseDuration", $" {lifetime} ")),
+        };
+        var backend = new UpnpIgdMappingBackend(NatPortMappingTestHarness.Home, router);
+
+        var mapped = await backend.ExecuteAsync(Request(), default);
+        Assert.Equal(NatBackendOutcome.Success, mapped.Outcome);
+        Assert.Equal(120u, mapped.LifetimeSeconds);
+
+        var renewed = await backend.ExecuteAsync(Request() with { Operation = NatMappingOperation.Renew }, default);
+        Assert.Equal(NatBackendOutcome.Success, renewed.Outcome);
+
+        var unmapped = await backend.ExecuteAsync(Delete(Request()), default);
+        Assert.Equal(NatBackendOutcome.Success, unmapped.Outcome);
+        Assert.Null(router.Entry);
+    }
+
     internal static NatMappingRequest Request() => new(Guid.NewGuid(), 1,
         new(NatPortMappingTestHarness.Home, NatMappingProtocol.Tcp, 7144), NatMappingOperation.Map, 7144, 120, 1);
     internal static NatMappingRequest Delete(NatMappingRequest request) => request with
@@ -233,6 +260,7 @@ internal sealed class FakeUpnpGateway : IUpnpIgdTransport
     public int Deletes { get; private set; }
     public string? ExternalIpAddress { get; set; }
     public string EnabledValue { get; set; } = "1";
+    public Func<string, string, uint, int, string, XElement>? FormatEntry { get; set; }
     public Func<CancellationToken, Task<string?>>? OnGetExternalIpAddress { get; set; }
 
     public Task<string?> TryGetExternalIpAddressAsync(CancellationToken cancellationToken) =>
@@ -258,7 +286,7 @@ internal sealed class FakeUpnpGateway : IUpnpIgdTransport
                 if (AddError is { } addError) return new(addError, null);
                 if (PermanentOnly && lifetime != 0) return new(725, null);
                 Assert.Equal(port.ToString(CultureInfo.InvariantCulture), values["NewInternalPort"]);
-                Entries[port] = Mapping(values["NewPortMappingDescription"], values["NewInternalClient"], lifetime, port, EnabledValue);
+                Entries[port] = (FormatEntry ?? Mapping)(values["NewPortMappingDescription"], values["NewInternalClient"], lifetime, port, EnabledValue);
                 if (AfterAdd is { } after) await after(cancellationToken);
                 return new(null, new XElement("AddPortMappingResponse"));
             case "DeletePortMapping":

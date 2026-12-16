@@ -34,6 +34,12 @@ internal static class UpnpIgdProtocol
     internal const int MaximumXmlBytes = 65536;
     internal static readonly XNamespace DeviceNamespace = "urn:schemas-upnp-org:device-1-0";
     internal static readonly XNamespace SoapNamespace = "http://schemas.xmlsoap.org/soap/envelope/";
+    internal static readonly string[] SearchTargets =
+    [
+        "upnp:rootdevice",
+        "urn:schemas-upnp-org:device:InternetGatewayDevice:2",
+        "urn:schemas-upnp-org:device:InternetGatewayDevice:1",
+    ];
     internal static readonly string[] ServiceTypes =
     [
         "urn:schemas-upnp-org:service:WANIPConnection:2",
@@ -49,8 +55,11 @@ internal static class UpnpIgdProtocol
     internal static Uri? ParseSsdp(ReadOnlySpan<byte> packet, IPAddress sender, NatNetworkIdentity network)
     {
         if (packet.Length > 8192 || sender.ToString() != network.Device.GatewayAddress) return null;
-        var lines = Encoding.ASCII.GetString(packet).Split("\r\n", StringSplitOptions.None);
-        if (lines.Length < 4 || lines[0] != "HTTP/1.1 200 OK" || !lines.Contains(string.Empty)) return null;
+        var text = Encoding.ASCII.GetString(packet);
+        var lines = text.Contains("\r\n", StringComparison.Ordinal)
+            ? text.Split("\r\n", StringSplitOptions.None)
+            : text.Split('\n', StringSplitOptions.None);
+        if (lines.Length < 4 || !IsValidSsdpStatusLine(lines[0]) || !lines.Contains(string.Empty)) return null;
         var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var line in lines.Skip(1))
         {
@@ -75,10 +84,21 @@ internal static class UpnpIgdProtocol
 
             headers.Add(name, value);
         }
-        return headers.TryGetValue("ST", out var st) && st == "upnp:rootdevice" &&
-            headers.TryGetValue("USN", out var usn) && usn.StartsWith("uuid:", StringComparison.Ordinal) &&
+        return headers.TryGetValue("ST", out var st) &&
+            SearchTargets.Any(target => string.Equals(st, target, StringComparison.OrdinalIgnoreCase)) &&
+            headers.TryGetValue("USN", out var usn) &&
+            usn.StartsWith("uuid:", StringComparison.OrdinalIgnoreCase) &&
+            usn.Length > "uuid:".Length &&
             headers.TryGetValue("LOCATION", out var location) && Uri.TryCreate(location, UriKind.Absolute, out var uri) &&
             IsGatewayUrl(uri, network) ? uri : null;
+    }
+
+    private static bool IsValidSsdpStatusLine(string line)
+    {
+        var trimmed = line.Trim();
+        return trimmed is "HTTP/1.1 200" or "HTTP/1.0 200" ||
+               trimmed.StartsWith("HTTP/1.1 200 ", StringComparison.Ordinal) ||
+               trimmed.StartsWith("HTTP/1.0 200 ", StringComparison.Ordinal);
     }
 
     internal static XDocument ParseXml(byte[] bytes)
@@ -99,24 +119,30 @@ internal static class UpnpIgdProtocol
     {
         if (!IsGatewayUrl(location, network)) return null;
         var doc = ParseXml(bytes);
-        var ns = DeviceNamespace;
-        if (doc.Root?.Name != ns + "root") return null;
-        var rootDevice = doc.Root.Element(ns + "device");
-        if (rootDevice?.Element(ns + "deviceType")?.Value is not
+        if (doc.Root is not { Name.LocalName: "root" } root ||
+            (root.Name.Namespace != DeviceNamespace && root.Name.Namespace != XNamespace.None)) return null;
+        var ns = root.Name.Namespace;
+        var rootDevice = root.Element(ns + "device");
+        if (rootDevice?.Element(ns + "deviceType")?.Value.Trim() is not
             ("urn:schemas-upnp-org:device:InternetGatewayDevice:1" or "urn:schemas-upnp-org:device:InternetGatewayDevice:2")) return null;
         var baseUrl = location;
-        if (doc.Root.Element(ns + "URLBase") is { } value &&
-            (!Uri.TryCreate(value.Value, UriKind.Absolute, out baseUrl) || !IsGatewayUrl(baseUrl, network))) return null;
+        if (root.Element(ns + "URLBase") is { } value)
+        {
+            var rawBase = value.Value.Trim();
+            if (rawBase.Length > 0 && (!Uri.TryCreate(rawBase, UriKind.Absolute, out baseUrl) || !IsGatewayUrl(baseUrl, network)))
+                return null;
+        }
         foreach (var type in ServiceTypes)
         {
             foreach (var service in rootDevice.Descendants(ns + "service"))
             {
-                var deviceType = service.Parent?.Parent?.Element(ns + "deviceType")?.Value;
+                var deviceType = service.Parent?.Parent?.Element(ns + "deviceType")?.Value.Trim();
                 if (deviceType is not ("urn:schemas-upnp-org:device:WANConnectionDevice:1" or
                     "urn:schemas-upnp-org:device:WANConnectionDevice:2")) continue;
-                if (service.Element(ns + "serviceType")?.Value == type &&
-                    service.Element(ns + "controlURL") is { } control &&
-                    Uri.TryCreate(baseUrl, control.Value, out var url) && IsGatewayUrl(url, network))
+                var controlText = service.Element(ns + "controlURL")?.Value.Trim();
+                if (string.IsNullOrEmpty(controlText)) continue;
+                if (service.Element(ns + "serviceType")?.Value.Trim() == type &&
+                    Uri.TryCreate(baseUrl, controlText, out var url) && IsGatewayUrl(url, network))
                     return new(type, url);
             }
         }
@@ -173,29 +199,47 @@ internal static class UpnpIgdProtocol
         IUpnpSsdpClient client, TimeProvider clock, CancellationToken cancellationToken)
     {
         var locations = new HashSet<Uri>();
+        var isGatewayUnicast = endpoint.Address.ToString() == network.Device.GatewayAddress;
         using var timeout = new CancellationTokenSource(TimeSpan.FromMilliseconds(1200), clock);
         using var search = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeout.Token);
+        CancellationTokenSource? drainTimeout = null;
+        CancellationTokenSource? drainSearch = null;
         try
         {
-            var packet = Encoding.ASCII.GetBytes($"M-SEARCH * HTTP/1.1\r\nHOST: {endpoint}\r\nMAN: \"ssdp:discover\"\r\nMX: 1\r\nST: upnp:rootdevice\r\n\r\n");
-            await client.SendAsync(packet, endpoint, search.Token).ConfigureAwait(false);
+            foreach (var target in SearchTargets)
+            {
+                var packet = Encoding.ASCII.GetBytes($"M-SEARCH * HTTP/1.1\r\nHOST: {endpoint}\r\nMAN: \"ssdp:discover\"\r\nMX: 1\r\nST: {target}\r\n\r\n");
+                await client.SendAsync(packet, endpoint, search.Token).ConfigureAwait(false);
+            }
+
             var buffer = new byte[8193];
             for (var count = 0; count < 64 && locations.Count < 4; count++)
             {
-                var received = await client.ReceiveAsync(buffer, search.Token).ConfigureAwait(false);
+                var activeToken = (drainSearch ?? search).Token;
+                var received = await client.ReceiveAsync(buffer, activeToken).ConfigureAwait(false);
                 var location = ParseSsdp(buffer.AsSpan(0, received.Length), received.Sender, network);
                 if (location is not null)
                 {
                     locations.Add(location);
-                    // A directed rootdevice response supplies one gateway
-                    // description; leave time for HTTP within the manager's budget.
-                    if (endpoint.Address.ToString() == network.Device.GatewayAddress) return locations;
+                    // A directed response supplies one gateway description;
+                    // leave time for HTTP within the manager's budget.
+                    if (isGatewayUnicast) return locations;
+                    if (drainTimeout is null)
+                    {
+                        drainTimeout = new CancellationTokenSource(TimeSpan.FromMilliseconds(200), clock);
+                        drainSearch = CancellationTokenSource.CreateLinkedTokenSource(search.Token, drainTimeout.Token);
+                    }
                 }
             }
         }
         catch (OperationCanceledException exception) when (!cancellationToken.IsCancellationRequested)
         {
             FileNovaLogger.Default.Log(LogLevel.Debug, $"UPnP SSDP search timed out for '{endpoint}' (discovered={locations.Count}).", exception);
+        }
+        finally
+        {
+            drainSearch?.Dispose();
+            drainTimeout?.Dispose();
         }
         return locations;
     }
@@ -334,7 +378,10 @@ internal sealed class UpnpIgdTransport(NatNetworkIdentity network, UpnpIgdServic
             var code = (upnpError?.Element(control + "errorCode") ?? upnpError?.Element("errorCode"))?.Value.Trim();
             if (int.TryParse(code, NumberStyles.None, CultureInfo.InvariantCulture, out var error)) return new(error, null);
         }
-        if (body?.Element(XName.Get(action + "Response", serviceType)) is { } response) return new(null, response);
+        var responseName = action + "Response";
+        if (body?.Element(XName.Get(responseName, serviceType)) is { } response) return new(null, response);
+        if (body?.Elements().FirstOrDefault(item => item.Name.LocalName == responseName && item.Name.Namespace == XNamespace.None) is { } unqualifiedResponse)
+            return new(null, unqualifiedResponse);
         throw new XmlException("Invalid UPnP SOAP response.");
     }
 }

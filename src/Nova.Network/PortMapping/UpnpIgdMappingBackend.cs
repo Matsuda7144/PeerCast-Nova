@@ -163,8 +163,8 @@ public sealed class UpnpIgdMappingBackend : INatMappingBackend
     }
 
     private bool Matches(XElement entry, int port, Receipt receipt) =>
-        IPAddress.TryParse(Value(entry, "NewInternalClient"), out var address) && address.ToString() == network.InternalAddress &&
-        Value(entry, "NewInternalPort") == port.ToString(CultureInfo.InvariantCulture) &&
+        IPAddress.TryParse(Value(entry, "NewInternalClient").Trim(), out var address) && address.ToString() == network.InternalAddress &&
+        Value(entry, "NewInternalPort").Trim() == port.ToString(CultureInfo.InvariantCulture) &&
         Value(entry, "NewPortMappingDescription") == receipt.Description &&
         IsEnabledValue(Value(entry, "NewEnabled"));
 
@@ -174,7 +174,7 @@ public sealed class UpnpIgdMappingBackend : INatMappingBackend
         return trimmed == "1" || string.Equals(trimmed, "true", StringComparison.OrdinalIgnoreCase);
     }
 
-    private static uint ReadLifetime(XElement entry) => uint.Parse(Value(entry, "NewLeaseDuration"), NumberStyles.None, CultureInfo.InvariantCulture);
+    private static uint ReadLifetime(XElement entry) => uint.Parse(Value(entry, "NewLeaseDuration").Trim(), NumberStyles.None, CultureInfo.InvariantCulture);
     private static string Value(XElement entry, string name)
     {
         var values = entry.Elements().Where(item => item.Name.LocalName == name &&
