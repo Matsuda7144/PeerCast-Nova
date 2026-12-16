@@ -481,6 +481,58 @@ internal static class Win32WindowNativeMethods
     [DllImport("user32.dll")]
     internal static extern nint GetDlgItem(nint dialog, int controlId);
 
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    internal struct BrowseInfo
+    {
+        public nint Owner;
+        public nint Root;
+        public nint DisplayName;
+        [MarshalAs(UnmanagedType.LPWStr)]
+        public string? Title;
+        public uint Flags;
+        public nint Callback;
+        public nint Param;
+        public int Image;
+    }
+
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     internal static extern int MessageBoxW(nint window, string text, string caption, uint type);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool OpenClipboard(nint newOwner);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool CloseClipboard();
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool EmptyClipboard();
+
+    [DllImport("user32.dll", SetLastError = true)]
+    internal static extern nint SetClipboardData(uint format, nint handle);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    internal static extern nint GlobalAlloc(uint flags, nuint bytes);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    internal static extern nint GlobalLock(nint handle);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool GlobalUnlock(nint handle);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    internal static extern nint GlobalFree(nint handle);
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    internal static extern nint SHBrowseForFolderW(ref BrowseInfo info);
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool SHGetPathFromIDListW(nint pidl, [Out] char[] pathBuffer);
+
+    [DllImport("ole32.dll")]
+    internal static extern void CoTaskMemFree(nint pointer);
 }

@@ -113,7 +113,27 @@ internal sealed partial class LibMpvPlaybackPlayerLauncher
                 var normalized = state.Normalized();
                 _audioStore.Update(normalized);
                 client.SetVolume(normalized.Volume);
-                client.SetMuted(normalized.Muted);
+                client.SetMuted(window.EffectiveMuted);
+            }
+
+            void OnEffectiveMuteChanged(bool effectiveMuted) =>
+                client.SetMuted(effectiveMuted);
+
+            void OnAudioDelayChanged(double seconds)
+            {
+                client.SetAudioDelay(seconds);
+            }
+
+            void OnVideoTransformChanged(LibMpvVideoTransform transform, string summary)
+            {
+                client.SetVideoTransform(transform);
+                client.ShowOsdText(summary, 2000);
+            }
+
+            void OnHardwareDecodeModeChanged(LibMpvHardwareDecodeMode mode)
+            {
+                client.SetHardwareDecodeMode(mode);
+                client.ShowOsdText($"ハードウェアデコード: {LibMpvHardwareDecodeModes.FormatLabel(mode)}", 2000);
             }
 
             void OnLoudnessNormalizationChanged(LibMpvLoudnessNormalizationMode mode)
@@ -139,7 +159,7 @@ internal sealed partial class LibMpvPlaybackPlayerLauncher
             {
                 try
                 {
-                    var directory = LibMpvScreenshotPaths.ResolveDefaultDirectory();
+                    var directory = LibMpvScreenshotPaths.ResolveDirectory(window.ScreenshotOutputDirectory);
                     Directory.CreateDirectory(directory);
                     var filePath = LibMpvScreenshotPaths.CreateFilePath(directory, DateTimeOffset.Now);
                     if (client.SaveScreenshot(filePath))
@@ -150,6 +170,57 @@ internal sealed partial class LibMpvPlaybackPlayerLauncher
                 catch
                 {
                 }
+            }
+
+            void OnScreenshotClipboardRequested()
+            {
+                async Task CopyToClipboardAsync()
+                {
+                    var tempPath = Path.Combine(
+                        Path.GetTempPath(),
+                        $"peercast_nova_clip_{Guid.NewGuid():N}.bmp");
+                    try
+                    {
+                        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
+                        timeoutCts.CancelAfter(TimeSpan.FromSeconds(5));
+                        var saved = await client.SaveScreenshotAsync(tempPath, timeoutCts.Token).ConfigureAwait(false);
+                        if (saved && LibMpvClipboardImageHelper.TryCopyBmpFileToClipboard(tempPath))
+                        {
+                            client.ShowOsdText("スナップショットをクリップボードにコピーしました", 2500);
+                        }
+                        else if (!_stop.IsCancellationRequested)
+                        {
+                            client.ShowOsdText("スナップショットのクリップボードコピーに失敗しました", 2500);
+                        }
+                    }
+                    catch (OperationCanceledException)
+                    {
+                    }
+                    catch
+                    {
+                        if (!_stop.IsCancellationRequested)
+                        {
+                            client.ShowOsdText("スナップショットのクリップボードコピーに失敗しました", 2500);
+                        }
+                    }
+                    finally
+                    {
+                        try
+                        {
+                            if (File.Exists(tempPath))
+                            {
+                                File.Delete(tempPath);
+                            }
+                        }
+                        catch
+                        {
+                        }
+                    }
+                }
+
+                PeerCast.Nova.Foundation.Threading.BackgroundTaskRunner.Observe(
+                    CopyToClipboardAsync(),
+                    "LibMpv.ScreenshotClipboard");
             }
 
             void OnVideoAdjustmentChanged(LibMpvVideoAdjustment adjustment, string summary)
@@ -362,8 +433,10 @@ internal sealed partial class LibMpvPlaybackPlayerLauncher
 
             window.AudioDevicesProvider = () => (client.GetAudioDevices(), client.GetCurrentAudioDevice());
             window.AudioStateChanged += OnAudioStateChanged;
+            window.EffectiveMuteChanged += OnEffectiveMuteChanged;
             window.LoudnessNormalizationChanged += OnLoudnessNormalizationChanged;
             window.ScreenshotRequested += OnScreenshotRequested;
+            window.ScreenshotClipboardRequested += OnScreenshotClipboardRequested;
             window.PauseChanged += OnPauseChanged;
             window.SpeedChanged += OnSpeedChanged;
             window.ReloadRequested += OnReloadRequested;
@@ -374,6 +447,9 @@ internal sealed partial class LibMpvPlaybackPlayerLauncher
             window.ClipExportRequested += OnClipExportRequested;
             window.AudioDeviceSelected += OnAudioDeviceSelected;
             window.VideoAdjustmentChanged += OnVideoAdjustmentChanged;
+            window.AudioDelayChanged += OnAudioDelayChanged;
+            window.VideoTransformChanged += OnVideoTransformChanged;
+            window.HardwareDecodeModeChanged += OnHardwareDecodeModeChanged;
             window.OsdMessageRequested += OnOsdMessageRequested;
             if (window.BbsSession is { } bbsSession)
             {
@@ -401,13 +477,15 @@ internal sealed partial class LibMpvPlaybackPlayerLauncher
             {
                 var initialAudio = window.AudioState.Normalized();
                 _audioStore.Update(initialAudio);
+                var startupAudio = initialAudio with { Muted = window.EffectiveMuted };
+                var hwdecMode = window.HardwareDecodeMode;
                 if (source.IsTimeshift || source.IsLocalRecordedFile)
                 {
-                    client.LoadFile(source.StreamUrl, source.Container, window.WindowId, initialAudio, lowLatency: false, isTimeshift: true);
+                    client.LoadFile(source.StreamUrl, source.Container, window.WindowId, startupAudio, lowLatency: false, isTimeshift: true, hwdecMode);
                 }
                 else
                 {
-                    client.LoadFile(source.StreamUrl, source.Container, window.WindowId, initialAudio, _lowLatency);
+                    client.LoadFile(source.StreamUrl, source.Container, window.WindowId, startupAudio, _lowLatency, isTimeshift: false, hwdecMode);
                 }
                 var currentAudio = window.AudioState.Normalized();
                 if (currentAudio != initialAudio)
@@ -463,6 +541,9 @@ internal sealed partial class LibMpvPlaybackPlayerLauncher
                 }
 
                 window.OsdMessageRequested -= OnOsdMessageRequested;
+                window.HardwareDecodeModeChanged -= OnHardwareDecodeModeChanged;
+                window.VideoTransformChanged -= OnVideoTransformChanged;
+                window.AudioDelayChanged -= OnAudioDelayChanged;
                 window.VideoAdjustmentChanged -= OnVideoAdjustmentChanged;
                 window.AudioDeviceSelected -= OnAudioDeviceSelected;
                 window.AudioDevicesProvider = null;
@@ -474,8 +555,10 @@ internal sealed partial class LibMpvPlaybackPlayerLauncher
                 window.ReloadRequested -= OnReloadRequested;
                 window.SpeedChanged -= OnSpeedChanged;
                 window.PauseChanged -= OnPauseChanged;
+                window.ScreenshotClipboardRequested -= OnScreenshotClipboardRequested;
                 window.ScreenshotRequested -= OnScreenshotRequested;
                 window.LoudnessNormalizationChanged -= OnLoudnessNormalizationChanged;
+                window.EffectiveMuteChanged -= OnEffectiveMuteChanged;
                 window.AudioStateChanged -= OnAudioStateChanged;
             }
         }

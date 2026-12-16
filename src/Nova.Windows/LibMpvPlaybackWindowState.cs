@@ -28,7 +28,10 @@ internal sealed record LibMpvPlaybackWindowState(
     int MiniPlayerWidth = LibMpvPlaybackWindowState.DefaultMiniPlayerWidth,
     int MiniPlayerHeight = LibMpvPlaybackWindowState.DefaultMiniPlayerHeight,
     List<string>? BbsNgWords = null,
-    List<string>? BbsNgIds = null)
+    List<string>? BbsNgIds = null,
+    LibMpvHardwareDecodeMode HardwareDecodeMode = LibMpvHardwareDecodeMode.AutoSafe,
+    string? ScreenshotOutputDirectory = null,
+    bool ExclusiveAudioFocusEnabled = false)
 {
     public const int MinVideoWidth = 160;
     public const int MinVideoHeight = 90;
@@ -295,6 +298,8 @@ internal sealed record LibMpvPlaybackWindowState(
         MiniPlayerHeight = Math.Clamp(MiniPlayerHeight, MinMiniPlayerHeight, MaxMiniPlayerHeight),
         BbsNgWords = BbsNgFilter.NormalizeList(BbsNgWords, ignoreCase: true),
         BbsNgIds = BbsNgFilter.NormalizeList(BbsNgIds, ignoreCase: false),
+        HardwareDecodeMode = LibMpvHardwareDecodeModes.Normalize(HardwareDecodeMode),
+        ScreenshotOutputDirectory = LibMpvScreenshotPaths.NormalizeCustomDirectory(ScreenshotOutputDirectory),
     };
 
     public bool Equals(LibMpvPlaybackWindowState? other)
@@ -334,7 +339,10 @@ internal sealed record LibMpvPlaybackWindowState(
                MiniPlayerWidth == other.MiniPlayerWidth &&
                MiniPlayerHeight == other.MiniPlayerHeight &&
                AreStringListsEqual(BbsNgWords, other.BbsNgWords, StringComparison.OrdinalIgnoreCase) &&
-               AreStringListsEqual(BbsNgIds, other.BbsNgIds, StringComparison.Ordinal);
+               AreStringListsEqual(BbsNgIds, other.BbsNgIds, StringComparison.Ordinal) &&
+               HardwareDecodeMode == other.HardwareDecodeMode &&
+               string.Equals(ScreenshotOutputDirectory, other.ScreenshotOutputDirectory, StringComparison.OrdinalIgnoreCase) &&
+               ExclusiveAudioFocusEnabled == other.ExclusiveAudioFocusEnabled;
     }
 
     public override int GetHashCode()
@@ -362,6 +370,9 @@ internal sealed record LibMpvPlaybackWindowState(
         hash.Add(MiniPlayerTop);
         hash.Add(MiniPlayerWidth);
         hash.Add(MiniPlayerHeight);
+        hash.Add(HardwareDecodeMode);
+        hash.Add(ScreenshotOutputDirectory, StringComparer.OrdinalIgnoreCase);
+        hash.Add(ExclusiveAudioFocusEnabled);
         if (MouseGestureBindings is not null)
         {
             foreach (var pair in MouseGestureBindings.OrderBy(static entry => entry.Key, StringComparer.Ordinal))

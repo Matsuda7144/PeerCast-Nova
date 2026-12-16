@@ -522,6 +522,11 @@ internal static class NovaBackupArchive
                 cancellationToken).ConfigureAwait(false);
             var loaded = JsonSerializer.Deserialize<LibMpvPlaybackWindowState>(bytes, JsonOptions)
                 ?? throw new InvalidDataException("embedded-player-window.json の内容が空です。");
+            if (PeerCast.Nova.Windows.LibMpvScreenshotPaths.IsUnsafeDirectoryPath(loaded.ScreenshotOutputDirectory))
+            {
+                throw new InvalidDataException("embedded-player-window.json のスナップショット保存先フォルダーに不正なパス（UNC・デバイスパス等）が含まれています。");
+            }
+
             windowState = loaded.Normalized();
         }
         else

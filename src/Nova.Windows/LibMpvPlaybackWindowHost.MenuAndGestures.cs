@@ -112,6 +112,8 @@ internal sealed partial class LibMpvPlaybackWindowHost
                 _ = AppendMenuW(menu, MenuFlagPopup, (nuint)sizeMenu, "サイズ");
             }
 
+            AppendVideoDisplaySubmenu(menu);
+
             _ = AppendMenuW(menu, MenuFlagSeparator, 0, string.Empty);
             _ = AppendMenuW(menu, MenuFlagString | (_alwaysOnTop ? MenuFlagChecked : 0), MenuCmdToggleAlwaysOnTop, "最前面に固定 (T)");
             _ = AppendMenuW(menu, MenuFlagString | (_borderless ? MenuFlagChecked : 0), MenuCmdToggleBorderless, "枠なし表示 (B)");
@@ -123,8 +125,7 @@ internal sealed partial class LibMpvPlaybackWindowHost
                 _ = AppendMenuW(menu, MenuFlagString | (BbsSidePanelEnabled ? MenuFlagChecked : 0), MenuCmdToggleBbsSidePanel, "掲示板を横に常に表示 (C)");
             }
             _ = AppendMenuW(menu, MenuFlagSeparator, 0, string.Empty);
-            _ = AppendMenuW(menu, MenuFlagString, MenuCmdScreenshot, "スナップショットを保存 (S)");
-            _ = AppendMenuW(menu, MenuFlagString, MenuCmdOpenScreenshotFolder, "スナップショットフォルダを開く");
+            AppendScreenshotSubmenu(menu);
             if (SupportsClipExport)
             {
                 double? clipStart;
@@ -281,6 +282,12 @@ internal sealed partial class LibMpvPlaybackWindowHost
                 }
 
                 _ = AppendMenuW(volumeMenu, MenuFlagSeparator, 0, string.Empty);
+                AppendAudioDelaySubmenu(volumeMenu);
+                _ = AppendMenuW(
+                    volumeMenu,
+                    MenuFlagString | (_exclusiveAudioFocusEnabled ? MenuFlagChecked : 0),
+                    MenuCmdToggleExclusiveAudioFocus,
+                    "アクティブ窓以外を自動ミュート");
                 _ = AppendMenuW(volumeMenu, MenuFlagString | (currentAudio.Muted ? MenuFlagChecked : 0), MenuCmdToggleMute, "ミュート (M)");
                 _ = AppendMenuW(menu, MenuFlagPopup, (nuint)volumeMenu, $"音量 ({currentAudio.FormatVolumeLabel()})");
             }
@@ -412,6 +419,11 @@ internal sealed partial class LibMpvPlaybackWindowHost
                 return;
             }
 
+            if (TryHandleVideoControlsCommand(window, selected))
+            {
+                return;
+            }
+
             switch (selected)
             {
                 case MenuCmdToggleMouseGestures:
@@ -492,7 +504,7 @@ internal sealed partial class LibMpvPlaybackWindowHost
                     ScreenshotRequested?.Invoke();
                     break;
                 case MenuCmdOpenScreenshotFolder:
-                    OpenScreenshotFolder();
+                    OpenConfiguredScreenshotFolder();
                     break;
                 case MenuCmdClipSetStart:
                     if (SupportsClipExport)

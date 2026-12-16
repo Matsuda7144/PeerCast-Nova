@@ -109,6 +109,7 @@ internal sealed partial class LibMpvPlaybackWindowHost : IAsyncDisposable
     private const uint WindowMessageApplyAutoScale = 0x8003;
     private const uint WindowMessageTimeshiftInvalidate = 0x8004;
     private const uint WindowMessageThemeChanged = 0x8005;
+    private const uint WindowMessageExclusiveMuteChanged = 0x8006;
 
     private const int GwlStyle = -16;
     private const nint HwndTopMost = -1;
@@ -219,6 +220,19 @@ internal sealed partial class LibMpvPlaybackWindowHost : IAsyncDisposable
     private const uint MenuCmdClipExport = 2242;
     private const uint MenuCmdClipClear = 2243;
     private const uint MenuCmdClipOpenFolder = 2244;
+    private const uint MenuCmdAudioDelayPlus = 2250;
+    private const uint MenuCmdAudioDelayMinus = 2251;
+    private const uint MenuCmdAudioDelayReset = 2252;
+    private const uint MenuCmdAspectRatioBase = 2255;
+    private const uint MenuCmdZoomIn = 2260;
+    private const uint MenuCmdZoomOut = 2261;
+    private const uint MenuCmdToggleCropBlackBars = 2262;
+    private const uint MenuCmdVideoTransformReset = 2263;
+    private const uint MenuCmdHwdecBase = 2270;
+    private const uint MenuCmdScreenshotCopyClipboard = 2275;
+    private const uint MenuCmdChangeScreenshotFolder = 2276;
+    private const uint MenuCmdResetScreenshotFolder = 2277;
+    private const uint MenuCmdToggleExclusiveAudioFocus = 2280;
     private const uint MenuCmdThreadBase = 3000;
     private const uint MenuCmdOpenPostUrlBase = 3100;
     private const uint MenuCmdRemoveNgWordBase = 3200;
@@ -236,11 +250,15 @@ internal sealed partial class LibMpvPlaybackWindowHost : IAsyncDisposable
     private const nuint VirtualKeyUp = 0x26;
     private const nuint VirtualKeyRight = 0x27;
     private const nuint VirtualKeyDown = 0x28;
+    private const nuint VirtualKey0 = 0x30;
+    private const nuint VirtualKeyA = 0x41;
     private const nuint VirtualKeyB = 0x42;
     private const nuint VirtualKeyC = 0x43;
     private const nuint VirtualKeyE = 0x45;
     private const nuint VirtualKeyF = 0x46;
+    private const nuint VirtualKeyG = 0x47;
     private const nuint VirtualKeyI = 0x49;
+    private const nuint VirtualKeyK = 0x4B;
     private const nuint VirtualKeyM = 0x4D;
     private const nuint VirtualKeyN = 0x4E;
     private const nuint VirtualKeyO = 0x4F;
@@ -249,6 +267,7 @@ internal sealed partial class LibMpvPlaybackWindowHost : IAsyncDisposable
     private const nuint VirtualKeyS = 0x53;
     private const nuint VirtualKeyT = 0x54;
     private const nuint VirtualKeyX = 0x58;
+    private const nuint VirtualKeyZ = 0x5A;
     private const nuint VirtualKeyOemOpenBrackets = 0xDB;
     private const nuint VirtualKeyOemCloseBrackets = 0xDD;
     private static readonly int[] VolumePresets = [100, 80, 60, 40, 20];
@@ -347,6 +366,13 @@ internal sealed partial class LibMpvPlaybackWindowHost : IAsyncDisposable
     private bool _perChannelVolumeEnabled;
     private bool _hasRememberedChannelVolume;
     private int _loudnessNormalizationValue;
+    private double _audioDelaySeconds;
+    private LibMpvVideoTransform _videoTransform = LibMpvVideoTransform.Default;
+    private int _hardwareDecodeModeValue;
+    private string? _screenshotOutputDirectory;
+    private bool _exclusiveAudioFocusEnabled;
+    private bool _exclusiveAudioMuted;
+    private readonly Guid _exclusiveFocusWindowId = Guid.NewGuid();
 
     public LibMpvPlaybackWindowHost(LibMpvPlaybackWindowOptions? options = null)
     {
@@ -375,6 +401,9 @@ internal sealed partial class LibMpvPlaybackWindowHost : IAsyncDisposable
         _channelVolumeKey = LibMpvPlaybackWindowState.NormalizeChannelVolumeKey(_options.ChannelName);
         _perChannelVolumeEnabled = initialState.PerChannelVolumeEnabled;
         _loudnessNormalizationValue = (int)initialState.LoudnessNormalization;
+        _hardwareDecodeModeValue = (int)initialState.HardwareDecodeMode;
+        _screenshotOutputDirectory = initialState.ScreenshotOutputDirectory;
+        _exclusiveAudioFocusEnabled = initialState.ExclusiveAudioFocusEnabled;
         var restored = false;
         var initialAudio = _options.InitialWindowState is not null
             ? initialState.ResolveInitialAudioState(_options.ChannelName, out restored)
@@ -385,6 +414,7 @@ internal sealed partial class LibMpvPlaybackWindowHost : IAsyncDisposable
         _audio.StateChanged += state =>
         {
             AudioStateChanged?.Invoke(state);
+            EffectiveMuteChanged?.Invoke(state.Muted || Volatile.Read(ref _exclusiveAudioMuted));
             if (_perChannelVolumeEnabled && _channelVolumeKey is not null)
             {
                 _hasRememberedChannelVolume = true;
@@ -452,12 +482,34 @@ internal sealed partial class LibMpvPlaybackWindowHost : IAsyncDisposable
 
     public event Action<LibMpvLoudnessNormalizationMode>? LoudnessNormalizationChanged;
 
+    public event Action<double>? AudioDelayChanged;
+
+    public event Action<LibMpvVideoTransform, string>? VideoTransformChanged;
+
+    public event Action<LibMpvHardwareDecodeMode>? HardwareDecodeModeChanged;
+
+    public event Action? ScreenshotClipboardRequested;
+
+    public event Action<bool>? EffectiveMuteChanged;
+
     public event Action<Func<LibMpvPlaybackWindowState, LibMpvPlaybackWindowState>>? WindowStateMutationRequested;
 
     public Func<int>? RememberedChannelVolumeCountProvider { get; set; }
 
     public LibMpvLoudnessNormalizationMode LoudnessNormalization =>
         (LibMpvLoudnessNormalizationMode)Volatile.Read(ref _loudnessNormalizationValue);
+
+    public LibMpvHardwareDecodeMode HardwareDecodeMode =>
+        LibMpvHardwareDecodeModes.Normalize((LibMpvHardwareDecodeMode)Volatile.Read(ref _hardwareDecodeModeValue));
+
+    public string? ScreenshotOutputDirectory
+    {
+        get { lock (_sync) { return _screenshotOutputDirectory; } }
+    }
+
+    public bool ExclusiveAudioFocusEnabled => Volatile.Read(ref _exclusiveAudioFocusEnabled);
+
+    public bool EffectiveMuted => _audio.Current.Muted || Volatile.Read(ref _exclusiveAudioMuted);
 
     public bool RestoredChannelVolume => _restoredChannelVolume;
 
@@ -578,7 +630,16 @@ internal sealed partial class LibMpvPlaybackWindowHost : IAsyncDisposable
 
         try
         {
-            return await _started.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+            var windowId = await _started.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+            if (windowId != 0)
+            {
+                LibMpvExclusiveAudioFocusCoordinator.Shared.Register(
+                    _exclusiveFocusWindowId,
+                    SetExclusiveAudioMuted,
+                    _exclusiveAudioFocusEnabled);
+            }
+
+            return windowId;
         }
         catch (OperationCanceledException)
         {
@@ -589,6 +650,7 @@ internal sealed partial class LibMpvPlaybackWindowHost : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
+        LibMpvExclusiveAudioFocusCoordinator.Shared.Unregister(_exclusiveFocusWindowId);
         nint window;
         lock (_sync)
         {
@@ -645,7 +707,8 @@ internal sealed partial class LibMpvPlaybackWindowHost : IAsyncDisposable
         var state = _audio.Current;
         if (_volumeButton != 0)
         {
-            _ = SetWindowTextW(_volumeButton, state.FormatVolumeLabel());
+            var label = EffectiveMuted ? "Muted" : state.FormatVolumeLabel();
+            _ = SetWindowTextW(_volumeButton, label);
             _ = InvalidateRect(_volumeButton, 0, true);
         }
     }
