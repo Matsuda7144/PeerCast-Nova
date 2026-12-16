@@ -460,6 +460,18 @@ internal sealed partial class LibMpvPlaybackWindowHost
         OsdMessageRequested?.Invoke(osdMessage, 2000);
     }
 
+    internal static WindowPoint ComputeBbsThreadMenuAnchor(WindowRectangle barRect, bool sidePanelActive) =>
+        new()
+        {
+            X = barRect.Left + ((barRect.Right - barRect.Left) / 2),
+            Y = sidePanelActive ? barRect.Bottom : barRect.Top,
+        };
+
+    internal static uint BuildBbsThreadMenuTrackFlags(bool alignBottom, bool alignCenter) =>
+        TrackPopupReturnCmd |
+        (alignBottom ? TrackPopupBottomAlign : 0u) |
+        (alignCenter ? TrackPopupCenterAlign : 0u);
+
     private void ShowBbsThreadMenu(nint window)
     {
         if (!HasBbs || _bbsThreadBar == 0)
@@ -469,9 +481,9 @@ internal sealed partial class LibMpvPlaybackWindowHost
 
         var sidePanelActive = IsBbsSidePanelActive;
         var anchor = GetWindowRect(_bbsThreadBar, out var barRect)
-            ? new WindowPoint { X = barRect.Left + 8, Y = sidePanelActive ? barRect.Bottom : barRect.Top }
+            ? ComputeBbsThreadMenuAnchor(barRect, sidePanelActive)
             : new WindowPoint { X = 0, Y = 0 };
-        ShowBbsThreadMenuAt(window, anchor, alignBottom: !sidePanelActive);
+        ShowBbsThreadMenuAt(window, anchor, alignBottom: !sidePanelActive, alignCenter: true);
     }
 
     private void ShowBbsThreadMenuAtCursor(nint window, BbsPost? targetPost = null)
@@ -481,10 +493,15 @@ internal sealed partial class LibMpvPlaybackWindowHost
             return;
         }
 
-        ShowBbsThreadMenuAt(window, cursor, alignBottom: false, targetPost);
+        ShowBbsThreadMenuAt(window, cursor, alignBottom: false, alignCenter: false, targetPost);
     }
 
-    private void ShowBbsThreadMenuAt(nint window, WindowPoint anchor, bool alignBottom, BbsPost? targetPost = null)
+    private void ShowBbsThreadMenuAt(
+        nint window,
+        WindowPoint anchor,
+        bool alignBottom,
+        bool alignCenter = false,
+        BbsPost? targetPost = null)
     {
         if (!HasBbs)
         {
@@ -651,7 +668,7 @@ internal sealed partial class LibMpvPlaybackWindowHost
 
             _ = AppendMenuW(menu, MenuFlagString, MenuCmdOpenBrowser, "ブラウザで開く");
 
-            var trackFlags = TrackPopupReturnCmd | (alignBottom ? TrackPopupBottomAlign : 0u);
+            var trackFlags = BuildBbsThreadMenuTrackFlags(alignBottom, alignCenter);
             var selected = TrackPopupMenuEx(menu, trackFlags, anchor.X, anchor.Y, window, 0);
             if (selected == MenuCmdRefresh)
             {

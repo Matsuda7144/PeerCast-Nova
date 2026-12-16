@@ -156,8 +156,9 @@ internal sealed partial class LibMpvPlaybackWindowHost : IAsyncDisposable
     private const uint MenuFlagPopup = 0x0010;
     private const uint MenuFlagSeparator = 0x0800;
     private const uint MenuFlagChecked = 0x0008;
-    private const uint TrackPopupReturnCmd = 0x0100;
-    private const uint TrackPopupBottomAlign = 0x0020;
+    internal const uint TrackPopupReturnCmd = 0x0100;
+    internal const uint TrackPopupCenterAlign = 0x0004;
+    internal const uint TrackPopupBottomAlign = 0x0020;
     private const uint EditSetSelMessage = 0x00B1;
     private const uint MenuCmdRefresh = 2001;
     private const uint MenuCmdToggleSage = 2002;
