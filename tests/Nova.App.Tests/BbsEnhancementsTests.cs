@@ -294,6 +294,36 @@ public sealed class BbsEnhancementsTests
     }
 
     [Fact]
+    public void LibMpvPlaybackWindowHost_BbsThreadMenuAnchorAndFlags_CenterOnThreadBar()
+    {
+        var barRect = new Win32WindowNativeMethods.WindowRectangle
+        {
+            Left = 100,
+            Top = 500,
+            Right = 900,
+            Bottom = 520,
+        };
+
+        var normalAnchor = LibMpvPlaybackWindowHost.ComputeBbsThreadMenuAnchor(barRect, sidePanelActive: false);
+        Assert.Equal(500, normalAnchor.X);
+        Assert.Equal(500, normalAnchor.Y);
+
+        var sidePanelAnchor = LibMpvPlaybackWindowHost.ComputeBbsThreadMenuAnchor(barRect, sidePanelActive: true);
+        Assert.Equal(500, sidePanelAnchor.X);
+        Assert.Equal(520, sidePanelAnchor.Y);
+
+        var centeredFlags = LibMpvPlaybackWindowHost.BuildBbsThreadMenuTrackFlags(alignBottom: true, alignCenter: true);
+        Assert.Equal(
+            LibMpvPlaybackWindowHost.TrackPopupReturnCmd |
+            LibMpvPlaybackWindowHost.TrackPopupBottomAlign |
+            LibMpvPlaybackWindowHost.TrackPopupCenterAlign,
+            centeredFlags);
+
+        var cursorFlags = LibMpvPlaybackWindowHost.BuildBbsThreadMenuTrackFlags(alignBottom: false, alignCenter: false);
+        Assert.Equal(LibMpvPlaybackWindowHost.TrackPopupReturnCmd, cursorFlags);
+    }
+
+    [Fact]
     public void LibMpvPlaybackPlayerLauncher_SelectBbsPostForOsd_AppliesOverlayAndNgFilter()
     {
         var post1 = new BbsPost(1, "名1", "", "t", "id1", "通常コメント");
