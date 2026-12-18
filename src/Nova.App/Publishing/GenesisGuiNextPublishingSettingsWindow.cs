@@ -13,7 +13,10 @@ internal enum GenesisPublishingSettingsKeyAction { None, Next, Previous, Close, 
 internal sealed class GenesisGuiNextPublishingSettingsWindow : IGenesisPublishingSettingsWindow
 {
     private const string ClassName = "PeerCastNovaPublishingSettingsV1";
-    private const uint Close = 0x0010, NcDestroy = 0x0082, Command = 0x0111, Saved = 0x8001, CloseRequested = 0x8002;
+    private const uint Close = 0x0010, NcDestroy = 0x0082, PaintMessage = 0x000F, EraseBkgndMessage = 0x0014;
+    private const uint SetFocusMessage = 0x0007, KillFocusMessage = 0x0008, DrawItemMessage = 0x002B, Command = 0x0111;
+    private const uint CtlColorEdit = 0x0133, CtlColorListBox = 0x0134, CtlColorBtn = 0x0135, CtlColorStatic = 0x0138;
+    private const uint Saved = 0x8001, CloseRequested = 0x8002, ThemeChangedMessage = 0x8003;
     private const int SaveId = 1020, CancelId = 1021, StatusId = 1022, NoticeId = 1023, RevisionId = 1024;
     private static uint Background => (uint)GenesisGuiNextDesign.Panel;
     private static uint EditBackground => (uint)GenesisGuiNextDesign.Input;
@@ -104,15 +107,19 @@ internal sealed class GenesisGuiNextPublishingSettingsWindow : IGenesisPublishin
             {
                 case Close: state.CloseNative(restoreFocus: true); return 0;
                 case CloseRequested: if (wParam == state.Token) state.CloseNative(restoreFocus: false); return 0;
+                case ThemeChangedMessage: if (wParam == state.Token) state.ApplyTheme(); return 0;
                 case Command: state.Command((int)(wParam & 0xffff), (int)(wParam >> 16)); return 0;
                 case Saved: state.CompleteSave(wParam); return 0;
-                case 0x0014: _ = GetClientRect(window, out var area); _ = FillRect((nint)wParam, ref area, state.Brush); return 1;
+                case EraseBkgndMessage: return 1;
+                case PaintMessage: state.Paint(); return 0;
                 case 0x0005: state.ApplyLayout(); return 0;
                 case 0x0115: state.Scroll((int)(wParam & 0xffff)); return 0;
                 case 0x020A: state.ScrollBy(-((short)(wParam >> 16) * Scale(48, state.Dpi) / 120)); return 0;
-                case 0x0133: return state.Color((nint)wParam, lParam, edit: true);
-                case 0x0138: return state.Color((nint)wParam, lParam, edit: false);
-                case 0x002B: WindowState.DrawButton(lParam); return 1;
+                case CtlColorEdit:
+                case CtlColorListBox: return state.Color((nint)wParam, lParam, edit: true);
+                case CtlColorBtn:
+                case CtlColorStatic: return state.Color((nint)wParam, lParam, edit: false);
+                case DrawItemMessage: WindowState.DrawButton(lParam, state.Dpi); return 1;
                 case 0x02E0:
                     state.Dpi = (uint)(wParam & 0xffff);
                     var bounds = Marshal.PtrToStructure<Win32Rect>(lParam);
@@ -135,9 +142,20 @@ internal sealed class GenesisGuiNextPublishingSettingsWindow : IGenesisPublishin
     {
         if (message == NcDestroy) _ = RemoveWindowSubclass(control, ControlProcedure, id);
         if (!States.TryGetValue(unchecked((nint)data), out var state) || state.Closed) return DefSubclassProc(control, message, wParam, lParam);
-        if (message == 0x0007) state.EnsureVisible(control);
+        var isActionButton = GetDlgCtrlID(control) is SaveId or CancelId;
+        if (isActionButton && message == EraseBkgndMessage) return 1;
+        if (message == SetFocusMessage)
+        {
+            state.EnsureVisible(control);
+            _ = InvalidateRect(state.Window, 0, false);
+        }
+        else if (message == KillFocusMessage)
+        {
+            _ = InvalidateRect(state.Window, 0, false);
+        }
+
         if (message == 0x020A) { _ = PostMessageW(state.Window, message, wParam, lParam); return 0; }
-        var action = ResolveKey(message, wParam, GetKeyState(0x10) < 0, GetDlgCtrlID(control) is SaveId or CancelId);
+        var action = ResolveKey(message, wParam, GetKeyState(0x10) < 0, isActionButton);
         switch (action)
         {
             case GenesisPublishingSettingsKeyAction.Next:
@@ -153,17 +171,24 @@ internal sealed class GenesisGuiNextPublishingSettingsWindow : IGenesisPublishin
 
     private sealed record ControlBounds(nint Handle, int X, int Y, int Width, int Height, bool Stretch);
 
-    private sealed class WindowState(nint window, nint owner, PublishingSettingsController settings, Func<bool> isPublishing, uint dpi) : IDisposable
+    private sealed class WindowState : IDisposable
     {
-        internal nint Window => window;
+        private readonly nint _window;
+        private readonly nint _owner;
+        private readonly PublishingSettingsController _settings;
+        private readonly Func<bool> _isPublishing;
+        internal nint Window => _window;
         internal uint Thread { get; } = GetCurrentThreadId();
         internal nuint Token { get; } = unchecked((nuint)Interlocked.Increment(ref _nextToken));
-        internal uint Dpi { get; set; } = dpi;
-        private readonly PublishingSettingsEditor _editor = new(settings);
-        internal nint Brush { get; } = CreateSolidBrush(Background);
-        private readonly nint _editBrush = CreateSolidBrush(EditBackground);
-        private readonly GenesisGuiNextWindowChrome? _chrome = GenesisGuiNextWindowChrome.TryCreate(window);
+        internal uint Dpi { get; set; }
+        private readonly PublishingSettingsEditor _editor;
+        private nint _brush = CreateSolidBrush(Background);
+        private nint _editBrush = CreateSolidBrush(EditBackground);
+        internal nint Brush => _brush;
+        private readonly GenesisGuiNextWindowChrome? _chrome;
         private readonly List<ControlBounds> _controls = [];
+        private readonly List<nint> _editControls = [];
+        private readonly List<nint> _comboControls = [];
         private readonly List<ObsPublishLanInterface> _lanChoices = [];
         private readonly CancellationTokenSource _stop = new();
         private Task _save = Task.CompletedTask;
@@ -174,45 +199,76 @@ internal sealed class GenesisGuiNextPublishingSettingsWindow : IGenesisPublishin
         private int _closed;
         internal bool Closed => Volatile.Read(ref _closed) != 0;
 
+        public WindowState(nint window, nint owner, PublishingSettingsController settings, Func<bool> isPublishing, uint dpi)
+        {
+            _window = window;
+            _owner = owner;
+            _settings = settings;
+            _isPublishing = isPublishing;
+            Dpi = dpi;
+            _editor = new(settings);
+            _chrome = GenesisGuiNextWindowChrome.TryCreate(window);
+            GenesisGuiNextDesign.ThemeChanged += OnDesignThemeChanged;
+        }
+
+        private void OnDesignThemeChanged()
+        {
+            if (!Closed && States.TryGetValue(_window, out var active) && ReferenceEquals(active, this))
+            {
+                _ = PostMessageW(_window, ThemeChangedMessage, Token, 0);
+            }
+        }
+
         internal bool CreateControls()
         {
+            GenesisWin32ScrollBarTheme.ApplyDarkScrollBarTheme(_window);
             bool Add(string kind, string text, int id, int x, int y, int width, int height, bool stretch = false, uint style = 0)
             {
-                var control = CreateWindowExW(kind == "EDIT" ? 0x200u : 0, kind, text, 0x50000000 | style,
-                    0, 0, 1, 1, window, (nint)id, GetModuleHandleW(null), 0);
+                var control = CreateWindowExW(0, kind, text, 0x54000000 | style,
+                    0, 0, 1, 1, _window, (nint)id, GetModuleHandleW(null), 0);
                 if (control == 0 || !GenesisWindowUiFont.Apply(control)) return false;
-                if ((style & 0x10000) != 0 && !SetWindowSubclass(control, ControlProcedure, 0x50534554, unchecked((nuint)window))) return false;
+                if ((style & 0x10000) != 0 && !SetWindowSubclass(control, ControlProcedure, 0x50534554, unchecked((nuint)_window))) return false;
                 _controls.Add(new(control, x, y, width, height, stretch));
-                if (kind == "EDIT") _ = SendMessageW(control, 0x00C5, 8192, 0); // bounded draft; validation enforces protocol limits
+                if (kind == "EDIT")
+                {
+                    _ = SendMessageW(control, 0x00C5, 8192, 0); // bounded draft; validation enforces protocol limits
+                    _editControls.Add(control);
+                }
+                else if (kind == "COMBOBOX")
+                {
+                    GenesisWin32ScrollBarTheme.ApplyComboBoxDropDownScrollBarTheme(control);
+                    _comboControls.Add(control);
+                }
                 return true;
             }
-            if (Brush == 0 || _editBrush == 0 ||
+            const int inputH = GenesisGuiNextSettingsLayout.InputHeight;
+            if (_brush == 0 || _editBrush == 0 ||
                 !Add("STATIC", "ストリーム設定", 1030, 20, 16, 640, 24, true) ||
                 !Add("STATIC", "OBS/HTTP-FLV：このPCのみ（IPv4）［固定］\r\nソース：OBS（RTMP）［固定］\r\n配信形式：FLV［固定］", 0, 20, 50, 640, 66, true) ||
                 !Add("STATIC", FieldLabels[5], 0, 20, 130, 160, 24) ||
-                !Add("EDIT", "", 1005, 192, 126, 160, 28, style: 0x10080) ||
+                !Add("EDIT", "", 1005, 192, 128, 160, inputH, style: 0x10080) ||
                 !Add("STATIC", "配信情報に申告する値です。実際のOBS送信速度ではありません。\r\n空欄にすると申告しません。", 0, 20, 168, 640, 44, true) ||
                 !Add("STATIC", "元チャンネル：未対応　　掲載YP：未対応", 0, 20, 226, 640, 24, true) ||
                 !Add("STATIC", "チャンネル情報", 1031, 20, 264, 640, 24, true)) return false;
             for (var index = 0; index < 5; index++)
                 if (!Add("STATIC", FieldLabels[index], 0, 20, 304 + index * 48, 136, 24) ||
-                    !Add("EDIT", "", 1000 + index, 164, 300 + index * 48, 496, 28, true, 0x10080)) return false;
+                    !Add("EDIT", "", 1000 + index, 164, 302 + index * 48, 496, inputH, true, 0x10080)) return false;
             return Add("STATIC", "PCP公開モード", 0, 20, 548, 160, 24) &&
                 Add("COMBOBOX", "", 1006, 196, 544, 444, 180, true, 0x210003) &&
                 Add("STATIC", "待受NIC / IPv4", 0, 20, 586, 620, 24, true) &&
                 Add("COMBOBOX", "", 1007, 20, 614, 620, 180, true, 0x210003) &&
                 Add("STATIC", "内部PCPポート (1～65535)", 0, 20, 656, 240, 24) &&
-                Add("EDIT", "", 1008, 272, 652, 160, 28, style: 0x10080) &&
+                Add("EDIT", "", 1008, 272, 654, 160, inputH, style: 0x10080) &&
                 Add("STATIC", "公開IPv4（WANのみ・任意）", 0, 20, 700, 240, 24) &&
-                Add("EDIT", "", 1009, 272, 696, 320, 28, style: 0x10080) &&
+                Add("EDIT", "", 1009, 272, 698, 320, inputH, style: 0x10080) &&
                 Add("STATIC", "外部ポート (1～65535)", 0, 20, 742, 240, 24) &&
-                Add("EDIT", "", 1010, 272, 738, 160, 28, style: 0x10080) &&
+                Add("EDIT", "", 1010, 272, 740, 160, inputH, style: 0x10080) &&
                 Add("STATIC", "YP Announce", 0, 20, 782, 200, 24) &&
                 Add("COMBOBOX", "", 1011, 272, 780, 320, 120, true, 0x210003) &&
                 Add("STATIC", "YP name", 0, 20, 824, 200, 24) &&
-                Add("EDIT", "", 1012, 272, 822, 320, 28, true, 0x10080) &&
+                Add("EDIT", "", 1012, 272, 824, 320, inputH, true, 0x10080) &&
                 Add("STATIC", "PCP Announce Endpoint", 0, 20, 866, 240, 24) &&
-                Add("EDIT", "", 1013, 272, 864, 320, 28, true, 0x10080) &&
+                Add("EDIT", "", 1013, 272, 866, 320, inputH, true, 0x10080) &&
                 Add("STATIC", "既定はこのPCのみ。LANは同一Subnetのみ受付。\r\nWANは次の配信開始で明示公開します。\r\n帯域設定時は実測/申告ビットレートとペーサーで制御します。\r\nYP ONは次回StartでTrackerへ接続します。", 0, 20, 916, 640, 88, true) &&
                 Add("STATIC", "", NoticeId, 20, 1018, 640, 44, true) &&
                 Add("STATIC", "", RevisionId, 20, 1070, 640, 24, true) &&
@@ -226,7 +282,7 @@ internal sealed class GenesisGuiNextPublishingSettingsWindow : IGenesisPublishin
             var input = _editor.Input;
             var values = new[] { input.ChannelName, input.Genre, input.Description, input.Comment, input.ContactUrl, input.BitrateKbps };
             for (var index = 0; index < values.Length; index++) SetText(1000 + index, values[index]);
-            var modeCombo = GetDlgItem(window, 1006);
+            var modeCombo = GetDlgItem(_window, 1006);
             _ = SendMessageW(modeCombo, 0x014B, 0, 0);
             foreach (var label in new[] { "このPCのみ (Loopback)", "LAN（同一Subnet）", "WAN（明示公開）" })
                 _ = SendMessageTextW(modeCombo, 0x0143, 0, label);
@@ -236,7 +292,7 @@ internal sealed class GenesisGuiNextPublishingSettingsWindow : IGenesisPublishin
             _lanChoices.Clear();
             try
             {
-                foreach (var nic in settings.Interfaces.Read())
+                foreach (var nic in _settings.Interfaces.Read())
                 {
                     if (!nic.IsUp) continue;
                     if (input.WanEnabled)
@@ -257,7 +313,7 @@ internal sealed class GenesisGuiNextPublishingSettingsWindow : IGenesisPublishin
             }
             if (selectedAddress.Length != 0 && !_lanChoices.Any(nic => nic.Id == selectedId && nic.Address == selectedAddress))
                 _lanChoices.Add(new(selectedId, "保存済み（未確認）", false, selectedAddress, "", 0));
-            var combo = GetDlgItem(window, 1007);
+            var combo = GetDlgItem(_window, 1007);
             _ = SendMessageW(combo, 0x014B, 0, 0);
             for (var index = 0; index < _lanChoices.Count; index++)
             {
@@ -270,23 +326,23 @@ internal sealed class GenesisGuiNextPublishingSettingsWindow : IGenesisPublishin
             SetText(1008, input.WanEnabled ? input.WanPort : input.LanPort);
             SetText(1009, input.AdvertisedAddress);
             SetText(1010, input.AdvertisedPort);
-            var yp = GetDlgItem(window, 1011);
+            var yp = GetDlgItem(_window, 1011);
             _ = SendMessageW(yp, 0x014B, 0, 0);
             _ = SendMessageTextW(yp, 0x0143, 0, "OFF");
             _ = SendMessageTextW(yp, 0x0143, 0, "ON (next Start)");
             _ = SendMessageW(yp, 0x014E, input.AnnounceEnabled ? 1u : 0u, 0);
             SetText(1012, input.AnnounceName);
             SetText(1013, input.AnnounceEndpoint);
-            _ = EnableWindow(GetDlgItem(window, 1007), input.LanEnabled || input.WanEnabled);
-            _ = EnableWindow(GetDlgItem(window, 1008), input.LanEnabled || input.WanEnabled);
-            _ = EnableWindow(GetDlgItem(window, 1009), input.WanEnabled);
-            _ = EnableWindow(GetDlgItem(window, 1010), input.WanEnabled);
+            _ = EnableWindow(GetDlgItem(_window, 1007), input.LanEnabled || input.WanEnabled);
+            _ = EnableWindow(GetDlgItem(_window, 1008), input.LanEnabled || input.WanEnabled);
+            _ = EnableWindow(GetDlgItem(_window, 1009), input.WanEnabled);
+            _ = EnableWindow(GetDlgItem(_window, 1010), input.WanEnabled);
             SetText(
                 NoticeId,
-                isPublishing()
+                _isPublishing()
                     ? "基本設定（チャンネル名・ジャンル・概要・コメント・コンタクトURL・ビットレート）は保存すると配信中へ即時反映されます。\r\n公開範囲・ネットワーク・YP接続先の変更は次回の配信開始から適用されます。"
                     : "保存した設定は次の配信開始から適用されます。");
-            SetText(RevisionId, $"保存済み Revision: {settings.Saved.SettingsRevision} / 適用済み: {settings.Applied?.SettingsRevision.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "未開始"}");
+            SetText(RevisionId, $"保存済み Revision: {_settings.Saved.SettingsRevision} / 適用済み: {_settings.Applied?.SettingsRevision.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "未開始"}");
             SetText(StatusId, _editor.Result.Message);
             _ready = true;
         }
@@ -295,7 +351,7 @@ internal sealed class GenesisGuiNextPublishingSettingsWindow : IGenesisPublishin
             if (!_ready || Closed) return;
             if (!_saving && id == 1006 && notification == 1)
             {
-                var mode = (int)SendMessageW(GetDlgItem(window, 1006), 0x0147, 0, 0);
+                var mode = (int)SendMessageW(GetDlgItem(_window, 1006), 0x0147, 0, 0);
                 if (mode is < 0 or > 2) return;
                 _editor.Edit(_editor.Input with { LanEnabled = mode == 1, WanEnabled = mode == 2 });
                 Initialize();
@@ -305,7 +361,7 @@ internal sealed class GenesisGuiNextPublishingSettingsWindow : IGenesisPublishin
                 (id == 1007 || id == 1011) && notification == 1))
             {
                 var input = _editor.Input;
-                var selected = (int)SendMessageW(GetDlgItem(window, 1007), 0x0147, 0, 0);
+                var selected = (int)SendMessageW(GetDlgItem(_window, 1007), 0x0147, 0, 0);
                 var nic = selected >= 0 && selected < _lanChoices.Count ? _lanChoices[selected] : null;
                 _editor.Edit(new(
                     GetText(1000),
@@ -315,7 +371,7 @@ internal sealed class GenesisGuiNextPublishingSettingsWindow : IGenesisPublishin
                     GetText(1004),
                     GetText(1005))
                 {
-                    AnnounceEnabled = SendMessageW(GetDlgItem(window, 1011), 0x0147, 0, 0) == 1,
+                    AnnounceEnabled = SendMessageW(GetDlgItem(_window, 1011), 0x0147, 0, 0) == 1,
                     AnnounceName = GetText(1012),
                     AnnounceEndpoint = GetText(1013),
                     LanEnabled = input.LanEnabled,
@@ -344,8 +400,8 @@ internal sealed class GenesisGuiNextPublishingSettingsWindow : IGenesisPublishin
         {
             try { await _editor.SaveAsync(_stop.Token).ConfigureAwait(false); }
             catch { _saveFailed = true; }
-            if (!Closed && States.TryGetValue(window, out var active) && ReferenceEquals(active, this))
-                _ = PostMessageW(window, Saved, Token, 0);
+            if (!Closed && States.TryGetValue(_window, out var active) && ReferenceEquals(active, this))
+                _ = PostMessageW(_window, Saved, Token, 0);
         }
         internal void CompleteSave(nuint token)
         {
@@ -354,24 +410,24 @@ internal sealed class GenesisGuiNextPublishingSettingsWindow : IGenesisPublishin
             EnableInputs(true);
             if (_saveFailed)
             {
-                _statusColor = 0x006078FF;
+                _statusColor = (uint)GenesisGuiNextDesign.Warning;
                 SetText(StatusId, "保存の完了を確認できませんでした。保存済みの値を再確認してください。");
                 return;
             }
-            _statusColor = _editor.Result.Saved ? 0x008BC935u : 0x006078FFu;
+            _statusColor = _editor.Result.Saved ? (uint)GenesisGuiNextDesign.Success : (uint)GenesisGuiNextDesign.Warning;
             Initialize();
             if (_editor.Result.Field is { } field)
             {
                 if (field is "WanAddress" or "WanPort" or "AdvertisedAddress" or "AdvertisedPort")
                 {
                     SetText(StatusId, _editor.Result.Message);
-                    _ = SetFocus(GetDlgItem(window, field switch { "WanPort" => 1008, "AdvertisedAddress" => 1009, "AdvertisedPort" => 1010, _ => 1007 }));
+                    _ = SetFocus(GetDlgItem(_window, field switch { "WanPort" => 1008, "AdvertisedAddress" => 1009, "AdvertisedPort" => 1010, _ => 1007 }));
                     return;
                 }
                 if (field is "LanAddress" or "LanPort")
                 {
                     SetText(StatusId, _editor.Result.Message);
-                    _ = SetFocus(GetDlgItem(window, field == "LanPort" ? 1008 : 1007));
+                    _ = SetFocus(GetDlgItem(_window, field == "LanPort" ? 1008 : 1007));
                     return;
                 }
                 var fields = new[] { "ChannelName", "Genre", "Description", "Comment", "ContactUrl", "BitrateKbps" };
@@ -379,22 +435,22 @@ internal sealed class GenesisGuiNextPublishingSettingsWindow : IGenesisPublishin
                 if (index >= 0)
                 {
                     SetText(StatusId, FieldLabels[index] + "：" + _editor.Result.Message);
-                    _ = SetFocus(GetDlgItem(window, 1000 + index));
+                    _ = SetFocus(GetDlgItem(_window, 1000 + index));
                 }
             }
         }
         private void EnableInputs(bool enabled)
         {
-            for (var index = 0; index < 14; index++) _ = EnableWindow(GetDlgItem(window, 1000 + index), enabled);
-            _ = EnableWindow(GetDlgItem(window, 1007), enabled && (_editor.Input.LanEnabled || _editor.Input.WanEnabled));
-            _ = EnableWindow(GetDlgItem(window, 1008), enabled && (_editor.Input.LanEnabled || _editor.Input.WanEnabled));
-            _ = EnableWindow(GetDlgItem(window, 1009), enabled && _editor.Input.WanEnabled);
-            _ = EnableWindow(GetDlgItem(window, 1010), enabled && _editor.Input.WanEnabled);
-            _ = EnableWindow(GetDlgItem(window, SaveId), enabled);
+            for (var index = 0; index < 14; index++) _ = EnableWindow(GetDlgItem(_window, 1000 + index), enabled);
+            _ = EnableWindow(GetDlgItem(_window, 1007), enabled && (_editor.Input.LanEnabled || _editor.Input.WanEnabled));
+            _ = EnableWindow(GetDlgItem(_window, 1008), enabled && (_editor.Input.LanEnabled || _editor.Input.WanEnabled));
+            _ = EnableWindow(GetDlgItem(_window, 1009), enabled && _editor.Input.WanEnabled);
+            _ = EnableWindow(GetDlgItem(_window, 1010), enabled && _editor.Input.WanEnabled);
+            _ = EnableWindow(GetDlgItem(_window, SaveId), enabled);
         }
         internal void ApplyLayout()
         {
-            if (Closed || !GetClientRect(window, out var area)) return;
+            if (Closed || !GetClientRect(_window, out var area)) return;
             _page = area.Bottom;
             _scroll = PublishingSettingsWindowLayout.ClampScroll(_scroll, _page, Dpi);
             var info = new Win32ScrollInfo
@@ -405,20 +461,75 @@ internal sealed class GenesisGuiNextPublishingSettingsWindow : IGenesisPublishin
                 Page = (uint)Math.Max(1, _page),
                 Position = _scroll
             };
-            _ = SetScrollInfo(window, 1, ref info, true);
+            _ = SetScrollInfo(_window, 1, ref info, true);
             foreach (var item in _controls)
                 _ = MoveWindow(item.Handle, Scale(item.X, Dpi), Scale(item.Y, Dpi) - _scroll,
                     item.Stretch ? Math.Max(1, area.Right - Scale(item.X + 20, Dpi)) : Scale(item.Width, Dpi), Scale(item.Height, Dpi), false);
             // Repaint only after every child has its final position. The parent clips
             // children, so parent-only invalidation leaves partially exposed STATIC
             // controls with stale/clipped text after scrolling.
-            _ = RedrawWindow(window, 0, 0, 0x0085); // INVALIDATE | ERASE | ALLCHILDREN
+            _ = RedrawWindow(_window, 0, 0, 0x0085); // INVALIDATE | ERASE | ALLCHILDREN
+        }
+        internal void ApplyTheme()
+        {
+            if (Closed) return;
+            var nextBrush = CreateSolidBrush(Background);
+            var nextEditBrush = CreateSolidBrush(EditBackground);
+            if (nextBrush != 0)
+            {
+                var oldBrush = _brush;
+                _brush = nextBrush;
+                if (oldBrush != 0) _ = DeleteObject(oldBrush);
+            }
+            if (nextEditBrush != 0)
+            {
+                var oldEditBrush = _editBrush;
+                _editBrush = nextEditBrush;
+                if (oldEditBrush != 0) _ = DeleteObject(oldEditBrush);
+            }
+            _chrome?.Refresh();
+            GenesisWin32ScrollBarTheme.ApplyDarkScrollBarTheme(_window);
+            foreach (var combo in _comboControls)
+            {
+                GenesisWin32ScrollBarTheme.ApplyComboBoxDropDownScrollBarTheme(combo);
+            }
+            _ = RedrawWindow(_window, 0, 0, 0x0085);
+        }
+        internal void Paint()
+        {
+            var dc = BeginPaint(_window, out var paint);
+            try
+            {
+                if (dc == 0 || !GetClientRect(_window, out var area)) return;
+                _ = FillRect(dc, ref area, _brush);
+                var focus = GetFocus();
+                foreach (var edit in _editControls)
+                {
+                    if (!GetWindowRect(edit, out var rect)) continue;
+                    var point = new Win32Point { X = rect.Left, Y = rect.Top };
+                    _ = ScreenToClient(_window, ref point);
+                    using var pen = new GenesisVisualPen(
+                        dc,
+                        Scale(1, Dpi),
+                        focus == edit ? GenesisGuiNextDesign.Accent : GenesisGuiNextDesign.Border);
+                    _ = GdiRectangle(
+                        dc,
+                        point.X - 1,
+                        point.Y - 1,
+                        point.X + (rect.Right - rect.Left) + 1,
+                        point.Y + (rect.Bottom - rect.Top) + 1);
+                }
+            }
+            finally
+            {
+                _ = EndPaint(_window, ref paint);
+            }
         }
         internal void ScrollBy(int change) { _scroll += change; ApplyLayout(); }
         internal void Scroll(int code)
         {
             var info = new Win32ScrollInfo { Size = (uint)Marshal.SizeOf<Win32ScrollInfo>(), Mask = 0x10 };
-            _ = GetScrollInfo(window, 1, ref info);
+            _ = GetScrollInfo(_window, 1, ref info);
             ScrollBy(code switch
             {
                 0 => -Scale(24, Dpi),
@@ -446,9 +557,9 @@ internal sealed class GenesisGuiNextPublishingSettingsWindow : IGenesisPublishin
             var id = GetDlgCtrlID(control);
             _ = SetTextColor(dc, id == StatusId ? _statusColor : id is 1030 or 1031 ? (uint)GenesisGuiNextDesign.Accent : TextColor);
             _ = SetBkColor(dc, edit ? EditBackground : Background);
-            return edit ? _editBrush : Brush;
+            return edit ? _editBrush : _brush;
         }
-        internal static void DrawButton(nint parameter)
+        internal static void DrawButton(nint parameter, uint dpi)
         {
             var item = Marshal.PtrToStructure<Win32DrawItem>(parameter);
             if (item.ControlId is not (SaveId or CancelId)) return;
@@ -458,28 +569,42 @@ internal sealed class GenesisGuiNextPublishingSettingsWindow : IGenesisPublishin
             var brush = CreateSolidBrush((uint)colors.Background);
             try { _ = FillRect(item.DeviceContext, ref item.ItemRectangle, brush); }
             finally { if (brush != 0) _ = DeleteObject(brush); }
+            using var borderPen = new GenesisVisualPen(item.DeviceContext, Scale(1, dpi), colors.Border);
+            var borderBox = item.ItemRectangle;
+            _ = GdiRectangle(item.DeviceContext, borderBox.Left, borderBox.Top, borderBox.Right, borderBox.Bottom);
             _ = SetBkMode(item.DeviceContext, 1);
             _ = SetTextColor(item.DeviceContext, colors.Text);
             var previousFont = SelectObject(item.DeviceContext, SendMessageW(item.ControlWindow, 0x0031, 0, 0));
-            _ = DrawTextW(item.DeviceContext, isSave ? "保存" : "キャンセル", -1, ref item.ItemRectangle, 0x0825);
+            var textBox = item.ItemRectangle;
+            var pad = Scale(5, dpi);
+            textBox.Left += pad;
+            textBox.Right -= pad;
+            _ = DrawTextW(item.DeviceContext, isSave ? "保存" : "キャンセル", -1, ref textBox, 0x0825);
             if (previousFont != 0 && previousFont != -1) _ = SelectObject(item.DeviceContext, previousFont);
-            if ((item.ItemState & 0x10) != 0) _ = DrawFocusRect(item.DeviceContext, ref item.ItemRectangle);
+            if ((item.ItemState & 0x10) != 0)
+            {
+                var focusPad = Scale(3, dpi);
+                textBox.Top += focusPad;
+                textBox.Bottom -= focusPad;
+                _ = DrawFocusRect(item.DeviceContext, ref textBox);
+            }
         }
         internal void ShowFailure() { if (!Closed) { _statusColor = (uint)GenesisGuiNextDesign.Recording; SetText(StatusId, "操作を完了できませんでした。入力内容を確認してください。"); } }
         internal void CloseNative(bool restoreFocus)
         {
             if (Closed) return;
-            var destroyed = DestroyWindow(window);
-            if (destroyed && restoreFocus && IsWindow(owner)) { _ = SetForegroundWindow(owner); _ = SetFocus(owner); }
+            var destroyed = DestroyWindow(_window);
+            if (destroyed && restoreFocus && IsWindow(_owner)) { _ = SetForegroundWindow(_owner); _ = SetFocus(_owner); }
         }
         public void Dispose() => CloseNative(restoreFocus: false);
         internal void MarkClosed()
         {
             if (Interlocked.Exchange(ref _closed, 1) != 0) return;
+            GenesisGuiNextDesign.ThemeChanged -= OnDesignThemeChanged;
             _editor.Dispose();
             _chrome?.Dispose();
-            _ = DeleteObject(Brush);
-            _ = DeleteObject(_editBrush);
+            if (_brush != 0) { _ = DeleteObject(_brush); _brush = 0; }
+            if (_editBrush != 0) { _ = DeleteObject(_editBrush); _editBrush = 0; }
             _ = ReleaseAsync();
         }
         private async Task ReleaseAsync()
@@ -491,10 +616,10 @@ internal sealed class GenesisGuiNextPublishingSettingsWindow : IGenesisPublishin
             }
             finally { _stop.Dispose(); }
         }
-        private void SetText(int id, string text) => _ = SetWindowTextW(GetDlgItem(window, id), text);
+        private void SetText(int id, string text) => _ = SetWindowTextW(GetDlgItem(_window, id), text);
         private string GetText(int id)
         {
-            var control = GetDlgItem(window, id);
+            var control = GetDlgItem(_window, id);
             var buffer = new char[GetWindowTextLengthW(control) + 1];
             return new string(buffer, 0, GetWindowTextW(control, buffer, buffer.Length));
         }

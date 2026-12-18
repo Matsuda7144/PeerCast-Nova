@@ -150,7 +150,8 @@ internal static class GenesisWin32ScrollBarTheme
             comboBox,
             GenesisGuiNextWindowChrome.ReadHighContrast,
             SafeSetWindowTheme,
-            TryGetComboBoxListWindow);
+            TryGetComboBoxListWindow,
+            static () => GenesisGuiNextDesign.IsLightTheme);
     }
 
     private static int SafeSetWindowTheme(nint window, string? applicationName, string? subIdList)
