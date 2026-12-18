@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+- **録画ルール・チャンネルフィルタダイアログのテーマ統一およびフィルタ下部ペインのデザイン修正**:
+  - 「録画ルール」（`GenesisRecordingRuleEditorWindow`）および「チャンネルフィルタ」（`GenesisChannelFilterEditorWindow`）モーダルダイアログを、共通ヘルパー `GenesisGuiNextModalTheme` を用いてメイン画面と同一のダーク／ライト両テーマ対応デザイン（DWM タイトルバー、`Panel` 背景、1px フラット枠線＋統一高さ `24px` 入力ボックス、オーナー描画＆フラット矢印コンボボックス、テーマ対応チェックボックス、オーナー描画ボタン・アクティブタブ）へ統一しました。
+  - メイン画面「フィルタ」タブの下部ペインにも `GenesisGuiNextRecordingLayout` / `GenesisGuiNextRecordingStyle` を適用し、パネル枠・上部区切り線・左詰めツールバーボタン（ホバー／フォーカス／UI フォント対応）・折り返しテキスト表示へ統一してデザイン崩れを修正しました。
+
 - **配信設定ウィンドウのデザイン統一およびスクロール時のボタン白飛び修正**:
   - 別ウィンドウの「配信設定」（`GenesisGuiNextPublishingSettingsWindow`）において、スクロールバー（本体・コンボボックスドロップダウン）のテーマ適用、ライト／ダークテーマ即時追従、`WS_EX_CLIENTEDGE` を廃した 1px フラット枠線＋共通高さ `24px` の入力ボックスへデザインを統一しました。
   - 3 つのプルダウン（PCP公開モード・待受NIC / IPv4・YP Announce）もメイン画面と同じオーナー描画（`CBS_OWNERDRAWFIXED | CBS_HASSTRINGS`）・フラット枠線＋カスタム下向き矢印・統一高さへ揃え、ドロップダウン開閉やフォーカス切替・無効時の見た目を統一しました。

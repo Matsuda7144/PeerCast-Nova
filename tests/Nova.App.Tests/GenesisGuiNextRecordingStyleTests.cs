@@ -3,11 +3,39 @@ namespace PeerCast.Nova.App.Tests;
 public sealed class GenesisGuiNextRecordingStyleTests
 {
     [Fact]
-    public void RecordingStyleIsRestrictedToRecordingTab()
+    public void RecordingStyleAppliesToRecordingAndFiltersTabs()
     {
         foreach (var tab in Enum.GetValues<GenesisGuiNextTab>())
         {
-            Assert.Equal(tab == GenesisGuiNextTab.Recording, GenesisGuiNextRecordingLayout.Applies(tab));
+            Assert.Equal(tab is GenesisGuiNextTab.Recording or GenesisGuiNextTab.Filters, GenesisGuiNextRecordingLayout.Applies(tab));
+        }
+    }
+
+    [Theory]
+    [InlineData(96u)]
+    [InlineData(144u)]
+    [InlineData(192u)]
+    public void FilterToolbarButtonsFitResizedDetailsPaneWithoutOverlap(uint dpi)
+    {
+        int S(int value) => GenesisMainWindowLayout.Scale(value, dpi);
+        foreach (var width in new[] { GenesisMainWindowLayout.MinimumContentWidth, 1724 })
+        {
+            foreach (var height in new[] { 140, 180, 224, 340 })
+            {
+                var layout = new GenesisGuiNextRecordingLayout(width, GenesisGuiNextRecordingPageMode.Rules, height);
+                var toolbar = Enumerable.Range(0, 6).Select(layout.FilterToolbarButton).ToArray();
+                for (var i = 0; i < toolbar.Length; i++)
+                {
+                    Assert.InRange(toolbar[i].Left, 12, width - 16);
+                    Assert.True(S(toolbar[i].Right) <= S(width - 16));
+                    Assert.True(S(toolbar[i].Top) >= S(6));
+                    Assert.True(S(toolbar[i].Top) + S(toolbar[i].Height) < S(layout.TopDividerY));
+                    if (i > 0)
+                    {
+                        Assert.True(S(toolbar[i - 1].Left) + S(toolbar[i - 1].Width) < S(toolbar[i].Left));
+                    }
+                }
+            }
         }
     }
 

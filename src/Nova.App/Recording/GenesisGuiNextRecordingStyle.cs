@@ -8,9 +8,12 @@ internal sealed partial class GenesisGuiNextAppShellBridge
     {
         private bool UsesRecordingPanel => Volatile.Read(ref _detached) == 0 &&
             GenesisGuiNextRecordingLayout.Applies(_tabs.SelectedTab);
-        private nint[] RecordingToolbarControls => [_activeRecordingsModeButton, _recordingLibraryModeButton,
+        private nint[] RecordingModeAndRuleControls => [_activeRecordingsModeButton, _recordingLibraryModeButton,
             _recordingRulesModeButton, _recordingHistoryModeButton, _recordingLibraryRefreshButton, _recordingHistoryRefreshButton,
             _createRuleButton, _editRuleButton, _toggleRuleButton, _deleteRuleButton, _moveRuleUpButton, _moveRuleDownButton];
+        private nint[] FilterToolbarControls => [_createFilterButton, _editFilterButton, _toggleFilterButton,
+            _deleteFilterButton, _moveFilterUpButton, _moveFilterDownButton];
+        private nint[] RecordingToolbarControls => [.. RecordingModeAndRuleControls, .. FilterToolbarControls];
         private nint[] RecordingVisualControls => [.. RecordingToolbarControls, _recordingHistoryDetails];
 
         internal void RefreshRecordingFocus(nint control)
@@ -22,12 +25,18 @@ internal sealed partial class GenesisGuiNextAppShellBridge
         private void PlaceRecordingPanel()
         {
             if (!GetClientRect(_detailsPane, out var client)) return;
-            var layout = new GenesisGuiNextRecordingLayout(LogicalWidth(client.Right), _tabs.RecordingPageMode, LogicalWidth(client.Bottom));
+            var isFiltersTab = _tabs.SelectedTab == GenesisGuiNextTab.Filters;
+            var layout = new GenesisGuiNextRecordingLayout(
+                LogicalWidth(client.Right),
+                isFiltersTab ? GenesisGuiNextRecordingPageMode.Rules : _tabs.RecordingPageMode,
+                LogicalWidth(client.Bottom));
             void Place(nint control, GenesisGuiNextAppShellPlacement.WindowRectangle box) =>
                 _ = PresentBounds(control, box.Left, box.Top, box.Width, box.Height, true);
             ReadOnlySpan<int> slots = [0, 1, 2, 3, 4, 4, 4, 5, 6, 7, 8, 9];
-            var controls = RecordingToolbarControls;
+            var controls = RecordingModeAndRuleControls;
             for (var i = 0; i < controls.Length; i++) Place(controls[i], layout.ToolbarButton(slots[i]));
+            var filterControls = FilterToolbarControls;
+            for (var i = 0; i < filterControls.Length; i++) Place(filterControls[i], layout.FilterToolbarButton(i));
             Place(_detailsTitle, layout.Title);
             Place(_detailsDescription, layout.Description);
             Place(_detailsMetadata, layout.Metadata);
@@ -50,16 +59,23 @@ internal sealed partial class GenesisGuiNextAppShellBridge
             var panel = client;
             panel.Left += Scale(6); panel.Top += Scale(6); panel.Right -= Scale(6); panel.Bottom -= Scale(6);
             _ = FillRect(dc, ref panel, _topBrush);
-            var layout = new GenesisGuiNextRecordingLayout(LogicalWidth(client.Right), _tabs.RecordingPageMode, LogicalWidth(client.Bottom));
+            var isFiltersTab = _tabs.SelectedTab == GenesisGuiNextTab.Filters;
+            var layout = new GenesisGuiNextRecordingLayout(
+                LogicalWidth(client.Right),
+                isFiltersTab ? GenesisGuiNextRecordingPageMode.Rules : _tabs.RecordingPageMode,
+                LogicalWidth(client.Bottom));
             using var pen = new GenesisVisualPen(dc, Scale(1), GenesisGuiNextDesign.Border);
             _ = GdiRectangle(dc, panel.Left, panel.Top, panel.Right, panel.Bottom);
             Line(dc, Scale(16), Scale(layout.TopDividerY), client.Right - Scale(16), Scale(layout.TopDividerY));
-            Line(dc, Scale(16), Scale(layout.BottomDividerY), client.Right - Scale(16), Scale(layout.BottomDividerY));
-            if (_tabs.IsRecordingHistoryPage)
+            if (!isFiltersTab)
             {
-                var area = layout.History;
-                using var focus = new GenesisVisualPen(dc, Scale(1), GetFocus() == _recordingHistoryDetails ? GenesisGuiNextDesign.Accent : GenesisGuiNextDesign.Border);
-                _ = GdiRectangle(dc, Scale(area.Left) - 1, Scale(area.Top) - 1, Scale(area.Right) + 1, Scale(area.Bottom) + 1);
+                Line(dc, Scale(16), Scale(layout.BottomDividerY), client.Right - Scale(16), Scale(layout.BottomDividerY));
+                if (_tabs.IsRecordingHistoryPage)
+                {
+                    var area = layout.History;
+                    using var focus = new GenesisVisualPen(dc, Scale(1), GetFocus() == _recordingHistoryDetails ? GenesisGuiNextDesign.Accent : GenesisGuiNextDesign.Border);
+                    _ = GdiRectangle(dc, Scale(area.Left) - 1, Scale(area.Top) - 1, Scale(area.Right) + 1, Scale(area.Bottom) + 1);
+                }
             }
             return true;
         }
@@ -75,7 +91,7 @@ internal sealed partial class GenesisGuiNextAppShellBridge
                 if (dc == 0 || !GetClientRect(control, out var box)) return true;
                 _ = FillRect(dc, ref box, _topBrush);
                 var title = control == _detailsTitle;
-                var wrap = control == _detailsDescription || _tabs.RecordingPageMode == GenesisGuiNextRecordingPageMode.Rules && !title;
+                var wrap = control == _detailsDescription || (_tabs.SelectedTab == GenesisGuiNextTab.Filters || _tabs.RecordingPageMode == GenesisGuiNextRecordingPageMode.Rules) && !title;
                 DrawCardLabel(dc, box, ReadCardControlText(control), title ? GenesisGuiNextDesign.Text : GenesisGuiNextDesign.SecondaryText,
                     title ? _cardTitleFont?.Handle ?? 0 : _visualFont?.Handle ?? 0, control,
                     wrap ? 0x0010u | 0x8000 : DrawTextSingleLine | 0x8000);
