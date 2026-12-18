@@ -86,6 +86,83 @@ public sealed class PublishingSettingsScrollPaintTests
         }
     }
 
+    [Fact]
+    public async Task ComboBoxesUseOwnerDrawFlatStyleUnifiedHeightAndDrawItem()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        var settings = new PublishingSettingsController(new PublishingSettingsTests.MemoryStore());
+        await settings.LoadAsync();
+        var owner = CreateWindowExW(0, "STATIC", "Publishing combo test owner", 0, 0, 0, 800, 800, 0, 0, 0, 0);
+        Assert.NotEqual(0, owner);
+        try
+        {
+            using var editor = GenesisGuiNextPublishingSettingsWindow.TryCreate(owner, settings, () => false);
+            Assert.NotNull(editor);
+            var window = FindWindowW("PeerCastNovaPublishingSettingsV1", "配信設定");
+            Assert.NotEqual(0, window);
+            var dpi = GetDpiForWindow(window);
+            if (dpi == 0) dpi = 96;
+            var expectedSelectionHeight = Math.Max(1, GenesisGuiNextPublishingSettingsWindow.Scale(GenesisGuiNextSettingsLayout.InputHeight - 6, dpi));
+            var expectedItemHeight = Math.Max(1, GenesisGuiNextPublishingSettingsWindow.Scale(26, dpi));
+
+            foreach (var id in new[] { 1006, 1007, 1011 })
+            {
+                var combo = GetDlgItem(window, id);
+                Assert.NotEqual(0, combo);
+                var style = unchecked((uint)GetWindowLongW(combo, -16)); // GWL_STYLE
+                Assert.Equal(0x0210u, style & 0x0210u); // CBS_OWNERDRAWFIXED | CBS_HASSTRINGS
+                Assert.Equal((nint)expectedSelectionHeight, SendMessageW(combo, 0x0154, nuint.MaxValue, 0)); // CB_GETITEMHEIGHT (selection field)
+                Assert.Equal((nint)expectedItemHeight, SendMessageW(combo, 0x0154, 0, 0)); // CB_GETITEMHEIGHT (dropdown item)
+
+                var beforeSelection = SendMessageW(combo, 0x0147, 0, 0); // CB_GETCURSEL
+                Assert.True(RedrawWindow(combo, 0, 0, 0x0085));
+                _ = SendMessageW(combo, 0x0085, 1, 0); // WM_NCPAINT
+                Assert.Equal(beforeSelection, SendMessageW(combo, 0x0147, 0, 0));
+            }
+
+            var modeCombo = GetDlgItem(window, 1006);
+            var dc = GetDC(modeCombo);
+            Assert.NotEqual(0, dc);
+            var buffer = Marshal.AllocHGlobal(Marshal.SizeOf<Win32NativeMethods.Win32DrawItem>());
+            try
+            {
+                var cases = new (uint ItemId, uint ItemState)[]
+                {
+                    (0u, 0u),          // 通常表示
+                    (0u, 0x0001u),     // 選択状態
+                    (0u, 0x0004u),     // 無効状態
+                    (uint.MaxValue, 0u), // 空項目（-1）
+                };
+                foreach (var (itemId, itemState) in cases)
+                {
+                    var drawItem = new Win32NativeMethods.Win32DrawItem
+                    {
+                        ControlType = 3, // ODT_COMBOBOX
+                        ControlId = 1006,
+                        ItemId = itemId,
+                        ItemAction = 1, // ODA_DRAWENTIRE
+                        ItemState = itemState,
+                        ControlWindow = modeCombo,
+                        DeviceContext = dc,
+                        ItemRectangle = new Win32NativeMethods.Win32Rect { Left = 0, Top = 0, Right = 200, Bottom = expectedSelectionHeight },
+                    };
+                    Marshal.StructureToPtr(drawItem, buffer, false);
+                    Assert.Equal((nint)1, SendMessageW(window, 0x002B, 1006, buffer)); // WM_DRAWITEM
+                }
+            }
+            finally
+            {
+                Marshal.FreeHGlobal(buffer);
+                _ = ReleaseDC(modeCombo, dc);
+            }
+        }
+        finally
+        {
+            _ = DestroyWindow(owner);
+            await settings.DisposeAsync();
+        }
+    }
+
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern nint CreateWindowExW(uint extended, string className, string text, uint style,
         int x, int y, int width, int height, nint parent, nint menu, nint instance, nint parameter);
@@ -101,4 +178,6 @@ public sealed class PublishingSettingsScrollPaintTests
     [DllImport("user32.dll")] private static extern int GetWindowLongW(nint window, int index);
     [DllImport("user32.dll")] private static extern uint GetDpiForWindow(nint window);
     [DllImport("user32.dll")][return: MarshalAs(UnmanagedType.Bool)] private static extern bool GetWindowRect(nint window, out Win32NativeMethods.Win32Rect rect);
+    [DllImport("user32.dll")] private static extern nint GetDC(nint window);
+    [DllImport("user32.dll")] private static extern int ReleaseDC(nint window, nint deviceContext);
 }

@@ -14,10 +14,14 @@ internal sealed class GenesisGuiNextPublishingSettingsWindow : IGenesisPublishin
 {
     private const string ClassName = "PeerCastNovaPublishingSettingsV1";
     private const uint Close = 0x0010, NcDestroy = 0x0082, PaintMessage = 0x000F, EraseBkgndMessage = 0x0014;
-    private const uint SetFocusMessage = 0x0007, KillFocusMessage = 0x0008, DrawItemMessage = 0x002B, Command = 0x0111;
+    private const uint SetFocusMessage = 0x0007, KillFocusMessage = 0x0008, EnableMessage = 0x000A, DrawItemMessage = 0x002B, NcPaintMessage = 0x0085, Command = 0x0111;
     private const uint CtlColorEdit = 0x0133, CtlColorListBox = 0x0134, CtlColorBtn = 0x0135, CtlColorStatic = 0x0138;
+    private const uint LeftButtonDownMessage = 0x0201, LeftButtonUpMessage = 0x0202, CaptureChangedMessage = 0x0215;
     private const uint Saved = 0x8001, CloseRequested = 0x8002, ThemeChangedMessage = 0x8003;
+    private const uint ComboBoxStyle = 0x210213u; // WS_VSCROLL | WS_TABSTOP | CBS_DROPDOWNLIST | CBS_OWNERDRAWFIXED | CBS_HASSTRINGS
+    private const int ModeComboId = 1006, NicComboId = 1007, YpAnnounceComboId = 1011;
     private const int SaveId = 1020, CancelId = 1021, StatusId = 1022, NoticeId = 1023, RevisionId = 1024;
+    private static bool IsComboBoxId(int id) => id is ModeComboId or NicComboId or YpAnnounceComboId;
     private static uint Background => (uint)GenesisGuiNextDesign.Panel;
     private static uint EditBackground => (uint)GenesisGuiNextDesign.Input;
     private static uint TextColor => (uint)GenesisGuiNextDesign.Text;
@@ -119,11 +123,12 @@ internal sealed class GenesisGuiNextPublishingSettingsWindow : IGenesisPublishin
                 case CtlColorListBox: return state.Color((nint)wParam, lParam, edit: true);
                 case CtlColorBtn:
                 case CtlColorStatic: return state.Color((nint)wParam, lParam, edit: false);
-                case DrawItemMessage: WindowState.DrawButton(lParam, state.Dpi); return 1;
+                case DrawItemMessage: return WindowState.DrawItem(lParam, state.Dpi) ? 1 : 0;
                 case 0x02E0:
                     state.Dpi = (uint)(wParam & 0xffff);
                     var bounds = Marshal.PtrToStructure<Win32Rect>(lParam);
                     _ = SetWindowPos(window, 0, bounds.Left, bounds.Top, bounds.Right - bounds.Left, bounds.Bottom - bounds.Top, 0x0014);
+                    state.ApplyComboItemHeights();
                     state.ApplyLayout();
                     return 0;
                 case 0x0024:
@@ -142,16 +147,35 @@ internal sealed class GenesisGuiNextPublishingSettingsWindow : IGenesisPublishin
     {
         if (message == NcDestroy) _ = RemoveWindowSubclass(control, ControlProcedure, id);
         if (!States.TryGetValue(unchecked((nint)data), out var state) || state.Closed) return DefSubclassProc(control, message, wParam, lParam);
-        var isActionButton = GetDlgCtrlID(control) is SaveId or CancelId;
+        var controlId = GetDlgCtrlID(control);
+        var isActionButton = controlId is SaveId or CancelId;
+        var isComboBox = IsComboBoxId(controlId);
         if (isActionButton && message == EraseBkgndMessage) return 1;
         if (message == SetFocusMessage)
         {
             state.EnsureVisible(control);
+            if (isComboBox) _ = RedrawWindow(control, 0, 0, 0x0001 | 0x0400);
             _ = InvalidateRect(state.Window, 0, false);
         }
         else if (message == KillFocusMessage)
         {
+            if (isComboBox) _ = RedrawWindow(control, 0, 0, 0x0001 | 0x0400);
             _ = InvalidateRect(state.Window, 0, false);
+        }
+        if (isComboBox)
+        {
+            if (message is PaintMessage or NcPaintMessage or LeftButtonDownMessage or LeftButtonUpMessage or CaptureChangedMessage)
+            {
+                var painted = DefSubclassProc(control, message, wParam, lParam);
+                state.PaintComboBoxFrame(control);
+                return painted;
+            }
+            if (message == EnableMessage)
+            {
+                var enabledResult = DefSubclassProc(control, message, wParam, lParam);
+                _ = RedrawWindow(control, 0, 0, 0x0001 | 0x0400);
+                return enabledResult;
+            }
         }
 
         if (message == 0x020A) { _ = PostMessageW(state.Window, message, wParam, lParam); return 0; }
@@ -236,6 +260,7 @@ internal sealed class GenesisGuiNextPublishingSettingsWindow : IGenesisPublishin
                 }
                 else if (kind == "COMBOBOX")
                 {
+                    _ = SetWindowTheme(control, " ", " ");
                     GenesisWin32ScrollBarTheme.ApplyComboBoxDropDownScrollBarTheme(control);
                     _comboControls.Add(control);
                 }
@@ -253,28 +278,30 @@ internal sealed class GenesisGuiNextPublishingSettingsWindow : IGenesisPublishin
             for (var index = 0; index < 5; index++)
                 if (!Add("STATIC", FieldLabels[index], 0, 20, 304 + index * 48, 136, 24) ||
                     !Add("EDIT", "", 1000 + index, 164, 302 + index * 48, 496, inputH, true, 0x10080)) return false;
-            return Add("STATIC", "PCP公開モード", 0, 20, 548, 160, 24) &&
-                Add("COMBOBOX", "", 1006, 196, 544, 444, 180, true, 0x210003) &&
-                Add("STATIC", "待受NIC / IPv4", 0, 20, 586, 620, 24, true) &&
-                Add("COMBOBOX", "", 1007, 20, 614, 620, 180, true, 0x210003) &&
-                Add("STATIC", "内部PCPポート (1～65535)", 0, 20, 656, 240, 24) &&
-                Add("EDIT", "", 1008, 272, 654, 160, inputH, style: 0x10080) &&
-                Add("STATIC", "公開IPv4（WANのみ・任意）", 0, 20, 700, 240, 24) &&
-                Add("EDIT", "", 1009, 272, 698, 320, inputH, style: 0x10080) &&
-                Add("STATIC", "外部ポート (1～65535)", 0, 20, 742, 240, 24) &&
-                Add("EDIT", "", 1010, 272, 740, 160, inputH, style: 0x10080) &&
-                Add("STATIC", "YP Announce", 0, 20, 782, 200, 24) &&
-                Add("COMBOBOX", "", 1011, 272, 780, 320, 120, true, 0x210003) &&
-                Add("STATIC", "YP name", 0, 20, 824, 200, 24) &&
-                Add("EDIT", "", 1012, 272, 824, 320, inputH, true, 0x10080) &&
-                Add("STATIC", "PCP Announce Endpoint", 0, 20, 866, 240, 24) &&
-                Add("EDIT", "", 1013, 272, 866, 320, inputH, true, 0x10080) &&
-                Add("STATIC", "既定はこのPCのみ。LANは同一Subnetのみ受付。\r\nWANは次の配信開始で明示公開します。\r\n帯域設定時は実測/申告ビットレートとペーサーで制御します。\r\nYP ONは次回StartでTrackerへ接続します。", 0, 20, 916, 640, 88, true) &&
-                Add("STATIC", "", NoticeId, 20, 1018, 640, 44, true) &&
-                Add("STATIC", "", RevisionId, 20, 1070, 640, 24, true) &&
-                Add("BUTTON", "保存", SaveId, 20, 1104, 120, 32, style: 0x1000B) &&
-                Add("BUTTON", "キャンセル", CancelId, 160, 1104, 120, 32, style: 0x1000B) &&
-                Add("STATIC", "", StatusId, 20, 1150, 640, 64, true);
+            if (!Add("STATIC", "PCP公開モード", 0, 20, 548, 160, 24) ||
+                !Add("COMBOBOX", "", ModeComboId, 196, 544, 444, 180, true, ComboBoxStyle) ||
+                !Add("STATIC", "待受NIC / IPv4", 0, 20, 586, 620, 24, true) ||
+                !Add("COMBOBOX", "", NicComboId, 20, 614, 620, 180, true, ComboBoxStyle) ||
+                !Add("STATIC", "内部PCPポート (1～65535)", 0, 20, 656, 240, 24) ||
+                !Add("EDIT", "", 1008, 272, 654, 160, inputH, style: 0x10080) ||
+                !Add("STATIC", "公開IPv4（WANのみ・任意）", 0, 20, 700, 240, 24) ||
+                !Add("EDIT", "", 1009, 272, 698, 320, inputH, style: 0x10080) ||
+                !Add("STATIC", "外部ポート (1～65535)", 0, 20, 742, 240, 24) ||
+                !Add("EDIT", "", 1010, 272, 740, 160, inputH, style: 0x10080) ||
+                !Add("STATIC", "YP Announce", 0, 20, 782, 200, 24) ||
+                !Add("COMBOBOX", "", YpAnnounceComboId, 272, 780, 320, 120, true, ComboBoxStyle) ||
+                !Add("STATIC", "YP name", 0, 20, 824, 200, 24) ||
+                !Add("EDIT", "", 1012, 272, 824, 320, inputH, true, 0x10080) ||
+                !Add("STATIC", "PCP Announce Endpoint", 0, 20, 866, 240, 24) ||
+                !Add("EDIT", "", 1013, 272, 866, 320, inputH, true, 0x10080) ||
+                !Add("STATIC", "既定はこのPCのみ。LANは同一Subnetのみ受付。\r\nWANは次の配信開始で明示公開します。\r\n帯域設定時は実測/申告ビットレートとペーサーで制御します。\r\nYP ONは次回StartでTrackerへ接続します。", 0, 20, 916, 640, 88, true) ||
+                !Add("STATIC", "", NoticeId, 20, 1018, 640, 44, true) ||
+                !Add("STATIC", "", RevisionId, 20, 1070, 640, 24, true) ||
+                !Add("BUTTON", "保存", SaveId, 20, 1104, 120, 32, style: 0x1000B) ||
+                !Add("BUTTON", "キャンセル", CancelId, 160, 1104, 120, 32, style: 0x1000B) ||
+                !Add("STATIC", "", StatusId, 20, 1150, 640, 64, true)) return false;
+            ApplyComboItemHeights();
+            return true;
         }
         internal void Initialize()
         {
@@ -349,6 +376,11 @@ internal sealed class GenesisGuiNextPublishingSettingsWindow : IGenesisPublishin
         internal void Command(int id, int notification)
         {
             if (!_ready || Closed) return;
+            if (IsComboBoxId(id) && notification is 7 or 8)
+            {
+                PaintComboBoxFrame(GetDlgItem(_window, id));
+                return;
+            }
             if (!_saving && id == 1006 && notification == 1)
             {
                 var mode = (int)SendMessageW(GetDlgItem(_window, 1006), 0x0147, 0, 0);
@@ -491,9 +523,63 @@ internal sealed class GenesisGuiNextPublishingSettingsWindow : IGenesisPublishin
             GenesisWin32ScrollBarTheme.ApplyDarkScrollBarTheme(_window);
             foreach (var combo in _comboControls)
             {
+                _ = SetWindowTheme(combo, " ", " ");
                 GenesisWin32ScrollBarTheme.ApplyComboBoxDropDownScrollBarTheme(combo);
             }
             _ = RedrawWindow(_window, 0, 0, 0x0085);
+        }
+        internal void ApplyComboItemHeights()
+        {
+            var selectionHeight = Math.Max(1, Scale(GenesisGuiNextSettingsLayout.InputHeight - 6, Dpi));
+            var itemHeight = Math.Max(1, Scale(26, Dpi));
+            foreach (var combo in _comboControls)
+            {
+                _ = SendMessageW(combo, 0x0153, nuint.MaxValue, selectionHeight); // CB_SETITEMHEIGHT (selection field)
+                _ = SendMessageW(combo, 0x0153, 0, itemHeight); // CB_SETITEMHEIGHT (dropdown items)
+            }
+        }
+        internal void PaintComboBoxFrame(nint control)
+        {
+            if (Closed || control == 0 || !GetWindowRect(control, out var windowBounds)) return;
+            var dc = GetWindowDC(control);
+            if (dc == 0) return;
+            try
+            {
+                var bounds = new Win32Rect { Right = windowBounds.Right - windowBounds.Left, Bottom = windowBounds.Bottom - windowBounds.Top };
+                if (bounds.Right <= 0 || bounds.Bottom <= 0) return;
+                var focus = GetFocus();
+                var focused = focus == control || (focus != 0 && GetParent(focus) == control);
+                var enabled = IsWindowEnabled(control);
+                var borderColor = !enabled ? GenesisGuiNextDesign.Separator :
+                    focused ? GenesisGuiNextDesign.Accent : GenesisGuiNextDesign.Border;
+                var edgeThickness = Scale(3, Dpi);
+                var borderWidth = Scale(1, Dpi);
+                FillSolid(dc, new Win32Rect { Left = 0, Top = 0, Right = bounds.Right, Bottom = edgeThickness }, GenesisGuiNextDesign.Input);
+                FillSolid(dc, new Win32Rect { Left = 0, Top = Math.Max(0, bounds.Bottom - edgeThickness), Right = bounds.Right, Bottom = bounds.Bottom }, GenesisGuiNextDesign.Input);
+                FillSolid(dc, new Win32Rect { Left = 0, Top = 0, Right = edgeThickness, Bottom = bounds.Bottom }, GenesisGuiNextDesign.Input);
+                var arrow = new Win32Rect
+                {
+                    Left = Math.Max(1, bounds.Right - Scale(23, Dpi)),
+                    Top = borderWidth,
+                    Right = Math.Max(1, bounds.Right - borderWidth),
+                    Bottom = Math.Max(1, bounds.Bottom - borderWidth),
+                };
+                FillSolid(dc, arrow, GenesisGuiNextDesign.Input);
+                var x = (arrow.Left + arrow.Right) / 2;
+                var y = (arrow.Top + arrow.Bottom) / 2;
+                using (var arrowPen = new GenesisVisualPen(dc, borderWidth, enabled ? GenesisGuiNextDesign.SecondaryText : GenesisGuiNextDesign.DisabledText))
+                {
+                    _ = MoveToEx(dc, x - Scale(4, Dpi), y - Scale(2, Dpi), 0);
+                    _ = LineTo(dc, x, y + Scale(2, Dpi));
+                    _ = LineTo(dc, x + Scale(4, Dpi), y - Scale(2, Dpi));
+                }
+                using var borderPen = new GenesisVisualPen(dc, borderWidth, borderColor);
+                _ = GdiRectangle(dc, 0, 0, bounds.Right, bounds.Bottom);
+            }
+            finally
+            {
+                _ = ReleaseDC(control, dc);
+            }
         }
         internal void Paint()
         {
@@ -559,16 +645,63 @@ internal sealed class GenesisGuiNextPublishingSettingsWindow : IGenesisPublishin
             _ = SetBkColor(dc, edit ? EditBackground : Background);
             return edit ? _editBrush : _brush;
         }
-        internal static void DrawButton(nint parameter, uint dpi)
+        private static void FillSolid(nint dc, Win32Rect rect, int color)
         {
+            var brush = CreateSolidBrush((uint)color);
+            if (brush == 0) return;
+            try { _ = FillRect(dc, ref rect, brush); }
+            finally { _ = DeleteObject(brush); }
+        }
+        internal static bool DrawItem(nint parameter, uint dpi)
+        {
+            if (parameter == 0) return false;
             var item = Marshal.PtrToStructure<Win32DrawItem>(parameter);
-            if (item.ControlId is not (SaveId or CancelId)) return;
+            if (item.ControlId is SaveId or CancelId)
+            {
+                DrawButton(item, dpi);
+                return true;
+            }
+            if (item.ControlType == 3 && IsComboBoxId((int)item.ControlId))
+            {
+                DrawComboBoxItem(item, dpi);
+                return true;
+            }
+            return false;
+        }
+        private static void DrawComboBoxItem(Win32DrawItem draw, uint dpi)
+        {
+            var disabled = (draw.ItemState & 4) != 0; // ODS_DISABLED
+            var selected = (draw.ItemState & 1) != 0 && !disabled; // ODS_SELECTED
+            var focused = (draw.ItemState & 0x10) != 0 && !disabled; // ODS_FOCUS
+            FillSolid(draw.DeviceContext, draw.ItemRectangle, selected ? GenesisGuiNextDesign.Selected : GenesisGuiNextDesign.Input);
+            if (draw.ItemId == uint.MaxValue) return;
+            var length = SendMessageW(draw.ControlWindow, 0x0149, draw.ItemId, 0).ToInt32(); // CB_GETLBTEXTLEN
+            if (length is < 0 or > 4096) return;
+            var text = new char[length + 1];
+            _ = SendMessageW(draw.ControlWindow, 0x0148, draw.ItemId, text); // CB_GETLBTEXT
+            var font = SendMessageW(draw.ControlWindow, 0x0031, 0, 0);
+            var previousFont = font != 0 ? SelectObject(draw.DeviceContext, font) : 0;
+            try
+            {
+                _ = SetBkMode(draw.DeviceContext, 1);
+                _ = SetTextColor(draw.DeviceContext, disabled ? GenesisGuiNextDesign.DisabledText : GenesisGuiNextDesign.Text);
+                var bounds = draw.ItemRectangle;
+                bounds.Left += Scale(6, dpi);
+                bounds.Right -= Scale(4, dpi);
+                _ = DrawTextW(draw.DeviceContext, new string(text, 0, length), -1, ref bounds, 0x0020 | 0x0004 | 0x0800 | 0x8000);
+                if (focused) _ = DrawFocusRect(draw.DeviceContext, ref bounds);
+            }
+            finally
+            {
+                if (previousFont != 0 && previousFont != -1) _ = SelectObject(draw.DeviceContext, previousFont);
+            }
+        }
+        private static void DrawButton(Win32DrawItem item, uint dpi)
+        {
             var disabled = (item.ItemState & 4) != 0;
             var isSave = item.ControlId == SaveId;
             var colors = GenesisGuiNextDesign.TopButtonColors(isSave, disabled, hot: false, pressed: (item.ItemState & 1) != 0, focused: (item.ItemState & 0x10) != 0);
-            var brush = CreateSolidBrush((uint)colors.Background);
-            try { _ = FillRect(item.DeviceContext, ref item.ItemRectangle, brush); }
-            finally { if (brush != 0) _ = DeleteObject(brush); }
+            FillSolid(item.DeviceContext, item.ItemRectangle, colors.Background);
             using var borderPen = new GenesisVisualPen(item.DeviceContext, Scale(1, dpi), colors.Border);
             var borderBox = item.ItemRectangle;
             _ = GdiRectangle(item.DeviceContext, borderBox.Left, borderBox.Top, borderBox.Right, borderBox.Bottom);
