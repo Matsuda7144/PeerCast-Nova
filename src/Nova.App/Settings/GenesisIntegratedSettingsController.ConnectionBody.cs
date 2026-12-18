@@ -160,9 +160,9 @@ internal sealed partial class GenesisIntegratedSettingsController
                 var inputWidth = Math.Min(300, Math.Max(120, width - 190));
                 for (var i = 0; i < 6; i++)
                 {
-                    Add(_connectionLabels[i], 2, top + 3, 180, 22);
-                    Add(_connectionInputs[i], 188, top, inputWidth, 26);
-                    top += 34;
+                    Add(_connectionLabels[i], 2, top + 2, 180, 20);
+                    Add(_connectionInputs[i], 188, top, inputWidth, GenesisGuiNextSettingsLayout.InputHeight);
+                    top += 32;
                 }
 
                 Add(_connectionWan, 188, top, Math.Max(140, width - 190), 26);

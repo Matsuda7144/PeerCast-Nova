@@ -288,4 +288,61 @@ public sealed class GenesisGuiNextSettingsLayoutTests
             Assert.True(layout.Card.Top < layout.CardTitle.Top && layout.AppearanceStatus.Bottom < layout.Card.Bottom);
         }
     }
+
+    [Theory]
+    [InlineData(96u)]
+    [InlineData(120u)]
+    [InlineData(144u)]
+    [InlineData(192u)]
+    public void AllSettingsInputBoxesShareUnifiedHeightWithoutOverflow(uint dpi)
+    {
+        const int expectedHeight = GenesisGuiNextSettingsLayout.InputHeight;
+        Assert.Equal(24, expectedHeight);
+
+        foreach (var size in new[] { (GenesisMainWindowLayout.MinimumClientWidth, GenesisMainWindowLayout.MinimumClientHeight), (1120, 620), (1920, 1080) })
+        {
+            Assert.True(GenesisMainWindowLayout.TryResolve(
+                GenesisMainWindowLayout.Scale(size.Item1, dpi),
+                GenesisMainWindowLayout.Scale(size.Item2, dpi),
+                dpi,
+                out _,
+                out _,
+                out var list,
+                out var details));
+            var layout = new GenesisGuiNextSettingsLayout(list.Width, details.Bottom - list.Top);
+            var network = new GenesisGuiNextNetworkSettingsLayout(layout.Width);
+
+            var playbackPath = layout.PathInput(playback: true);
+            var playbackArgs = layout.ExternalPlayerArgsInput;
+            var recordingPath = layout.PathInput(playback: false);
+            var retentionInput = GenesisGuiNextSettingsLayout.TimeshiftRetentionInput;
+            var maxGbInput = GenesisGuiNextSettingsLayout.TimeshiftMaxGbInput;
+            var soundPath = layout.NotificationSoundPath;
+
+            Assert.Equal(expectedHeight, playbackPath.Height);
+            Assert.Equal(expectedHeight, playbackArgs.Height);
+            Assert.Equal(expectedHeight, recordingPath.Height);
+            Assert.Equal(expectedHeight, retentionInput.Height);
+            Assert.Equal(expectedHeight, maxGbInput.Height);
+            Assert.Equal(expectedHeight, soundPath.Height);
+            for (var i = 0; i < 5; i++)
+            {
+                Assert.Equal(expectedHeight, network.YpInput(i).Height);
+            }
+
+            // パス入力欄の右端と「参照…」ボタンの高さを揃える。
+            Assert.Equal(playbackPath.Right, recordingPath.Right);
+            Assert.Equal(playbackPath.Right, soundPath.Right);
+            Assert.Equal(playbackPath.Height, layout.Browse(true).Height);
+            Assert.Equal(recordingPath.Height, layout.Browse(false).Height);
+            Assert.Equal(soundPath.Height, layout.NotificationSoundBrowse.Height);
+            Assert.True(soundPath.Right < layout.NotificationSoundBrowse.Left);
+
+            // 録画タブは ±1px の枠線ペイント込みでも重なり・はみ出しがないこと。
+            Assert.True(recordingPath.Bottom + 1 < retentionInput.Top - 1);
+            Assert.True(retentionInput.Bottom + 1 < GenesisGuiNextSettingsLayout.AutoRemuxToMp4Check.Top);
+            Assert.True(maxGbInput.Bottom + 1 < GenesisGuiNextSettingsLayout.AutoRemuxToMp4Check.Top);
+            Assert.True(layout.PathStatus(playback: false).Bottom < layout.Card.Bottom);
+        }
+    }
 }

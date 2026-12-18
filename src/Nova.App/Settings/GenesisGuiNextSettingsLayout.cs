@@ -2,6 +2,7 @@ namespace PeerCast.Nova.App;
 
 internal readonly record struct GenesisGuiNextSettingsLayout(int Width, int Height)
 {
+    internal const int InputHeight = 24;
     private static GenesisGuiNextAppShellPlacement.WindowRectangle Box(int x, int y, int w, int h) => new(x, y, x + w, y + h);
     internal GenesisGuiNextAppShellPlacement.WindowRectangle Title => Box(16, 12, Width - 32, 28);
     internal static GenesisGuiNextAppShellPlacement.WindowRectangle PlaybackTab => Box(16, 54, 72, 30);
@@ -31,32 +32,32 @@ internal readonly record struct GenesisGuiNextSettingsLayout(int Width, int Heig
     internal static GenesisGuiNextAppShellPlacement.WindowRectangle ExternalPlayerChoice => Box(232, 150, 192, 30);
     internal GenesisGuiNextAppShellPlacement.WindowRectangle LowLatencyPlayback => Box(448, 152, Width - 480, 26);
     internal static GenesisGuiNextAppShellPlacement.WindowRectangle ExternalPlayerArgsLabel => Box(436, 154, 60, 22);
-    internal GenesisGuiNextAppShellPlacement.WindowRectangle ExternalPlayerArgsInput => Box(500, 151, Width - 532, 28);
-    internal GenesisGuiNextAppShellPlacement.WindowRectangle PathNotice(bool playback) => Box(32, playback ? 182 : 142, Width - 64, playback ? 40 : 42);
-    internal GenesisGuiNextAppShellPlacement.WindowRectangle PathRuntime(bool playback) => Box(32, playback ? 224 : 185, Width - 64, playback ? 20 : 18);
-    internal GenesisGuiNextAppShellPlacement.WindowRectangle PathSaved(bool playback) => Box(32, playback ? 246 : 205, Width - 64, 18);
-    internal GenesisGuiNextAppShellPlacement.WindowRectangle PathInput(bool playback) => Box(32, playback ? 265 : 225, Width - 172, playback ? 28 : 24);
+    internal GenesisGuiNextAppShellPlacement.WindowRectangle ExternalPlayerArgsInput => Box(500, 153, Width - 532, InputHeight);
+    internal GenesisGuiNextAppShellPlacement.WindowRectangle PathNotice(bool playback) => Box(32, playback ? 182 : 142, Width - 64, 40);
+    internal GenesisGuiNextAppShellPlacement.WindowRectangle PathRuntime(bool playback) => Box(32, playback ? 224 : 184, Width - 64, playback ? 20 : 18);
+    internal GenesisGuiNextAppShellPlacement.WindowRectangle PathSaved(bool playback) => Box(32, playback ? 246 : 203, Width - 64, 18);
+    internal GenesisGuiNextAppShellPlacement.WindowRectangle PathInput(bool playback) => Box(32, playback ? 266 : 223, Width - 172, InputHeight);
     internal GenesisGuiNextAppShellPlacement.WindowRectangle Browse(bool playback)
     {
         var input = PathInput(playback);
         return Box(Width - 128, input.Top, 96, input.Height);
     }
-    internal static GenesisGuiNextAppShellPlacement.WindowRectangle TimeshiftRetentionLabel => Box(32, 255, 160, 20);
-    internal static GenesisGuiNextAppShellPlacement.WindowRectangle TimeshiftRetentionInput => Box(196, 253, 56, 22);
-    internal static GenesisGuiNextAppShellPlacement.WindowRectangle TimeshiftMaxGbLabel => Box(264, 255, 152, 20);
-    internal static GenesisGuiNextAppShellPlacement.WindowRectangle TimeshiftMaxGbInput => Box(420, 253, 56, 22);
-    internal GenesisGuiNextAppShellPlacement.WindowRectangle TimeshiftSummaryLabel => Box(488, 255, Math.Max(40, Width - 520), 20);
+    internal static GenesisGuiNextAppShellPlacement.WindowRectangle TimeshiftRetentionLabel => Box(32, 253, 160, 20);
+    internal static GenesisGuiNextAppShellPlacement.WindowRectangle TimeshiftRetentionInput => Box(196, 251, 56, InputHeight);
+    internal static GenesisGuiNextAppShellPlacement.WindowRectangle TimeshiftMaxGbLabel => Box(264, 253, 152, 20);
+    internal static GenesisGuiNextAppShellPlacement.WindowRectangle TimeshiftMaxGbInput => Box(420, 251, 56, InputHeight);
+    internal GenesisGuiNextAppShellPlacement.WindowRectangle TimeshiftSummaryLabel => Box(488, 253, Math.Max(40, Width - 520), 20);
     internal static GenesisGuiNextAppShellPlacement.WindowRectangle AutoRemuxToMp4Check => Box(32, 279, 364, 20);
     internal GenesisGuiNextAppShellPlacement.WindowRectangle DeleteFlvAfterAutoRemuxCheck => Box(408, 279, Math.Max(40, Width - 440), 20);
-    internal GenesisGuiNextAppShellPlacement.WindowRectangle PathStatus(bool playback) => Box(32, playback ? 296 : 301, Width - 64, playback ? 22 : 18);
+    internal GenesisGuiNextAppShellPlacement.WindowRectangle PathStatus(bool playback) => Box(32, playback ? 294 : 301, Width - 64, playback ? 22 : 18);
     internal GenesisGuiNextAppShellPlacement.WindowRectangle Reset => Box(Width - 440, Height - 44, 188, 30);
     internal GenesisGuiNextAppShellPlacement.WindowRectangle SetupLibMpv => Box(Width - 452, Height - 44, 200, 30);
     internal GenesisGuiNextAppShellPlacement.WindowRectangle SoundTest => Box(Width - 176, Height - 44, 160, 30);
     internal GenesisGuiNextAppShellPlacement.WindowRectangle NotificationSoundReset => Box(Width - 320, Height - 44, 136, 30);
     internal GenesisGuiNextAppShellPlacement.WindowRectangle NotificationCheck(int index) => Box(32, 192 + index * 24, Width - 64, 22);
     internal static GenesisGuiNextAppShellPlacement.WindowRectangle NotificationSoundLabel => Box(32, 268, 104, 22);
-    internal GenesisGuiNextAppShellPlacement.WindowRectangle NotificationSoundPath => Box(140, 266, Width - 276, 26);
-    internal GenesisGuiNextAppShellPlacement.WindowRectangle NotificationSoundBrowse => Box(Width - 128, 266, 96, 26);
+    internal GenesisGuiNextAppShellPlacement.WindowRectangle NotificationSoundPath => Box(140, 267, Width - 280, InputHeight);
+    internal GenesisGuiNextAppShellPlacement.WindowRectangle NotificationSoundBrowse => Box(Width - 128, 267, 96, InputHeight);
     internal GenesisGuiNextAppShellPlacement.WindowRectangle NotificationStatus => Box(32, 296, Width - 64, 20);
     internal GenesisGuiNextAppShellPlacement.WindowRectangle BackupNotice => Box(32, 144, Width - 64, 66);
     internal GenesisGuiNextAppShellPlacement.WindowRectangle BackupSummary => Box(32, 214, Width - 64, 44);
