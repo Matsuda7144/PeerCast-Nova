@@ -14,7 +14,7 @@ internal readonly record struct GenesisGuiNextNetworkSettingsLayout(int Width)
     internal static GenesisGuiNextAppShellPlacement.WindowRectangle Enabled(GenesisGuiNextSettingsLayout layout) =>
         Box(32, YpList(layout).Bottom + 8, 224, 26);
     internal static GenesisGuiNextAppShellPlacement.WindowRectangle YpLabel(int index) => Box(272, 174 + index * 28, 100, 24);
-    internal GenesisGuiNextAppShellPlacement.WindowRectangle YpInput(int index) => Box(376, 174 + index * 28, Width - 408, 24);
+    internal GenesisGuiNextAppShellPlacement.WindowRectangle YpInput(int index) => Box(376, 174 + index * 28, Width - 408, GenesisGuiNextSettingsLayout.InputHeight);
     internal static GenesisGuiNextAppShellPlacement.WindowRectangle New(int height) => Box(132, height - 44, 72, 30);
     internal static GenesisGuiNextAppShellPlacement.WindowRectangle Remove(int height) => Box(212, height - 44, 80, 30);
     internal static GenesisGuiNextAppShellPlacement.WindowRectangle Toggle(int height) => Box(300, height - 44, 108, 30);
