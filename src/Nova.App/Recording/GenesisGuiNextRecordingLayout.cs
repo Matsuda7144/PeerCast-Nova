@@ -6,7 +6,7 @@ internal readonly record struct GenesisGuiNextRecordingLayout(
     GenesisGuiNextRecordingPageMode Mode,
     int Height = GenesisGuiNextAppShellPlacement.DetailsHeight)
 {
-    internal static bool Applies(GenesisGuiNextTab tab) => tab == GenesisGuiNextTab.Recording;
+    internal static bool Applies(GenesisGuiNextTab tab) => tab is GenesisGuiNextTab.Recording or GenesisGuiNextTab.Filters;
     private static GenesisGuiNextAppShellPlacement.WindowRectangle Box(int x, int y, int width, int height) => new(x, y, x + width, y + height);
     private int ContentWidth => Math.Max(1, Width - 32);
     private int EffectiveHeight => Math.Max(GenesisGuiNextAppShellPlacement.MinimumDetailsHeight, Height);
@@ -29,6 +29,8 @@ internal readonly record struct GenesisGuiNextRecordingLayout(
         Box(slot < 4 ? 16 + slot * 92 : 392 + (slot - 4) * 76, 12, slot < 4 ? 86 : 70, 28);
     internal GenesisGuiNextAppShellPlacement.WindowRectangle ToolbarButton(int slot) =>
         Box(slot < 4 ? 16 + slot * 92 : 392 + (slot - 4) * 76, ToolbarTop, slot < 4 ? 86 : 70, ToolbarHeight);
+    internal GenesisGuiNextAppShellPlacement.WindowRectangle FilterToolbarButton(int slot) =>
+        Box(16 + slot * 76, ToolbarTop, 70, ToolbarHeight);
 
     internal GenesisGuiNextAppShellPlacement.WindowRectangle Title =>
         DeficitHeight == 0

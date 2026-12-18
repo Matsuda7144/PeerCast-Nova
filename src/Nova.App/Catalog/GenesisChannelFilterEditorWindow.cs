@@ -13,6 +13,13 @@ internal static class GenesisChannelFilterEditorWindow
 {
     internal const string Title = "チャンネルフィルタ";
     private const int TabCount = 5;
+    private const uint PaintMessage = 0x000F, EraseBkgndMessage = 0x0014, NcDestroyMessage = 0x0082;
+    private const uint SetFocusMessage = 0x0007, KillFocusMessage = 0x0008, EnableMessage = 0x000A;
+    private const uint DrawItemMessage = 0x002B, CommandMessage = 0x0111, CloseMessage = 0x0010;
+    private const uint CtlColorEdit = 0x0133, CtlColorBtn = 0x0135, CtlColorStatic = 0x0138;
+    private const uint MouseMoveMessage = 0x0200, MouseLeaveMessage = 0x02A3;
+    private const nuint ControlSubclassId = 0x43464554;
+
     private static readonly string[] TabLabels = ["基本検索", "AND検索", "NOT検索", "数値・状態", "詳細設定"];
     private static readonly (GenesisChannelFilterFields Flag, string Label, int Col, int Row)[] FieldLayout =
     [
@@ -35,6 +42,113 @@ internal static class GenesisChannelFilterEditorWindow
 
     private static readonly ConcurrentDictionary<nint, State> States = new();
     private static readonly Win32WindowProcedure Procedure = WindowProc;
+    private static readonly Win32SubclassProcedure ControlProcedure = ControlProc;
+
+    internal sealed class ModalWindowHandle : IDisposable
+    {
+        private readonly nint _window;
+        private readonly string _className;
+        private readonly nint _instance;
+        private readonly State _state;
+        private int _disposed;
+
+        internal ModalWindowHandle(nint window, string className, nint instance, State state)
+        {
+            _window = window;
+            _className = className;
+            _instance = instance;
+            _state = state;
+        }
+
+        internal nint Window => _window;
+        internal State EditorState => _state;
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _disposed, 1) != 0)
+            {
+                return;
+            }
+
+            if (_window != 0)
+            {
+                _ = States.TryRemove(_window, out _);
+                if (IsWindow(_window))
+                {
+                    _ = DestroyWindow(_window);
+                }
+            }
+
+            _state.DisposeResources();
+            _ = UnregisterClassW(_className, _instance);
+        }
+    }
+
+    internal static ModalWindowHandle? TryCreateForTest(
+        nint owner,
+        GenesisChannelFilterRule initialRule,
+        Func<GenesisChannelFilterRule, (bool Saved, string? ErrorMessage)> onSave) =>
+        CreateSession(owner, initialRule, onSave);
+
+    private static ModalWindowHandle? CreateSession(
+        nint owner,
+        GenesisChannelFilterRule initialRule,
+        Func<GenesisChannelFilterRule, (bool Saved, string? ErrorMessage)> onSave)
+    {
+        ArgumentNullException.ThrowIfNull(initialRule);
+        ArgumentNullException.ThrowIfNull(onSave);
+        if (!OperatingSystem.IsWindows() || owner == 0 || !IsWindow(owner))
+        {
+            return null;
+        }
+
+        var instance = GetModuleHandleW(null);
+        var className = $"PeerCastNovaChannelFilterEditor-{Guid.NewGuid():N}";
+        var windowClass = new Win32WindowClassEx
+        {
+            Size = (uint)Marshal.SizeOf<Win32WindowClassEx>(),
+            WindowProcedure = Marshal.GetFunctionPointerForDelegate(Procedure),
+            Instance = instance,
+            Cursor = LoadCursorW(0, (nint)32512),
+            BackgroundBrush = 0,
+            ClassName = className,
+        };
+        if (RegisterClassExW(ref windowClass) == 0)
+        {
+            return null;
+        }
+
+        var dpi = GenesisMainWindowResizeGuard.GetDpi(owner);
+        var window = CreateWindowExW(
+            0,
+            className,
+            Title,
+            0x00C00000 | 0x00080000 | 0x02000000,
+            unchecked((int)0x80000000),
+            unchecked((int)0x80000000),
+            GenesisMainWindowLayout.Scale(660, dpi),
+            GenesisMainWindowLayout.Scale(520, dpi),
+            owner,
+            0,
+            instance,
+            0);
+        if (window == 0)
+        {
+            _ = UnregisterClassW(className, instance);
+            return null;
+        }
+
+        var state = new State(window, instance, initialRule, onSave, dpi);
+        States[window] = state;
+        var handle = new ModalWindowHandle(window, className, instance, state);
+        if (!state.CreateControls())
+        {
+            handle.Dispose();
+            return null;
+        }
+
+        return handle;
+    }
 
     public static bool ShowModal(
         nint owner,
@@ -48,52 +162,18 @@ internal static class GenesisChannelFilterEditorWindow
             return false;
         }
 
-        var instance = GetModuleHandleW(null);
-        var className = $"PeerCastNovaChannelFilterEditor-{Guid.NewGuid():N}";
-        var windowClass = new Win32WindowClassEx
-        {
-            Size = (uint)Marshal.SizeOf<Win32WindowClassEx>(),
-            WindowProcedure = Marshal.GetFunctionPointerForDelegate(Procedure),
-            Instance = instance,
-            Cursor = LoadCursorW(0, (nint)32512),
-            BackgroundBrush = (nint)6,
-            ClassName = className,
-        };
-        if (RegisterClassExW(ref windowClass) == 0)
-        {
-            return false;
-        }
-
-        nint window = 0;
         var wasEnabled = IsWindowEnabled(owner);
-        var dpi = GenesisMainWindowResizeGuard.GetDpi(owner);
+        ModalWindowHandle? handle = null;
         try
         {
-            window = CreateWindowExW(
-                0,
-                className,
-                Title,
-                0x00C00000 | 0x00080000 | 0x02000000,
-                unchecked((int)0x80000000),
-                unchecked((int)0x80000000),
-                GenesisMainWindowLayout.Scale(660, dpi),
-                GenesisMainWindowLayout.Scale(520, dpi),
-                owner,
-                0,
-                instance,
-                0);
-            if (window == 0)
+            handle = CreateSession(owner, initialRule, onSave);
+            if (handle is null)
             {
                 return false;
             }
 
-            var state = new State(window, instance, initialRule, onSave, dpi);
-            States[window] = state;
-            if (!state.CreateControls())
-            {
-                return false;
-            }
-
+            var window = handle.Window;
+            var state = handle.EditorState;
             _ = EnableWindow(owner, false);
             _ = ShowWindow(window, 1);
             _ = SetForegroundWindow(window);
@@ -121,16 +201,7 @@ internal static class GenesisChannelFilterEditorWindow
         }
         finally
         {
-            if (window != 0)
-            {
-                _ = States.TryRemove(window, out _);
-                if (IsWindow(window))
-                {
-                    _ = DestroyWindow(window);
-                }
-            }
-
-            _ = UnregisterClassW(className, instance);
+            handle?.Dispose();
             if (wasEnabled && IsWindow(owner))
             {
                 _ = EnableWindow(owner, true);
@@ -143,32 +214,87 @@ internal static class GenesisChannelFilterEditorWindow
     {
         if (States.TryGetValue(window, out var state))
         {
-            if (message == 0x0082)
+            switch (message)
             {
-                state.Close();
-            }
-            else if (message == 0x0010)
-            {
-                state.Close();
-                return 0;
-            }
-            else if (message == 0x0111 && ((wParam >> 16) & 0xffff) == 0)
-            {
-                state.Command((int)(wParam & 0xffff));
-                return 0;
+                case NcDestroyMessage:
+                    state.Close();
+                    break;
+                case CloseMessage:
+                    state.Close();
+                    return 0;
+                case EraseBkgndMessage:
+                    return 1;
+                case PaintMessage:
+                    state.Paint();
+                    return 0;
+                case CtlColorEdit:
+                    return state.ColorEdit((nint)wParam, lParam);
+                case CtlColorBtn:
+                case CtlColorStatic:
+                    return state.ColorStatic((nint)wParam, lParam);
+                case DrawItemMessage:
+                    return state.DrawItem(lParam) ? 1 : 0;
+                case GenesisGuiNextModalTheme.DefaultDefIdMessage:
+                    return GenesisGuiNextModalTheme.DefaultDefIdResult(1);
+                case CommandMessage when ((wParam >> 16) & 0xffff) == 0:
+                    state.Command((int)(wParam & 0xffff));
+                    return 0;
             }
         }
 
         return DefWindowProcW(window, message, wParam, lParam);
     }
 
-    private sealed class State(
+    private static nint ControlProc(nint control, uint message, nuint wParam, nint lParam, nuint id, nuint data)
+    {
+        if (message == NcDestroyMessage)
+        {
+            _ = RemoveWindowSubclass(control, ControlProcedure, id);
+        }
+
+        if (!States.TryGetValue(unchecked((nint)data), out var state) || !state.Open)
+        {
+            return DefSubclassProc(control, message, wParam, lParam);
+        }
+
+        if (state.IsOwnerDrawButton(control))
+        {
+            if (message == EraseBkgndMessage)
+            {
+                return 1;
+            }
+
+            if (message == MouseMoveMessage)
+            {
+                state.SetHover(control);
+            }
+            else if (message == MouseLeaveMessage)
+            {
+                state.ClearHover(control);
+            }
+
+            return DefSubclassProc(control, message, wParam, lParam);
+        }
+
+        if (state.IsEdit(control) && message is SetFocusMessage or KillFocusMessage or EnableMessage)
+        {
+            var result = DefSubclassProc(control, message, wParam, lParam);
+            _ = InvalidateRect(unchecked((nint)data), 0, false);
+            return result;
+        }
+
+        return DefSubclassProc(control, message, wParam, lParam);
+    }
+
+    internal sealed class State(
         nint window,
         nint instance,
         GenesisChannelFilterRule initialRule,
         Func<GenesisChannelFilterRule, (bool Saved, string? ErrorMessage)> onSave,
         uint dpi)
     {
+        private const int OkButtonId = 1;
+        private const int CancelButtonId = 2;
         private const int NameId = 10;
         private const int EnabledId = 11;
         private const int FavoriteId = 12;
@@ -195,22 +321,34 @@ internal static class GenesisChannelFilterEditorWindow
         private const int StatusId = 400;
 
         private readonly Dictionary<int, nint> _controls = [];
+        private readonly List<nint> _editControls = [];
+        private readonly HashSet<nint> _ownerDrawButtons = [];
         private readonly List<nint>[] _tabPanels = Enumerable.Range(0, TabCount).Select(_ => new List<nint>()).ToArray();
         private readonly int[] _customColors = new int[16];
+        private readonly GenesisGuiNextWindowChrome? _chrome = GenesisGuiNextWindowChrome.TryCreate(window);
+        private nint _panelBrush = CreateSolidBrush((uint)GenesisGuiNextDesign.Panel);
+        private nint _inputBrush = CreateSolidBrush((uint)GenesisGuiNextDesign.Input);
+        private nint _hoverControl;
         private int _activeTab;
         private int _closed;
+        private int _resourcesDisposed;
 
         public bool Open => Volatile.Read(ref _closed) == 0;
         public bool Saved { get; private set; }
         public nint NameControl => _controls[NameId];
+        internal bool IsEdit(nint control) => _editControls.Contains(control);
+        internal bool IsOwnerDrawButton(nint control) => _ownerDrawButtons.Contains(control);
 
         private nint Add(int id, string type, string text, int x, int y, int width, int height, uint extra = 0, int? tabIndex = null)
         {
+            var isCheckBox = type == "BUTTON" && (extra & 0xFu) == 0x3u;
+            var isOwnerDrawButton = type == "BUTTON" && !isCheckBox;
+            var effectiveExtra = isOwnerDrawButton ? GenesisGuiNextModalTheme.OwnerDrawButtonStyle : extra;
             var control = CreateWindowExW(
-                type == "EDIT" ? 0x200u : 0,
+                0,
                 type,
                 text,
-                0x40000000 | 0x10000000 | (id == 0 ? 0u : 0x10000u) | extra,
+                0x40000000u | 0x10000000u | 0x04000000u | (id == 0 ? 0u : 0x10000u) | effectiveExtra,
                 GenesisMainWindowLayout.Scale(x, dpi),
                 GenesisMainWindowLayout.Scale(y, dpi),
                 GenesisMainWindowLayout.Scale(width, dpi),
@@ -229,9 +367,25 @@ internal static class GenesisChannelFilterEditorWindow
                 _tabPanels[tab].Add(control);
             }
 
-            if (control != 0)
+            if (control == 0)
             {
-                _ = GenesisWindowUiFont.Apply(control);
+                return 0;
+            }
+
+            _ = GenesisWindowUiFont.Apply(control);
+            if (type == "EDIT")
+            {
+                _editControls.Add(control);
+                _ = SetWindowSubclass(control, ControlProcedure, ControlSubclassId, unchecked((nuint)window));
+            }
+            else if (isCheckBox)
+            {
+                GenesisGuiNextModalTheme.ConfigureCheckBox(control);
+            }
+            else if (isOwnerDrawButton)
+            {
+                _ownerDrawButtons.Add(control);
+                _ = SetWindowSubclass(control, ControlProcedure, ControlSubclassId, unchecked((nuint)window));
             }
 
             return control;
@@ -239,8 +393,9 @@ internal static class GenesisChannelFilterEditorWindow
 
         public bool CreateControls()
         {
-            _ = Add(0, "STATIC", "フィルタ名", 16, 18, 90, 22);
-            _ = Add(NameId, "EDIT", initialRule.Name, 112, 14, 512, 26, 0x80);
+            const int inputH = GenesisGuiNextSettingsLayout.InputHeight;
+            _ = Add(0, "STATIC", "フィルタ名", 16, 17, 90, 22);
+            _ = Add(NameId, "EDIT", initialRule.Name, 112, 14, 512, inputH, 0x80);
             AddCheck(EnabledId, "有効", initialRule.IsEnabled, 16, 48, 80);
             AddCheck(FavoriteId, "お気に入りリストに追加", initialRule.AddToFavorites, 112, 48, 185);
             AddCheck(IgnoreId, "NG（無視）", initialRule.Ignore, 310, 48, 120);
@@ -257,10 +412,10 @@ internal static class GenesisChannelFilterEditorWindow
             CreateDetailsTab();
 
             _ = Add(StatusId, "STATIC", string.Empty, 16, 396, 608, 30);
-            _ = Add(1, "BUTTON", "OK", 424, 434, 96, 30, 0x1);
-            _ = Add(2, "BUTTON", "キャンセル", 528, 434, 96, 30);
+            _ = Add(OkButtonId, "BUTTON", "OK", 424, 434, 96, 30);
+            _ = Add(CancelButtonId, "BUTTON", "キャンセル", 528, 434, 96, 30);
 
-            if (!_controls.Values.All(c => c != 0))
+            if (_panelBrush == 0 || _inputBrush == 0 || !_controls.Values.All(c => c != 0))
             {
                 return false;
             }
@@ -278,9 +433,10 @@ internal static class GenesisChannelFilterEditorWindow
 
         private void CreateSearchTab(int tabIndex, GenesisChannelFilterTextCondition condition)
         {
+            const int inputH = GenesisGuiNextSettingsLayout.InputHeight;
             var baseId = SearchBaseId + (tabIndex * 30);
-            _ = Add(0, "STATIC", "検索文字列", 16, 130, 90, 22, tabIndex: tabIndex);
-            _ = Add(baseId, "EDIT", condition.Pattern, 112, 126, 512, 26, 0x80, tabIndex);
+            _ = Add(0, "STATIC", "検索文字列", 16, 129, 90, 22, tabIndex: tabIndex);
+            _ = Add(baseId, "EDIT", condition.Pattern, 112, 126, 512, inputH, 0x80, tabIndex);
             AddCheck(baseId + 1, "正規表現を使う", condition.UseRegex, 112, 160, 160, tabIndex);
             AddCheck(baseId + 2, "大文字小文字を区別しない", condition.IgnoreCase, 286, 160, 210, tabIndex);
 
@@ -303,27 +459,151 @@ internal static class GenesisChannelFilterEditorWindow
 
         private void AddRangeRow(int minId, int maxId, string label, GenesisChannelFilterNumericRange? range, int y)
         {
-            _ = Add(0, "STATIC", label, 16, y + 4, 140, 22, tabIndex: 3);
-            _ = Add(minId, "EDIT", range?.Min?.ToString(CultureInfo.InvariantCulture) ?? string.Empty, 160, y, 100, 26, 0x80, tabIndex: 3);
-            _ = Add(0, "STATIC", "〜", 268, y + 4, 24, 22, tabIndex: 3);
-            _ = Add(maxId, "EDIT", range?.Max?.ToString(CultureInfo.InvariantCulture) ?? string.Empty, 296, y, 100, 26, 0x80, tabIndex: 3);
+            const int inputH = GenesisGuiNextSettingsLayout.InputHeight;
+            _ = Add(0, "STATIC", label, 16, y + 3, 140, 22, tabIndex: 3);
+            _ = Add(minId, "EDIT", range?.Min?.ToString(CultureInfo.InvariantCulture) ?? string.Empty, 160, y, 100, inputH, 0x80, tabIndex: 3);
+            _ = Add(0, "STATIC", "〜", 268, y + 3, 24, 22, tabIndex: 3);
+            _ = Add(maxId, "EDIT", range?.Max?.ToString(CultureInfo.InvariantCulture) ?? string.Empty, 296, y, 100, inputH, 0x80, tabIndex: 3);
         }
 
         private void CreateDetailsTab()
         {
-            AddCheck(TextColorCheckId, "文字色を指定", initialRule.TextColorHex is not null, 16, 132, 130, tabIndex: 4);
-            _ = Add(TextColorEditId, "EDIT", initialRule.TextColorHex ?? "#FFFFFF", 156, 130, 110, 26, 0x80, tabIndex: 4);
-            _ = Add(TextColorPickId, "BUTTON", "選択…", 276, 130, 76, 26, tabIndex: 4);
+            const int inputH = GenesisGuiNextSettingsLayout.InputHeight;
+            AddCheck(TextColorCheckId, "文字色を指定", initialRule.TextColorHex is not null, 16, 130, 130, tabIndex: 4);
+            _ = Add(TextColorEditId, "EDIT", initialRule.TextColorHex ?? "#FFFFFF", 156, 130, 110, inputH, 0x80, tabIndex: 4);
+            _ = Add(TextColorPickId, "BUTTON", "選択…", 276, 130, 76, inputH, tabIndex: 4);
 
-            AddCheck(BgColorCheckId, "背景色を指定", initialRule.BackgroundColorHex is not null, 16, 170, 130, tabIndex: 4);
-            _ = Add(BgColorEditId, "EDIT", initialRule.BackgroundColorHex ?? "#1E293B", 156, 168, 110, 26, 0x80, tabIndex: 4);
-            _ = Add(BgColorPickId, "BUTTON", "選択…", 276, 168, 76, 26, tabIndex: 4);
+            AddCheck(BgColorCheckId, "背景色を指定", initialRule.BackgroundColorHex is not null, 16, 168, 130, tabIndex: 4);
+            _ = Add(BgColorEditId, "EDIT", initialRule.BackgroundColorHex ?? "#1E293B", 156, 168, 110, inputH, 0x80, tabIndex: 4);
+            _ = Add(BgColorPickId, "BUTTON", "選択…", 276, 168, 76, inputH, tabIndex: 4);
 
             AddCheck(FilterSortId, "フィルタソートのソート対象にする", initialRule.IncludeInFilterSort, 16, 214, 300, tabIndex: 4);
             AddCheck(SuppressNotifyId, "通知を抑止する", initialRule.SuppressNotification, 16, 248, 220, tabIndex: 4);
         }
 
-        private void SelectTab(int tabIndex)
+        internal void Paint()
+        {
+            var dc = BeginPaint(window, out var paint);
+            try
+            {
+                if (dc == 0 || !GetClientRect(window, out var area))
+                {
+                    return;
+                }
+
+                _ = FillRect(dc, ref area, _panelBrush);
+                using (var pen = new GenesisVisualPen(dc, GenesisMainWindowLayout.Scale(1, dpi), GenesisGuiNextDesign.Border))
+                {
+                    var y = GenesisMainWindowLayout.Scale(120, dpi);
+                    _ = MoveToEx(dc, GenesisMainWindowLayout.Scale(16, dpi), y, 0);
+                    _ = LineTo(dc, GenesisMainWindowLayout.Scale(624, dpi), y);
+                }
+
+                GenesisGuiNextModalTheme.PaintEditFrames(window, dc, _editControls, dpi);
+            }
+            finally
+            {
+                _ = EndPaint(window, ref paint);
+            }
+        }
+
+        internal nint ColorEdit(nint dc, nint control)
+        {
+            var enabled = control == 0 || IsWindowEnabled(control);
+            _ = SetBkColor(dc, (uint)GenesisGuiNextDesign.Input);
+            _ = SetTextColor(dc, (uint)(enabled ? GenesisGuiNextDesign.Text : GenesisGuiNextDesign.DisabledText));
+            return _inputBrush;
+        }
+
+        internal nint ColorStatic(nint dc, nint control)
+        {
+            if (control != 0 && _editControls.Contains(control))
+            {
+                return ColorEdit(dc, control);
+            }
+
+            var id = control != 0 ? GetDlgCtrlID(control) : 0;
+            var enabled = control == 0 || IsWindowEnabled(control);
+            var textColor = !enabled
+                ? GenesisGuiNextDesign.DisabledText
+                : id == StatusId
+                    ? GenesisGuiNextDesign.Warning
+                    : GenesisGuiNextDesign.Text;
+            _ = SetBkColor(dc, (uint)GenesisGuiNextDesign.Panel);
+            _ = SetTextColor(dc, (uint)textColor);
+            return _panelBrush;
+        }
+
+        internal bool DrawItem(nint parameter)
+        {
+            if (parameter == 0)
+            {
+                return false;
+            }
+
+            var item = Marshal.PtrToStructure<Win32DrawItem>(parameter);
+            if (!_ownerDrawButtons.Contains(item.ControlWindow))
+            {
+                return false;
+            }
+
+            var id = (int)item.ControlId;
+            var isTab = id >= TabBaseId && id < TabBaseId + TabCount;
+            var text = isTab
+                ? TabLabels[id - TabBaseId]
+                : GenesisGuiNextModalTheme.ReadControlText(item.ControlWindow);
+            GenesisGuiNextModalTheme.DrawOwnerDrawButton(
+                item,
+                dpi,
+                text,
+                primary: id == OkButtonId,
+                selected: isTab && (id - TabBaseId) == _activeTab,
+                hot: _hoverControl == item.ControlWindow);
+            return true;
+        }
+
+        internal void SetHover(nint control)
+        {
+            if (_hoverControl == control)
+            {
+                return;
+            }
+
+            var previous = _hoverControl;
+            _hoverControl = control;
+            var tracking = new Win32TrackMouseEvent
+            {
+                Size = (uint)Marshal.SizeOf<Win32TrackMouseEvent>(),
+                Flags = 0x00000002, // TME_LEAVE
+                Window = control,
+            };
+            _ = TrackMouseEvent(ref tracking);
+            if (previous != 0 && IsWindow(previous))
+            {
+                _ = InvalidateRect(previous, 0, false);
+            }
+
+            if (control != 0 && IsWindow(control))
+            {
+                _ = InvalidateRect(control, 0, false);
+            }
+        }
+
+        internal void ClearHover(nint control)
+        {
+            if (_hoverControl != control)
+            {
+                return;
+            }
+
+            _hoverControl = 0;
+            if (control != 0 && IsWindow(control))
+            {
+                _ = InvalidateRect(control, 0, false);
+            }
+        }
+
+        internal void SelectTab(int tabIndex)
         {
             _activeTab = tabIndex;
             for (var i = 0; i < TabCount; i++)
@@ -334,9 +614,10 @@ internal static class GenesisChannelFilterEditorWindow
                     _ = ShowWindow(ctrl, visible);
                 }
 
-                var label = i == tabIndex ? $"[{TabLabels[i]}]" : TabLabels[i];
-                _ = SetWindowTextW(_controls[TabBaseId + i], label);
+                _ = InvalidateRect(_controls[TabBaseId + i], 0, false);
             }
+
+            _ = RedrawWindow(window, 0, 0, 0x0085);
         }
 
         private void UpdateColorAvailability()
@@ -348,11 +629,13 @@ internal static class GenesisChannelFilterEditorWindow
             var bgOn = Checked(BgColorCheckId);
             _ = EnableWindow(_controls[BgColorEditId], bgOn);
             _ = EnableWindow(_controls[BgColorPickId], bgOn);
+
+            _ = RedrawWindow(window, 0, 0, 0x0085);
         }
 
         public void Command(int id)
         {
-            if (id == 2)
+            if (id == CancelButtonId)
             {
                 Close();
                 return;
@@ -382,7 +665,7 @@ internal static class GenesisChannelFilterEditorWindow
                 return;
             }
 
-            if (id != 1)
+            if (id != OkButtonId)
             {
                 return;
             }
@@ -545,6 +828,18 @@ internal static class GenesisChannelFilterEditorWindow
         }
 
         public void Close() => Interlocked.Exchange(ref _closed, 1);
+
+        internal void DisposeResources()
+        {
+            if (Interlocked.Exchange(ref _resourcesDisposed, 1) != 0)
+            {
+                return;
+            }
+
+            _chrome?.Dispose();
+            if (_panelBrush != 0) { _ = DeleteObject(_panelBrush); _panelBrush = 0; }
+            if (_inputBrush != 0) { _ = DeleteObject(_inputBrush); _inputBrush = 0; }
+        }
 
         private bool Checked(int id) => SendMessageW(_controls[id], 0xF0, 0, 0) == 1;
 
