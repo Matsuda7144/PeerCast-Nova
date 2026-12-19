@@ -49,6 +49,21 @@ internal sealed class PcpFlvClientStreamAligner
         }
     }
 
+    internal void ResetForDiscontinuity()
+    {
+        if (!_enabled)
+        {
+            return;
+        }
+
+        _aligned = false;
+        _skipRemaining = 0;
+        _partialTagHeader = null;
+        _partialTagHeaderLength = 0;
+        ClearBuffer();
+        _discardedBytes = 0;
+    }
+
     internal ReadOnlyMemory<byte> Process(ReadOnlyMemory<byte> incoming)
     {
         if (!_enabled || _aligned || incoming.IsEmpty)
@@ -148,13 +163,6 @@ internal sealed class PcpFlvClientStreamAligner
             {
                 // 映像タグで先頭 1 バイト目が明らかに FLV / Enhanced FLV 仕様外なら即座に偽候補として棄却する。
                 if (tagType == 9 && remaining > TagHeaderLength && !IsPlausibleVideoBodyPrefix(candidate[TagHeaderLength]))
-                {
-                    scanOffset++;
-                    continue;
-                }
-
-                // バッファ上限を超える場合は偽候補とみなして先へ進む。
-                if (totalTagLength > MaxResyncDiscardedBytes + MaxSyncTagDataSize)
                 {
                     scanOffset++;
                     continue;

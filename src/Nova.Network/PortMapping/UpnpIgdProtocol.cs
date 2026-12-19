@@ -36,9 +36,9 @@ internal static class UpnpIgdProtocol
     internal static readonly XNamespace SoapNamespace = "http://schemas.xmlsoap.org/soap/envelope/";
     internal static readonly string[] SearchTargets =
     [
-        "upnp:rootdevice",
         "urn:schemas-upnp-org:device:InternetGatewayDevice:2",
         "urn:schemas-upnp-org:device:InternetGatewayDevice:1",
+        "upnp:rootdevice",
     ];
     internal static readonly string[] ServiceTypes =
     [
@@ -50,6 +50,7 @@ internal static class UpnpIgdProtocol
     internal static bool IsGatewayUrl(Uri uri, NatNetworkIdentity network) =>
         uri.IsAbsoluteUri && uri.Scheme == Uri.UriSchemeHttp && uri.UserInfo.Length == 0 &&
         uri.Fragment.Length == 0 && uri.HostNameType == UriHostNameType.IPv4 &&
+        uri.Port is >= 1 and <= 65535 &&
         IPAddress.TryParse(uri.Host, out var address) && address.ToString() == network.Device.GatewayAddress;
 
     internal static Uri? ParseSsdp(ReadOnlySpan<byte> packet, IPAddress sender, NatNetworkIdentity network)
@@ -199,7 +200,6 @@ internal static class UpnpIgdProtocol
         IUpnpSsdpClient client, TimeProvider clock, CancellationToken cancellationToken)
     {
         var locations = new HashSet<Uri>();
-        var isGatewayUnicast = endpoint.Address.ToString() == network.Device.GatewayAddress;
         using var timeout = new CancellationTokenSource(TimeSpan.FromMilliseconds(1200), clock);
         using var search = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeout.Token);
         CancellationTokenSource? drainTimeout = null;
@@ -213,17 +213,21 @@ internal static class UpnpIgdProtocol
             }
 
             var buffer = new byte[8193];
-            for (var count = 0; count < 64 && locations.Count < 4; count++)
+            var gatewayResponses = 0;
+            for (var count = 0; count < 128 && gatewayResponses < 64 && locations.Count < 4; count++)
             {
                 var activeToken = (drainSearch ?? search).Token;
                 var received = await client.ReceiveAsync(buffer, activeToken).ConfigureAwait(false);
+                if (received.Sender.ToString() != network.Device.GatewayAddress)
+                {
+                    continue;
+                }
+
+                gatewayResponses++;
                 var location = ParseSsdp(buffer.AsSpan(0, received.Length), received.Sender, network);
                 if (location is not null)
                 {
                     locations.Add(location);
-                    // A directed response supplies one gateway description;
-                    // leave time for HTTP within the manager's budget.
-                    if (isGatewayUnicast) return locations;
                     if (drainTimeout is null)
                     {
                         drainTimeout = new CancellationTokenSource(TimeSpan.FromMilliseconds(200), clock);

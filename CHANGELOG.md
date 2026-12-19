@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+- **FLV タグ境界アライメント・`Discontinuity` 再同期・UPnP IGD 複数デバイス探索・バックアップ復元パス検証を強化**:
+  - `PcpFlvBootstrapRetention` の `_tagHeaderLength` リセット漏れと境界破損時の追跡継続を修正し、O(1) 残余スキップと `StreamID` 検証が正しく機能するようにしました。
+  - `PcpHttpFlvPlaybackSession` / `PcpFlvClientStreamAligner` で `Discontinuity` 発生時の `_headerReady` 待機タイムアウト防止・既存クライアント再同期・分割到着 FLV ヘッダの誤判定防止を修正しました。
+  - `UpnpIgdProtocol` で IGD 固有 `ST` を優先し、ユニキャスト応答でも複数ルートデバイス（DLNA 併設ルーター等）を収集して発見できるようにしました。ポート 0 URL の拒否と `UpnpIgdMappingBackend` の確定失敗時 `receipts` 解放も追加しました。
+  - `NovaBackupArchive` でお気に入り別通知音パス・録画先・カスタム通知音パスの完全修飾パス／ADS／混在スラッシュ検証および警告生成時の正規化・スナップショット保存先警告を追加しました。
+
 - **内蔵プレイヤー（`libmpv`）のメニュー ID 衝突・STA・セキュリティ・ライフサイクル競合を修正**:
   - 右クリックメニューの音声デバイス ID 領域（`MenuCmdAudioDeviceBase`）を `2300` 以降へ移動し、ジェスチャー設定等との ID 衝突を解消しました。
   - 内蔵プレイヤー専用スレッドを STA 初期化して `SHBrowseForFolderW` の契約を満たすようにし、`LibMpvScreenshotPaths.NormalizeCustomDirectory` で混在スラッシュ（`\/` / `/\`）・`GetFullPath` 後の UNC/デバイスパス・不正文字を拒否するように強化しました。

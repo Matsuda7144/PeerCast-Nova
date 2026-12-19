@@ -534,8 +534,8 @@ internal static class NovaBackupArchive
             windowState = LibMpvPlaybackWindowState.Default;
         }
 
-        ValidateRestoredPaths(settings, playback, notifications);
-        var warnings = CollectPathWarnings(settings, playback, notifications);
+        ValidateRestoredPaths(settings, playback, notifications, favorites);
+        var warnings = CollectPathWarnings(settings, playback, notifications, windowState);
         return new NovaBackupBundle(
             manifest,
             settings,
@@ -556,14 +556,21 @@ internal static class NovaBackupArchive
     private static void ValidateRestoredPaths(
         NovaOptions settings,
         GenesisGuiNextPlaybackPreferences playback,
-        GenesisChannelNotificationPreferences notifications)
+        GenesisChannelNotificationPreferences notifications,
+        IReadOnlyList<GenesisFavoriteChannel> favorites)
     {
         if (!string.IsNullOrWhiteSpace(settings.RecordingOutputDirectory))
         {
             var dir = settings.RecordingOutputDirectory.Trim();
-            if (dir.Any(char.IsControl) || GenesisGuiNextPlaybackSettings.IsUncOrDevicePath(dir))
+            var colonIndex = dir.IndexOf(':', StringComparison.Ordinal);
+            var hasInvalidColon = colonIndex >= 0 &&
+                (colonIndex != 1 || !char.IsAsciiLetter(dir[0]) || dir.IndexOf(':', 2) >= 0);
+            if (dir.Any(char.IsControl) ||
+                hasInvalidColon ||
+                GenesisGuiNextPlaybackSettings.IsUncOrDevicePath(dir) ||
+                !Path.IsPathFullyQualified(dir))
             {
-                throw new InvalidDataException("settings.json の録画保存先フォルダーに不正なパス（UNC・デバイスパス等）が含まれています。");
+                throw new InvalidDataException("settings.json の録画保存先フォルダーに不正なパス（UNC・デバイスパス・相対パス・ADS 等）が含まれています。");
             }
         }
 
@@ -583,38 +590,58 @@ internal static class NovaBackupArchive
         }
 
         var soundPath = GenesisNotificationSoundPath.Normalize(notifications.CustomSoundFilePath);
-        if (soundPath is not null)
+        if (soundPath is not null && !IsSafeRestoredSoundPath(soundPath))
         {
-            var fileName = Path.GetFileName(soundPath);
-            if (soundPath.Any(char.IsControl) ||
-                GenesisGuiNextPlaybackSettings.IsUncOrDevicePath(soundPath) ||
-                string.IsNullOrEmpty(fileName) ||
-                fileName.Contains(':', StringComparison.Ordinal))
+            throw new InvalidDataException("notification-preferences.json のカスタム通知音パスに不正なパスが含まれています。");
+        }
+
+        foreach (var favorite in favorites)
+        {
+            var favoriteSound = GenesisNotificationSoundPath.Normalize(favorite.CustomNotificationSoundPath);
+            if (favoriteSound is not null && !IsSafeRestoredSoundPath(favoriteSound))
             {
-                throw new InvalidDataException("notification-preferences.json のカスタム通知音パスに不正なパスが含まれています。");
+                throw new InvalidDataException("favorites.json のカスタム通知音パスに不正なパスが含まれています。");
             }
         }
+    }
+
+    private static bool IsSafeRestoredSoundPath(string normalizedPath)
+    {
+        var fileName = Path.GetFileName(normalizedPath);
+        var colonIndex = normalizedPath.IndexOf(':', StringComparison.Ordinal);
+        var hasInvalidColon = colonIndex >= 0 &&
+            (colonIndex != 1 || !char.IsAsciiLetter(normalizedPath[0]) || normalizedPath.IndexOf(':', 2) >= 0);
+        return !normalizedPath.Any(char.IsControl) &&
+               !hasInvalidColon &&
+               !GenesisGuiNextPlaybackSettings.IsUncOrDevicePath(normalizedPath) &&
+               Path.IsPathFullyQualified(normalizedPath) &&
+               !string.IsNullOrEmpty(fileName) &&
+               !fileName.Contains(':', StringComparison.Ordinal);
     }
 
     private static System.Collections.ObjectModel.ReadOnlyCollection<string> CollectPathWarnings(
         NovaOptions settings,
         GenesisGuiNextPlaybackPreferences playback,
-        GenesisChannelNotificationPreferences notifications)
+        GenesisChannelNotificationPreferences notifications,
+        LibMpvPlaybackWindowState windowState)
     {
         var warnings = new List<string>();
-        if (!string.IsNullOrWhiteSpace(settings.RecordingOutputDirectory) &&
-            !Directory.Exists(settings.RecordingOutputDirectory))
+        var recordingDir = string.IsNullOrWhiteSpace(settings.RecordingOutputDirectory)
+            ? null
+            : settings.RecordingOutputDirectory.Trim();
+        if (recordingDir is not null && !Directory.Exists(recordingDir))
         {
-            warnings.Add($"録画保存先フォルダーが見つかりません: {settings.RecordingOutputDirectory}");
+            warnings.Add($"録画保存先フォルダーが見つかりません: {recordingDir}");
         }
 
-        if (!string.IsNullOrWhiteSpace(playback.PcrPlayerExecutablePath))
+        var playerPath = GenesisGuiNextPlaybackSettings.NormalizePath(playback.PcrPlayerExecutablePath);
+        if (!string.IsNullOrWhiteSpace(playerPath))
         {
-            warnings.Add($"外部プレイヤー実行ファイルが設定されています（信頼できるバックアップのみ復元してください）: {playback.PcrPlayerExecutablePath}");
-            if (!string.Equals(playback.PcrPlayerExecutablePath, PcrPlayerExternalPlayerLauncher.ExecutableFileName, StringComparison.OrdinalIgnoreCase) &&
-                !File.Exists(playback.PcrPlayerExecutablePath))
+            warnings.Add($"外部プレイヤー実行ファイルが設定されています（信頼できるバックアップのみ復元してください）: {playerPath}");
+            if (!string.Equals(playerPath, PcrPlayerExternalPlayerLauncher.ExecutableFileName, StringComparison.OrdinalIgnoreCase) &&
+                !File.Exists(playerPath))
             {
-                warnings.Add($"外部プレイヤーが見つかりません: {playback.PcrPlayerExecutablePath}");
+                warnings.Add($"外部プレイヤーが見つかりません: {playerPath}");
             }
         }
 
@@ -623,19 +650,26 @@ internal static class NovaBackupArchive
             warnings.Add($"外部プレイヤー起動引数が設定されています（内容を確認してください）: {playback.ExternalPlayerArguments}");
         }
 
-        if (!string.IsNullOrWhiteSpace(playback.LibMpvLibraryPath))
+        var libMpvPath = GenesisGuiNextPlaybackSettings.NormalizePath(playback.LibMpvLibraryPath);
+        if (!string.IsNullOrWhiteSpace(libMpvPath))
         {
-            warnings.Add($"libmpv DLL パスが設定されています（信頼できるバックアップのみ復元してください）: {playback.LibMpvLibraryPath}");
-            if (!File.Exists(playback.LibMpvLibraryPath))
+            warnings.Add($"libmpv DLL パスが設定されています（信頼できるバックアップのみ復元してください）: {libMpvPath}");
+            if (!File.Exists(libMpvPath))
             {
-                warnings.Add($"libmpv DLL が見つかりません: {playback.LibMpvLibraryPath}");
+                warnings.Add($"libmpv DLL が見つかりません: {libMpvPath}");
             }
         }
 
-        if (!string.IsNullOrWhiteSpace(notifications.CustomSoundFilePath) &&
-            !File.Exists(notifications.CustomSoundFilePath))
+        var soundPath = GenesisNotificationSoundPath.Normalize(notifications.CustomSoundFilePath);
+        if (!string.IsNullOrWhiteSpace(soundPath) && !File.Exists(soundPath))
         {
-            warnings.Add($"カスタム通知音ファイルが見つかりません: {notifications.CustomSoundFilePath}");
+            warnings.Add($"カスタム通知音ファイルが見つかりません: {soundPath}");
+        }
+
+        if (!string.IsNullOrWhiteSpace(windowState.ScreenshotOutputDirectory) &&
+            !Directory.Exists(windowState.ScreenshotOutputDirectory))
+        {
+            warnings.Add($"スナップショット保存先フォルダーが見つかりません: {windowState.ScreenshotOutputDirectory}");
         }
 
         return Array.AsReadOnly(warnings.ToArray());

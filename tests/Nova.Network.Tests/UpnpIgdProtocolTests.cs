@@ -185,8 +185,9 @@ public sealed class UpnpIgdProtocolTests
         Assert.Equal(new Uri("http://192.168.1.1/control"), service?.ControlUrl);
         Assert.Empty(clients);
         Assert.Equal("192.168.1.1:1900", unicast.SentTo?.ToString());
-        Assert.Contains("HOST: 192.168.1.1:1900\r\n", unicast.Request);
-        Assert.Contains("ST: upnp:rootdevice\r\n", unicast.Request);
+        Assert.Equal(UpnpIgdProtocol.SearchTargets.Length, unicast.Requests.Count);
+        Assert.All(unicast.Requests, request => Assert.Contains("HOST: 192.168.1.1:1900\r\n", request));
+        Assert.Contains(unicast.Requests, request => request.Contains("ST: upnp:rootdevice\r\n", StringComparison.Ordinal));
         Assert.True(multicast.Disposed && unicast.Disposed);
     }
 
@@ -265,6 +266,25 @@ public sealed class UpnpIgdProtocolTests
         Assert.Equal(natPmpAvailable ? 0 : 1, upnpCalls);
         if (natPmpAvailable) Assert.IsType<NatPmpMappingBackend>(result);
         else Assert.Same(upnp, result);
+    }
+
+    [Fact]
+    public async Task Discovery_UnicastCollectsMultipleGatewayDevicesAndFindsIgd()
+    {
+        var clock = new ManualNatTimeProvider();
+        var multicast = new SearchClient(clock);
+        var mediaReply = Reply(location: "http://192.168.1.1:8200/dms.xml");
+        var igdReply = Reply(location: "http://192.168.1.1:5000/igd.xml");
+        var unicast = new SearchClient(clock, mediaReply, igdReply);
+        var calls = 0;
+        var service = await UpnpIgdProtocol.DiscoverAsync(Home, () => ++calls == 1 ? multicast : unicast,
+            (uri, _) => Task.FromResult(uri.Port == 8200
+                ? Encoding.UTF8.GetBytes("<root xmlns='urn:schemas-upnp-org:device-1-0'><device><deviceType>urn:schemas-upnp-org:device:MediaServer:1</deviceType></device></root>")
+                : Description(UpnpIgdProtocol.ServiceTypes[0])),
+            clock, default);
+        Assert.NotNull(service);
+        Assert.Equal(UpnpIgdProtocol.ServiceTypes[0], service!.ServiceType);
+        Assert.False(UpnpIgdProtocol.IsGatewayUrl(new Uri("http://192.168.1.1:0/igd.xml"), Home));
     }
 
     private static (byte[] Packet, IPAddress Sender) Reply(string sender = "192.168.1.1",

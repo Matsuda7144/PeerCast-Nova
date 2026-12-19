@@ -96,7 +96,10 @@ internal sealed class PcpHttpFlvPlaybackSession :
                 _genericHead = null;
                 _genericMagicProbe = null;
                 _genericStreamReady = false;
-                _headerReady = NewHeaderReadySource();
+                if (_headerReady.Task.IsCompleted)
+                {
+                    _headerReady = NewHeaderReadySource();
+                }
             }
 
             // Observe synchronously while callback-scoped packet memory is valid.
@@ -236,6 +239,18 @@ internal sealed class PcpHttpFlvPlaybackSession :
         {
             _genericMagicProbe = span[..Math.Min(span.Length, 16)].ToArray();
         }
+        else if (_genericMagicProbe is { Length: < 3 } && !span.IsEmpty)
+        {
+            var copy = Math.Min(16 - _genericMagicProbe.Length, span.Length);
+            var extended = new byte[_genericMagicProbe.Length + copy];
+            _genericMagicProbe.CopyTo(extended, 0);
+            span[..copy].CopyTo(extended.AsSpan(_genericMagicProbe.Length));
+            _genericMagicProbe = extended;
+        }
+
+        var mightBeFlv = !_bootstrap.IsHeaderResolved &&
+            _genericMagicProbe is { Length: > 0 } &&
+            LooksLikeFlvPrefix(_genericMagicProbe);
 
         if (packet.Type == HeadPacketType && !span.IsEmpty)
         {
@@ -254,14 +269,14 @@ internal sealed class PcpHttpFlvPlaybackSession :
                 _genericHead = combined;
             }
 
-            if (_bootstrap.IsHeaderResolved || !LooksLikeFlvPrefix(span))
+            if (_bootstrap.IsHeaderResolved || !mightBeFlv)
             {
                 _genericStreamReady = true;
             }
         }
         else if (packet.Type == DataPacketType && !span.IsEmpty)
         {
-            if (_genericHead is not null || _bootstrap.IsHeaderResolved || !LooksLikeFlvPrefix(span))
+            if (_bootstrap.IsHeaderResolved || (!mightBeFlv && (_genericHead is not null || !LooksLikeFlvPrefix(span))))
             {
                 _genericStreamReady = true;
             }

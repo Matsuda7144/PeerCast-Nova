@@ -65,8 +65,14 @@ public sealed class UpnpIgdMappingBackend : INatMappingBackend
         {
             var entry = await ReadAsync(receipt, budget.Token).ConfigureAwait(false);
             if (entry is not null && (!receipt.Submitted || !Matches(entry, port, receipt)))
-                return Result(receipt.Submitted ? NatBackendOutcome.ResultUnknown : NatBackendOutcome.Rejected,
-                    "PortConflict", receipt);
+            {
+                var outcome = receipt.Submitted ? NatBackendOutcome.ResultUnknown : NatBackendOutcome.Rejected;
+                if (outcome == NatBackendOutcome.Rejected)
+                {
+                    receipts.Remove(port);
+                }
+                return Result(outcome, "PortConflict", receipt);
+            }
             // Do not stack a second Add behind a request whose router-side
             // execution is still unknown. An owned observation resolves it.
             if (entry is null && receipt.UncertainAdd)
@@ -110,9 +116,15 @@ public sealed class UpnpIgdMappingBackend : INatMappingBackend
                     receipt.UncertainAdd = false;
                 }
                 if (added.ErrorCode is { } error)
-                    return Result(entry is null && request.Operation == NatMappingOperation.Map
-                        ? NatBackendOutcome.Rejected : NatBackendOutcome.ResultUnknown,
-                        error is 718 or 729 ? "PortConflict" : "UpnpError" + error.ToString(CultureInfo.InvariantCulture), receipt);
+                {
+                    var outcome = entry is null && request.Operation == NatMappingOperation.Map
+                        ? NatBackendOutcome.Rejected : NatBackendOutcome.ResultUnknown;
+                    if (outcome == NatBackendOutcome.Rejected)
+                    {
+                        receipts.Remove(port);
+                    }
+                    return Result(outcome, error is 718 or 729 ? "PortConflict" : "UpnpError" + error.ToString(CultureInfo.InvariantCulture), receipt);
+                }
                 entry = await ReadAsync(receipt, budget.Token).ConfigureAwait(false);
             }
             if (entry is null || !Matches(entry, port, receipt))
@@ -139,8 +151,12 @@ public sealed class UpnpIgdMappingBackend : INatMappingBackend
         }
         catch (Exception exception) when (exception is OperationCanceledException or HttpRequestException or IOException or XmlException or FormatException or OverflowException)
         {
-            return Result(receipt.Submitted ? NatBackendOutcome.ResultUnknown : NatBackendOutcome.NotSent,
-                exception is OperationCanceledException ? "ResponseTimeout" : "UpnpResponseInvalid", receipt);
+            var outcome = receipt.Submitted ? NatBackendOutcome.ResultUnknown : NatBackendOutcome.NotSent;
+            if (outcome == NatBackendOutcome.NotSent)
+            {
+                receipts.Remove(port);
+            }
+            return Result(outcome, exception is OperationCanceledException ? "ResponseTimeout" : "UpnpResponseInvalid", receipt);
         }
     }
 

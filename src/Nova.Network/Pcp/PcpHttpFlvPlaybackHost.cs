@@ -811,6 +811,11 @@ internal sealed class PcpHttpFlvClientSink :
     {
         ArgumentNullException.ThrowIfNull(packet);
         await _startup.StartupCompletion.WaitAsync(cancellationToken).ConfigureAwait(false);
+        if (packet.Discontinuity is not null)
+        {
+            _aligner.ResetForDiscontinuity();
+        }
+
         var aligned = _aligner.Process(packet.Payload);
         if (aligned.IsEmpty)
         {
