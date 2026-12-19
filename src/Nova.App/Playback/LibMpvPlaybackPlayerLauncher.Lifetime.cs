@@ -461,6 +461,7 @@ internal sealed partial class LibMpvPlaybackPlayerLauncher
                 client,
                 window,
                 source,
+                _fileLoaded.Task,
                 (cacheEnd, observedDuration) =>
                 {
                     lock (timeshiftGate)
@@ -567,9 +568,12 @@ internal sealed partial class LibMpvPlaybackPlayerLauncher
             ILibMpvPlaybackClient client,
             ILibMpvPlaybackWindow window,
             DailyPlaybackPlayerSource source,
+            Task fileLoadedTask,
             Action<double?, double?> updateProgressState,
             CancellationToken cancellationToken)
         {
+            await fileLoadedTask.WaitAsync(cancellationToken).ConfigureAwait(false);
+
             static void PublishStats(
                 ILibMpvPlaybackWindow targetWindow,
                 LibMpvPlaybackStats stats,

@@ -26,6 +26,11 @@ internal sealed record PcpFlvBootstrapPayloadSnapshot(
     ReadOnlyMemory<byte> VideoMetadata = default,
     ReadOnlyMemory<byte> AudioMultichannelConfiguration = default);
 
+internal readonly record struct PcpFlvStreamAlignmentState(
+    bool Enabled,
+    int SkipRemainingBytes,
+    byte[]? PartialTagHeader);
+
 /// <summary>
 /// Incrementally observes raw FLV bytes and retains only a bounded header,
 /// latest metadata tag, and AAC/AVC sequence headers. It does not decode or
@@ -117,6 +122,37 @@ internal sealed class PcpFlvBootstrapRetention
                 AsMemory(_videoConfiguration),
                 AsMemory(_videoMetadata),
                 AsMemory(_audioMultichannelConfiguration));
+        }
+    }
+
+    internal PcpFlvStreamAlignmentState CaptureAlignmentState()
+    {
+        lock (_gate)
+        {
+            if (_header is null)
+            {
+                return default;
+            }
+
+            if (_disabled)
+            {
+                return new(Enabled: true, SkipRemainingBytes: 0, PartialTagHeader: null);
+            }
+
+            if (_tagHeaderLength > 0)
+            {
+                return new(
+                    Enabled: true,
+                    SkipRemainingBytes: 0,
+                    PartialTagHeader: _tagHeader[.._tagHeaderLength].ToArray());
+            }
+
+            if (_currentTagRemaining > 0)
+            {
+                return new(Enabled: true, SkipRemainingBytes: _currentTagRemaining, PartialTagHeader: null);
+            }
+
+            return new(Enabled: true, SkipRemainingBytes: 0, PartialTagHeader: null);
         }
     }
 
