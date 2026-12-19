@@ -120,6 +120,10 @@ public sealed class LibMpvVideoControlsTests
         BinaryPrimitives.WriteUInt32LittleEndian(bmp.AsSpan(2), 64);
         BinaryPrimitives.WriteUInt32LittleEndian(bmp.AsSpan(10), 54);
         BinaryPrimitives.WriteUInt32LittleEndian(bmp.AsSpan(14), 40);
+        BinaryPrimitives.WriteInt32LittleEndian(bmp.AsSpan(18), 2);
+        BinaryPrimitives.WriteInt32LittleEndian(bmp.AsSpan(22), 1);
+        BinaryPrimitives.WriteUInt16LittleEndian(bmp.AsSpan(26), 1);
+        BinaryPrimitives.WriteUInt16LittleEndian(bmp.AsSpan(28), 32);
         bmp[54] = 0xAA;
 
         Assert.True(LibMpvClipboardImageHelper.TryExtractDibBytes(bmp, out var dib));
@@ -170,11 +174,71 @@ public sealed class LibMpvVideoControlsTests
 
         // 機能を無効化すると全窓が解除される。
         coordinator.SetEnabled(false);
+        Assert.False(coordinator.IsEnabled);
         Assert.False(m2);
         Assert.False(m3);
 
         coordinator.Unregister(w2);
         coordinator.Unregister(w3);
+    }
+
+    [Fact]
+    public void ScreenshotPaths_RejectMixedSlashUncDeviceAndInvalidChars()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        foreach (var bad in new[] { @"\/attacker\share", @"/\attacker\share", @"\/.\pipe\test", @"\\.\pipe\test", @"C:\bad*dir", @"C:\bad?dir", @"C:\dir:ads" })
+        {
+            Assert.Null(LibMpvScreenshotPaths.NormalizeCustomDirectory(bad));
+            Assert.True(LibMpvScreenshotPaths.IsUnsafeDirectoryPath(bad));
+        }
+    }
+
+    [Fact]
+    public void ClipboardImageHelper_RejectsTruncatedBmpAndPacksGapBeforePixels()
+    {
+        // 2x2 24bpp BMP: stride = ((2*24+31)/32)*4 = 8 bytes, pixels = 16 bytes
+        var gap = 8;
+        var pixelOffset = 14 + 40 + gap;
+        var bmp = new byte[pixelOffset + 16];
+        bmp[0] = (byte)'B';
+        bmp[1] = (byte)'M';
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bmp.AsSpan(2), (uint)bmp.Length);
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bmp.AsSpan(10), (uint)pixelOffset);
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bmp.AsSpan(14), 40); // biSize
+        System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(bmp.AsSpan(18), 2);   // biWidth
+        System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(bmp.AsSpan(22), 2);   // biHeight
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(bmp.AsSpan(26), 1);  // biPlanes
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(bmp.AsSpan(28), 24); // biBitCount
+        bmp[pixelOffset] = 0xAB;
+
+        Assert.True(LibMpvClipboardImageHelper.TryExtractDibBytes(bmp, out var dib));
+        Assert.Equal(40 + 16, dib.Length);
+        Assert.Equal(0xAB, dib[40]);
+
+        // 切り詰め BMP は拒否すること。
+        var truncated = bmp[..^4];
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(truncated.AsSpan(2), (uint)truncated.Length);
+        Assert.False(LibMpvClipboardImageHelper.TryExtractDibBytes(truncated, out _));
+    }
+
+    [Fact]
+    public void MenuCommandIds_AudioDevicesDoNotCollideWithOtherMenuCommands()
+    {
+        var type = typeof(LibMpvPlaybackWindowHost);
+        var flags = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static;
+        var audioBase = (uint)type.GetField("MenuCmdAudioDeviceBase", flags)!.GetRawConstantValue()!;
+        var maxAudio = (int)type.GetField("MaxAudioDeviceMenuItems", flags)!.GetRawConstantValue()!;
+        var audioEnd = audioBase + (uint)maxAudio;
+
+        var otherCommands = type.GetFields(flags)
+            .Where(f => f.IsLiteral && f.Name.StartsWith("MenuCmd", StringComparison.Ordinal) && f.Name != "MenuCmdAudioDeviceBase")
+            .Select(f => (f.Name, Value: (uint)f.GetRawConstantValue()!))
+            .ToArray();
+
+        foreach (var (name, value) in otherCommands)
+        {
+            Assert.False(value >= audioBase && value < audioEnd, $"{name}={value} が MenuCmdAudioDeviceBase ({audioBase}..{audioEnd - 1}) と衝突しています。");
+        }
     }
 
     [Fact]

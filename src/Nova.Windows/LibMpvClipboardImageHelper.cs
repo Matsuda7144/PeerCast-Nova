@@ -29,26 +29,77 @@ internal static class LibMpvClipboardImageHelper
         }
 
         var declaredFileSize = BinaryPrimitives.ReadUInt32LittleEndian(bmpBytes[2..]);
-        if (declaredFileSize > (uint)bmpBytes.Length)
+        var effectiveLength = bmpBytes.Length;
+        if (declaredFileSize > 0)
         {
-            return false;
+            if (declaredFileSize > (uint)bmpBytes.Length || declaredFileSize < BmpFileHeaderSize + MinimumDibHeaderSize)
+            {
+                return false;
+            }
+
+            effectiveLength = (int)declaredFileSize;
         }
 
         var pixelOffset = BinaryPrimitives.ReadUInt32LittleEndian(bmpBytes[10..]);
         var dibHeaderSize = BinaryPrimitives.ReadUInt32LittleEndian(bmpBytes[BmpFileHeaderSize..]);
         if (dibHeaderSize < MinimumDibHeaderSize ||
-            BmpFileHeaderSize + (long)dibHeaderSize > bmpBytes.Length ||
+            BmpFileHeaderSize + (long)dibHeaderSize > effectiveLength ||
             pixelOffset < BmpFileHeaderSize + dibHeaderSize ||
-            pixelOffset >= (uint)bmpBytes.Length)
+            pixelOffset >= (uint)effectiveLength)
         {
             return false;
         }
 
-        dibBytes = bmpBytes[BmpFileHeaderSize..].ToArray();
+        var width = BinaryPrimitives.ReadInt32LittleEndian(bmpBytes[(BmpFileHeaderSize + 4)..]);
+        var height = BinaryPrimitives.ReadInt32LittleEndian(bmpBytes[(BmpFileHeaderSize + 8)..]);
+        var bitCount = BinaryPrimitives.ReadUInt16LittleEndian(bmpBytes[(BmpFileHeaderSize + 14)..]);
+        var compression = BinaryPrimitives.ReadUInt32LittleEndian(bmpBytes[(BmpFileHeaderSize + 16)..]);
+        var colorsUsed = BinaryPrimitives.ReadUInt32LittleEndian(bmpBytes[(BmpFileHeaderSize + 32)..]);
+        if (width <= 0 || height == 0 || height == int.MinValue || bitCount is not (1 or 4 or 8 or 16 or 24 or 32))
+        {
+            return false;
+        }
+
+        // BITMAPINFOHEADER (40B) + BI_BITFIELDS (3) では直後にカラーマスク 12B が続く。
+        var maskBytes = dibHeaderSize == MinimumDibHeaderSize && compression == 3 ? 12L : 0L;
+        var paletteEntries = colorsUsed > 0
+            ? colorsUsed
+            : bitCount <= 8
+                ? 1u << bitCount
+                : 0u;
+        var headerAndPaletteBytes = (long)dibHeaderSize + maskBytes + (paletteEntries * 4L);
+        if (BmpFileHeaderSize + headerAndPaletteBytes > pixelOffset)
+        {
+            return false;
+        }
+
+        var pixelBytesLength = effectiveLength - (int)pixelOffset;
+        if (compression is 0 or 3)
+        {
+            var stride = ((((long)width * bitCount) + 31L) / 32L) * 4L;
+            var requiredPixelBytes = stride * Math.Abs((long)height);
+            if (pixelBytesLength < requiredPixelBytes)
+            {
+                return false;
+            }
+        }
+
+        var headerAndPaletteEnd = BmpFileHeaderSize + (int)headerAndPaletteBytes;
+        if (headerAndPaletteEnd == (int)pixelOffset)
+        {
+            dibBytes = bmpBytes[BmpFileHeaderSize..effectiveLength].ToArray();
+            return true;
+        }
+
+        // bfOffBits とヘッダ／パレット末尾にギャップがある場合、CF_DIB 契約に合わせてギャップを詰める。
+        var packed = new byte[(int)headerAndPaletteBytes + pixelBytesLength];
+        bmpBytes.Slice(BmpFileHeaderSize, (int)headerAndPaletteBytes).CopyTo(packed);
+        bmpBytes.Slice((int)pixelOffset, pixelBytesLength).CopyTo(packed.AsSpan((int)headerAndPaletteBytes));
+        dibBytes = packed;
         return true;
     }
 
-    internal static bool TryCopyBmpFileToClipboard(string bmpFilePath)
+    internal static bool TryCopyBmpFileToClipboard(string bmpFilePath, nint ownerWindow = 0)
     {
         if (!OperatingSystem.IsWindows() ||
             string.IsNullOrWhiteSpace(bmpFilePath) ||
@@ -74,7 +125,7 @@ internal static class LibMpvClipboardImageHelper
             var opened = false;
             for (var attempt = 0; attempt < 5; attempt++)
             {
-                if (OpenClipboard(0))
+                if (OpenClipboard(ownerWindow))
                 {
                     opened = true;
                     break;
@@ -91,7 +142,10 @@ internal static class LibMpvClipboardImageHelper
             nint globalMemory = 0;
             try
             {
-                _ = EmptyClipboard();
+                if (!EmptyClipboard())
+                {
+                    return false;
+                }
                 globalMemory = GlobalAlloc(GmemMoveable, (nuint)dibBytes.Length);
                 if (globalMemory == 0)
                 {

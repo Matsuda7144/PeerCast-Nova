@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+- **内蔵プレイヤー（`libmpv`）のメニュー ID 衝突・STA・セキュリティ・ライフサイクル競合を修正**:
+  - 右クリックメニューの音声デバイス ID 領域（`MenuCmdAudioDeviceBase`）を `2300` 以降へ移動し、ジェスチャー設定等との ID 衝突を解消しました。
+  - 内蔵プレイヤー専用スレッドを STA 初期化して `SHBrowseForFolderW` の契約を満たすようにし、`LibMpvScreenshotPaths.NormalizeCustomDirectory` で混在スラッシュ（`\/` / `/\`）・`GetFullPath` 後の UNC/デバイスパス・不正文字を拒否するように強化しました。
+  - クリップボードコピー（`CF_DIB` 抽出時のギャップ詰め・切り詰め BMP 検証・`EmptyClipboard` 戻り値検証）、排他音声フォーカスの直列通知＆音量ボタン表示＆起動直後ミュート再適用、終了時のウィンドウ位置保存順序、`_stop` 破棄競合、`statsTask` 例外時の購読解除保証、非アクティブ BBS メニュー前面化、`Ctrl` 押下時ショートカット誤発火防止、最小化アクティブ化判定を修正しました。
+
 - **内蔵プレイヤー再生開始時のループバック HTTP ストリームタイムアウト不具合を修正**:
   - `PcpHttpFlvPlaybackSession` / `PcpHttpFlvClientSink` に FLV タグ境界アライメントおよび再同期（`PcpFlvClientStreamAligner`）を追加し、途中参加や上流の途中チャンク開始で前タグの残骸バイト列がブートストラップ直後に混入して `libmpv timed out opening the loopback HTTP stream.` が発生する不具合を修正しました。
   - `LibMpvPlaybackPlayerLauncher` の初期統計ポーリング（`PollStatsAsync`）が `MPV_EVENT_FILE_LOADED` 完了まで待機するようにし、ストリームオープン中の不要な同期 `mpv_get_property` 競合を解消しました。

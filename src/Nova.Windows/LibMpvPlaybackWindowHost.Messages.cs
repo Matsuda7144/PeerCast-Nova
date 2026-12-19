@@ -6,6 +6,11 @@ internal sealed partial class LibMpvPlaybackWindowHost
 {
     private bool TryHandleKeyDown(nint window, nuint virtualKey)
     {
+        if ((GetKeyState(0x11) & 0x8000) != 0) // VK_CONTROL 押下時は単体ショートカットを誤発火させない。
+        {
+            return false;
+        }
+
         if (virtualKey == VirtualKeyEscape && _fullscreen)
         {
             ToggleFullscreen(window);
@@ -414,7 +419,7 @@ internal sealed partial class LibMpvPlaybackWindowHost
                 {
                     HideBbsPopup();
                 }
-                else
+                else if (((wParam >> 16) & 0xFFFF) == 0) // fMinimized == 0 の場合のみアクティブ化通知する。
                 {
                     LibMpvExclusiveAudioFocusCoordinator.Shared.NotifyActivated(_exclusiveFocusWindowId);
                 }

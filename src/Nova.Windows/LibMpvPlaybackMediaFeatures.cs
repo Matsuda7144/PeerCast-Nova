@@ -235,8 +235,7 @@ internal static class LibMpvScreenshotPaths
 
         var trimmed = directory.Trim();
         if (trimmed.Any(char.IsControl) ||
-            trimmed.StartsWith(@"\\", StringComparison.Ordinal) ||
-            trimmed.StartsWith("//", StringComparison.Ordinal))
+            (trimmed.Length >= 2 && (trimmed[0] is '\\' or '/') && (trimmed[1] is '\\' or '/')))
         {
             return null;
         }
@@ -251,7 +250,7 @@ internal static class LibMpvScreenshotPaths
             }
         }
 
-        if (!Path.IsPathFullyQualified(trimmed))
+        if (ContainsInvalidDirectoryCharacters(trimmed) || !Path.IsPathFullyQualified(trimmed))
         {
             return null;
         }
@@ -259,6 +258,23 @@ internal static class LibMpvScreenshotPaths
         try
         {
             var fullPath = Path.GetFullPath(trimmed);
+            if (fullPath.Length >= 2 && (fullPath[0] is '\\' or '/') && (fullPath[1] is '\\' or '/'))
+            {
+                return null;
+            }
+
+            var fullColonIndex = fullPath.IndexOf(':', StringComparison.Ordinal);
+            if (fullColonIndex >= 0 &&
+                (fullColonIndex != 1 || !char.IsAsciiLetter(fullPath[0]) || fullPath.IndexOf(':', 2) >= 0))
+            {
+                return null;
+            }
+
+            if (ContainsInvalidDirectoryCharacters(fullPath))
+            {
+                return null;
+            }
+
             var root = Path.GetPathRoot(fullPath);
             if (!string.IsNullOrEmpty(root) &&
                 !string.Equals(fullPath, root, StringComparison.OrdinalIgnoreCase))
@@ -272,6 +288,21 @@ internal static class LibMpvScreenshotPaths
         {
             return null;
         }
+    }
+
+    private static bool ContainsInvalidDirectoryCharacters(string path)
+    {
+        var invalidPathChars = Path.GetInvalidPathChars();
+        for (var i = 0; i < path.Length; i++)
+        {
+            var ch = path[i];
+            if (ch is '*' or '?' or '<' or '>' or '|' or '"' || Array.IndexOf(invalidPathChars, ch) >= 0)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     public static bool IsUnsafeDirectoryPath(string? directory) =>
