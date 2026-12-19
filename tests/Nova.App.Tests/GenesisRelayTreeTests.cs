@@ -201,6 +201,20 @@ public sealed class GenesisRelayTreeTests
         Assert.Contains("チャンネルを選択", GenesisGuiNextRelayTreePresentation.From(GenesisRelayTreeSnapshot.Empty()).Tree);
     }
 
+    [Fact]
+    public void SplitDetailsHeaderAndBodyHandlesEmptySingleAndMultilineText()
+    {
+        Assert.Equal((string.Empty, string.Empty), GenesisRelayTreeTabController.SplitDetailsHeaderAndBody(string.Empty));
+        Assert.Equal(("見出しのみ", string.Empty), GenesisRelayTreeTabController.SplitDetailsHeaderAndBody("見出しのみ"));
+        Assert.Equal(("1行目", "2行目\n3行目"), GenesisRelayTreeTabController.SplitDetailsHeaderAndBody("1行目\n2行目\n3行目"));
+        Assert.Equal(("見出し", "詳細1\r\n詳細2\r\n詳細3"), GenesisRelayTreeTabController.SplitDetailsHeaderAndBody("見出し\r\n詳細1\r\n詳細2\r\n詳細3"));
+
+        var unselected = GenesisRelayTreeNodePresentation.Details(GenesisRelayTreeSnapshot.Empty(Channel), null, mask: true);
+        var (header, body) = GenesisRelayTreeTabController.SplitDetailsHeaderAndBody(unselected);
+        Assert.Contains("ノードを選択", header);
+        Assert.Contains("色の見方", body);
+    }
+
     private sealed class Source(Func<PcpRelayTreeObservation> read) : IPcpRelayTreeSource
     {
         internal Func<PcpRelayTreeObservation> Read { get; set; } = read;

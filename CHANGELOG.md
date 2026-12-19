@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+- **リレーツリー画面の下部詳細ペインおよび操作ボタンのデザイン統一**:
+  - リレーツリー画面下部の選択ノード詳細エリア（`GenesisRelayTreeTabController.PaintDetails`）に、他タブと同じ `Panel` 背景＋1px `Border` 枠線のカード描画を適用し、先頭行を見出し色（`Text`）、2 行目以降を補足色（`SecondaryText`）で表示するようにしました。
+  - 右上の「更新」「IP: 非表示」ボタンを 1px 枠線・中央揃え・ホバー／フォーカス／選択下線（IP 表示中）付きのモダン描画へ統一し、`WM_ERASEBKGND` 抑止とテーマ変更時の再描画を追加しました。
+
 - **録画ルール・チャンネルフィルタダイアログのテーマ統一およびフィルタ下部ペインのデザイン修正**:
   - 「録画ルール」（`GenesisRecordingRuleEditorWindow`）および「チャンネルフィルタ」（`GenesisChannelFilterEditorWindow`）モーダルダイアログを、共通ヘルパー `GenesisGuiNextModalTheme` を用いてメイン画面と同一のダーク／ライト両テーマ対応デザイン（DWM タイトルバー、`Panel` 背景、1px フラット枠線＋統一高さ `24px` 入力ボックス、オーナー描画＆フラット矢印コンボボックス、テーマ対応チェックボックス、オーナー描画ボタン・アクティブタブ）へ統一しました。
   - メイン画面「フィルタ」タブの下部ペインにも `GenesisGuiNextRecordingLayout` / `GenesisGuiNextRecordingStyle` を適用し、パネル枠・上部区切り線・左詰めツールバーボタン（ホバー／フォーカス／UI フォント対応）・折り返しテキスト表示へ統一してデザイン崩れを修正しました。
