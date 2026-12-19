@@ -442,6 +442,73 @@ public sealed class PcpHttpFlvPlaybackTests
     }
 
     [Fact]
+    public void BootstrapRetention_CaptureAlignmentStateReturnsRemainingSkipForMidBody()
+    {
+        var retention = new PcpFlvBootstrapRetention();
+        var header = CreateFlvHeader();
+        var videoTag = CreateTag(9, Combine([0x27, 1, 0, 0, 0], new byte[120]), timestamp: 100);
+        // ヘッダ13B + タグヘッダ11B + ボディ先頭40B = 64B
+        retention.Observe(Combine(header, videoTag[..51]));
+
+        var state = retention.CaptureAlignmentState();
+        Assert.True(state.Enabled);
+        Assert.Null(state.PartialTagHeader);
+        Assert.Equal(videoTag.Length - 51, state.SkipRemainingBytes);
+    }
+
+    [Fact]
+    public async Task Stream_WaitForHeaderSurvivesDiscontinuityAndExistingClientResyncs()
+    {
+        await using var host = new PcpHttpFlvPlaybackHost();
+        host.Start();
+        var source = Assert.IsType<PcpHttpFlvPlaybackSession>(host.Create(ChannelId, SessionId));
+
+        // 1. ヘッダ待機中に Discontinuity + 新 FLV ヘッダ到着でタイムアウトせず完了すること。
+        var waitTask = source.WaitForHeaderAsync(TimeSpan.FromSeconds(2), CancellationToken.None);
+        var header = CreateFlvHeader();
+        var audioTag1 = CreateTag(8, [0xAF, 1, 0x01, 0x02], timestamp: 100);
+        await source.ConsumeAsync(
+            new PcpChannelPacket(ChannelId, SessionId, 0, HeadPacketType, 100, 100, Combine(header, audioTag1),
+                new PcpStreamDiscontinuity(PreviousWirePosition: 50, ObservedWirePosition: 100, AbsolutePositionBeforeObservation: 50)),
+            CancellationToken.None);
+        Assert.True(await waitTask);
+
+        // 2. 接続後、同期済みクライアントへ Discontinuity（2重 FLV ヘッダ + ゴミ + 正規タグ）が流れても再同期して正規タグを届けること。
+        using var client = new TcpClient(AddressFamily.InterNetwork);
+        await client.ConnectAsync(IPAddress.Loopback, host.LocalEndPoint.Port);
+        var stream = client.GetStream();
+        await stream.WriteAsync(Encoding.ASCII.GetBytes(
+            $"GET /stream/{ChannelId} HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n"));
+        var responseHeader = await ReadHttpHeaderAsync(stream);
+        Assert.StartsWith("HTTP/1.1 200 OK\r\n", responseHeader);
+        Assert.Equal(header, await ReadExactlyAsync(stream, header.Length));
+
+        var audioTag2 = CreateTag(8, [0xAF, 1, 0xAA, 0xBB], timestamp: 200);
+        await source.ConsumeAsync(
+            new PcpChannelPacket(ChannelId, SessionId, 1, DataPacketType, 200, 200, Combine(header, [0x33, 0x44, 0x55], audioTag2),
+                new PcpStreamDiscontinuity(PreviousWirePosition: 100, ObservedWirePosition: 200, AbsolutePositionBeforeObservation: 100)),
+            CancellationToken.None);
+
+        Assert.Equal(audioTag2, await ReadExactlyAsync(stream, audioTag2.Length));
+    }
+
+    [Fact]
+    public async Task Stream_SplitFlvHeaderAcrossPackets_IsNotMisclassifiedAsNonFlv()
+    {
+        string? readyUrl = null;
+        await using var host = new PcpHttpFlvPlaybackHost(streamUrlReady: url => readyUrl = url);
+        host.Start();
+        await using var source = host.Create(ChannelId, SessionId);
+        var header = CreateFlvHeader();
+        await source.ConsumeAsync(CreatePacket(0, HeadPacketType, header[..4]), CancellationToken.None);
+        Assert.Null(readyUrl);
+        await source.ConsumeAsync(CreatePacket(1, HeadPacketType, header[4..8]), CancellationToken.None);
+        Assert.Null(readyUrl);
+        await source.ConsumeAsync(CreatePacket(2, HeadPacketType, header[8..]), CancellationToken.None);
+        Assert.Equal(host.StreamUrlFor(ChannelId), readyUrl);
+    }
+
+    [Fact]
     public async Task Requests_RejectDisallowedHostAndAnyOriginWith403AcrossAllEndpoints()
     {
         await using var host = new PcpHttpFlvPlaybackHost(

@@ -469,6 +469,42 @@ public sealed class NovaBackupServiceTests
         }
         Assert.False((await fixture.Service.RestoreAsync(invalidPresetsZip)).Succeeded);
 
+        if (OperatingSystem.IsWindows())
+        {
+            // 9. 混在スラッシュのスナップショット保存先（UNC/デバイスパスバイパス）
+            var mixedSlashZip = Path.Combine(fixture.Root, "mixed-slash-shot.zip");
+            using (var archive = ZipFile.Open(mixedSlashZip, ZipArchiveMode.Create))
+            {
+                WriteZipJson(archive, NovaBackupArchive.ManifestEntryName, new NovaBackupManifest(1, "v0.7.3", DateTimeOffset.UtcNow, [NovaBackupArchive.EmbeddedPlayerWindowEntryName]));
+                WriteZipText(archive, NovaBackupArchive.EmbeddedPlayerWindowEntryName, """{"Volume":80,"Muted":false,"ScreenshotOutputDirectory":"\\/attacker\\share"}""");
+            }
+            Assert.False((await fixture.Service.RestoreAsync(mixedSlashZip)).Succeeded);
+
+            // 10. お気に入り別の不正カスタム通知音パス
+            var unsafeFavSoundJsonPath = Path.Combine(fixture.Root, "unsafe-fav-sound.json");
+            await new JsonGenesisFavoriteChannelStore(unsafeFavSoundJsonPath).SaveAsync(
+                [GenesisFavoriteChannel.FromChannel(CreateSampleChannel("Evil", "55555555555555555555555555555555")) with { CustomNotificationSoundPath = @"\\attacker\share\a.wav" }],
+                CancellationToken.None);
+            var unsafeFavSoundZip = Path.Combine(fixture.Root, "unsafe-fav-sound.zip");
+            using (var archive = ZipFile.Open(unsafeFavSoundZip, ZipArchiveMode.Create))
+            {
+                WriteZipJson(archive, NovaBackupArchive.ManifestEntryName, new NovaBackupManifest(1, "v0.7.3", DateTimeOffset.UtcNow, [NovaBackupArchive.FavoritesEntryName]));
+                WriteZipText(archive, NovaBackupArchive.FavoritesEntryName, await File.ReadAllTextAsync(unsafeFavSoundJsonPath));
+            }
+            var unsafeFavSoundResult = await fixture.Service.RestoreAsync(unsafeFavSoundZip);
+            Assert.False(unsafeFavSoundResult.Succeeded);
+            Assert.Contains("favorites.json", unsafeFavSoundResult.Message, StringComparison.Ordinal);
+
+            // 11. 相対パスの録画保存先
+            var relativeRecZip = Path.Combine(fixture.Root, "relative-rec.zip");
+            using (var archive = ZipFile.Open(relativeRecZip, ZipArchiveMode.Create))
+            {
+                WriteZipJson(archive, NovaBackupArchive.ManifestEntryName, new NovaBackupManifest(1, "v0.7.3", DateTimeOffset.UtcNow, [NovaBackupArchive.SettingsEntryName]));
+                WriteZipJson(archive, NovaBackupArchive.SettingsEntryName, new NovaOptions { RecordingOutputDirectory = @"..\..\Temp" });
+            }
+            Assert.False((await fixture.Service.RestoreAsync(relativeRecZip)).Succeeded);
+        }
+
         // お気に入り・配信プリセットが一切汚れていないこと
         Assert.Single(fixture.ApplicationState.Favorites.Snapshot);
         Assert.Equal("KeepMe", fixture.ApplicationState.Favorites.Snapshot[0].Name);

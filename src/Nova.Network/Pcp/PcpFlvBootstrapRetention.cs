@@ -297,6 +297,12 @@ internal sealed class PcpFlvBootstrapRetention
             return false;
         }
 
+        // FLV 仕様上 StreamID（byte 8..10）は常に 0。
+        if (_tagHeader[8] != 0 || _tagHeader[9] != 0 || _tagHeader[10] != 0)
+        {
+            return false;
+        }
+
         _currentDataSize = ReadUInt24(_tagHeader.AsSpan(1, 3));
         _currentTagBytesObserved = 0;
         _currentTagPrefixLength = 0;
@@ -323,6 +329,7 @@ internal sealed class PcpFlvBootstrapRetention
         }
 
         _currentTagRemaining = totalLength - TagHeaderLength;
+        _tagHeaderLength = 0;
         return true;
     }
 
@@ -336,7 +343,23 @@ internal sealed class PcpFlvBootstrapRetention
             ? IsCompleteTag(_currentTag, _currentDataSize)
             : previousTagSizeValid;
 
-        if (_currentTag is not null && completeTagValid)
+        if (!completeTagValid)
+        {
+            // PreviousTagSize 不一致＝タグ境界破損確定のため、以降の追跡を打ち切ってクライアント側再同期に委ねる。
+            _disabled = true;
+            _currentTag = null;
+            _currentTagOffset = 0;
+            _currentTagRemaining = 0;
+            _currentTagType = 0;
+            _currentDataSize = 0;
+            _currentTagBytesObserved = 0;
+            _currentTagPrefixLength = 0;
+            _previousTagSizeProbeLength = 0;
+            _tagHeaderLength = 0;
+            return;
+        }
+
+        if (_currentTag is not null)
         {
             var body = _currentTag.AsSpan(TagHeaderLength, _currentDataSize);
             switch (_currentTagType)
