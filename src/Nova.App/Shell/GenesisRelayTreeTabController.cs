@@ -104,6 +104,18 @@ internal sealed class GenesisRelayTreeTabController
         RefreshScrollBarTheme();
     }
 
+    internal void UpdateItemHeight(uint dpi)
+    {
+        if (_relayTreeChannels == 0 || !IsWindow(_relayTreeChannels))
+        {
+            return;
+        }
+
+        var height = Math.Max(1, GenesisMainWindowLayout.Scale(22, dpi));
+        _ = SendMessageW(_relayTreeChannels, 0x0153, nuint.MaxValue, height);
+        _ = SendMessageW(_relayTreeChannels, 0x0153, 0, height);
+    }
+
     internal void RefreshTheme()
     {
         RefreshScrollBarTheme();
@@ -126,7 +138,7 @@ internal sealed class GenesisRelayTreeTabController
             _ = InvalidateRect(_relayTreeBody, 0, true);
         }
 
-        foreach (var control in new[] { _relayTreeDetails, _relayTreeRefresh, _relayTreeMask, _relayTreeChannels })
+        foreach (var control in new[] { _relayTreeTitle, _relayTreeSummary, _relayTreeDetails, _relayTreeRefresh, _relayTreeMask, _relayTreeChannels })
         {
             if (control != 0 && IsWindow(control))
             {
@@ -342,7 +354,7 @@ internal sealed class GenesisRelayTreeTabController
             }
 
             var padX = _host.Scale(10);
-            var padY = _host.Scale(6);
+            var padY = _host.Scale(5);
             bounds.Left += padX;
             bounds.Right -= padX;
             bounds.Top += padY;
@@ -367,7 +379,7 @@ internal sealed class GenesisRelayTreeTabController
             }
 
             var headerBox = bounds;
-            headerBox.Bottom = Math.Min(bounds.Bottom, bounds.Top + _host.Scale(18));
+            headerBox.Bottom = Math.Min(bounds.Bottom, bounds.Top + _host.Scale(17));
             _host.DrawCardLabel(
                 dc,
                 headerBox,

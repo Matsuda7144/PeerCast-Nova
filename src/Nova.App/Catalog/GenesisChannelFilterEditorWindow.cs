@@ -14,10 +14,15 @@ internal static class GenesisChannelFilterEditorWindow
     internal const string Title = "チャンネルフィルタ";
     private const int TabCount = 5;
     private const uint PaintMessage = 0x000F, EraseBkgndMessage = 0x0014, NcDestroyMessage = 0x0082;
-    private const uint SetFocusMessage = 0x0007, KillFocusMessage = 0x0008, EnableMessage = 0x000A;
-    private const uint DrawItemMessage = 0x002B, CommandMessage = 0x0111, CloseMessage = 0x0010;
+    private const uint SetFocusMessage = 0x0007, KillFocusMessage = 0x0008, EnableMessage = 0x000A, GetDlgCodeMessage = 0x0087;
+    private const uint DrawItemMessage = 0x002B, KeyDownMessage = 0x0100, CommandMessage = 0x0111, CloseMessage = 0x0010;
     private const uint CtlColorEdit = 0x0133, CtlColorBtn = 0x0135, CtlColorStatic = 0x0138;
     private const uint MouseMoveMessage = 0x0200, MouseLeaveMessage = 0x02A3;
+    private const uint DpiChangedMessage = 0x02E0;
+    private const uint ThemeChangedMessage = 0x8000 + 0x733;
+    private const nuint VkReturn = 0x0D;
+    private const uint BmClickMessage = 0x00F5;
+    private const nuint DlgcButton = 0x2000, DlgcDefPushButton = 0x0010, DlgcUndefPushButton = 0x0020;
     private const nuint ControlSubclassId = 0x43464554;
 
     private static readonly string[] TabLabels = ["基本検索", "AND検索", "NOT検索", "数値・状態", "詳細設定"];
@@ -201,10 +206,14 @@ internal static class GenesisChannelFilterEditorWindow
         }
         finally
         {
-            handle?.Dispose();
             if (wasEnabled && IsWindow(owner))
             {
                 _ = EnableWindow(owner, true);
+            }
+
+            handle?.Dispose();
+            if (wasEnabled && IsWindow(owner))
+            {
                 _ = SetForegroundWindow(owner);
             }
         }
@@ -239,6 +248,12 @@ internal static class GenesisChannelFilterEditorWindow
                 case CommandMessage when ((wParam >> 16) & 0xffff) == 0:
                     state.Command((int)(wParam & 0xffff));
                     return 0;
+                case ThemeChangedMessage:
+                    state.ApplyTheme();
+                    return 0;
+                case DpiChangedMessage:
+                    state.ApplyDpi((uint)(wParam & 0xffff), lParam);
+                    return 0;
             }
         }
 
@@ -264,6 +279,17 @@ internal static class GenesisChannelFilterEditorWindow
                 return 1;
             }
 
+            if (message == GetDlgCodeMessage)
+            {
+                return unchecked((nint)(DlgcButton | (state.IsDefaultButton(control) ? DlgcDefPushButton : DlgcUndefPushButton)));
+            }
+
+            if (message == KeyDownMessage && wParam == VkReturn)
+            {
+                _ = SendMessageW(control, BmClickMessage, 0, 0);
+                return 0;
+            }
+
             if (message == MouseMoveMessage)
             {
                 state.SetHover(control);
@@ -286,13 +312,13 @@ internal static class GenesisChannelFilterEditorWindow
         return DefSubclassProc(control, message, wParam, lParam);
     }
 
-    internal sealed class State(
-        nint window,
-        nint instance,
-        GenesisChannelFilterRule initialRule,
-        Func<GenesisChannelFilterRule, (bool Saved, string? ErrorMessage)> onSave,
-        uint dpi)
+    internal sealed class State
     {
+        private readonly nint window;
+        private readonly nint instance;
+        private readonly GenesisChannelFilterRule initialRule;
+        private readonly Func<GenesisChannelFilterRule, (bool Saved, string? ErrorMessage)> onSave;
+        private uint dpi;
         private const int OkButtonId = 1;
         private const int CancelButtonId = 2;
         private const int NameId = 10;
@@ -321,11 +347,12 @@ internal static class GenesisChannelFilterEditorWindow
         private const int StatusId = 400;
 
         private readonly Dictionary<int, nint> _controls = [];
+        private readonly List<(nint Handle, int X, int Y, int Width, int Height)> _controlLayout = [];
         private readonly List<nint> _editControls = [];
         private readonly HashSet<nint> _ownerDrawButtons = [];
         private readonly List<nint>[] _tabPanels = Enumerable.Range(0, TabCount).Select(_ => new List<nint>()).ToArray();
         private readonly int[] _customColors = new int[16];
-        private readonly GenesisGuiNextWindowChrome? _chrome = GenesisGuiNextWindowChrome.TryCreate(window);
+        private readonly GenesisGuiNextWindowChrome? _chrome;
         private nint _panelBrush = CreateSolidBrush((uint)GenesisGuiNextDesign.Panel);
         private nint _inputBrush = CreateSolidBrush((uint)GenesisGuiNextDesign.Input);
         private nint _hoverControl;
@@ -333,11 +360,36 @@ internal static class GenesisChannelFilterEditorWindow
         private int _closed;
         private int _resourcesDisposed;
 
+        internal State(
+            nint window,
+            nint instance,
+            GenesisChannelFilterRule initialRule,
+            Func<GenesisChannelFilterRule, (bool Saved, string? ErrorMessage)> onSave,
+            uint dpi)
+        {
+            this.window = window;
+            this.instance = instance;
+            this.initialRule = initialRule;
+            this.onSave = onSave;
+            this.dpi = dpi;
+            _chrome = GenesisGuiNextWindowChrome.TryCreate(window);
+            GenesisGuiNextDesign.ThemeChanged += OnDesignThemeChanged;
+        }
+
+        private void OnDesignThemeChanged()
+        {
+            if (Open && IsWindow(window))
+            {
+                _ = PostMessageW(window, ThemeChangedMessage, 0, 0);
+            }
+        }
+
         public bool Open => Volatile.Read(ref _closed) == 0;
         public bool Saved { get; private set; }
         public nint NameControl => _controls[NameId];
         internal bool IsEdit(nint control) => _editControls.Contains(control);
         internal bool IsOwnerDrawButton(nint control) => _ownerDrawButtons.Contains(control);
+        internal bool IsDefaultButton(nint control) => _controls.TryGetValue(OkButtonId, out var ok) && ok == control;
 
         private nint Add(int id, string type, string text, int x, int y, int width, int height, uint extra = 0, int? tabIndex = null)
         {
@@ -372,6 +424,7 @@ internal static class GenesisChannelFilterEditorWindow
                 return 0;
             }
 
+            _controlLayout.Add((control, x, y, width, height));
             _ = GenesisWindowUiFont.Apply(control);
             if (type == "EDIT")
             {
@@ -827,6 +880,61 @@ internal static class GenesisChannelFilterEditorWindow
             return true;
         }
 
+        internal void ApplyTheme()
+        {
+            if (!Open)
+            {
+                return;
+            }
+
+            var nextPanel = CreateSolidBrush((uint)GenesisGuiNextDesign.Panel);
+            if (nextPanel != 0)
+            {
+                var old = _panelBrush;
+                _panelBrush = nextPanel;
+                if (old != 0) _ = DeleteObject(old);
+            }
+
+            var nextInput = CreateSolidBrush((uint)GenesisGuiNextDesign.Input);
+            if (nextInput != 0)
+            {
+                var old = _inputBrush;
+                _inputBrush = nextInput;
+                if (old != 0) _ = DeleteObject(old);
+            }
+
+            _chrome?.Refresh();
+            _ = RedrawWindow(window, 0, 0, 0x0085);
+        }
+
+        internal void ApplyDpi(uint newDpi, nint lParam)
+        {
+            if (!Open)
+            {
+                return;
+            }
+
+            dpi = newDpi == 0 ? 96u : newDpi;
+            if (lParam != 0)
+            {
+                var bounds = Marshal.PtrToStructure<Win32Rect>(lParam);
+                _ = SetWindowPos(window, 0, bounds.Left, bounds.Top, bounds.Right - bounds.Left, bounds.Bottom - bounds.Top, 0x0014);
+            }
+
+            foreach (var item in _controlLayout)
+            {
+                _ = MoveWindow(
+                    item.Handle,
+                    GenesisMainWindowLayout.Scale(item.X, dpi),
+                    GenesisMainWindowLayout.Scale(item.Y, dpi),
+                    GenesisMainWindowLayout.Scale(item.Width, dpi),
+                    GenesisMainWindowLayout.Scale(item.Height, dpi),
+                    false);
+            }
+
+            _ = RedrawWindow(window, 0, 0, 0x0085);
+        }
+
         public void Close() => Interlocked.Exchange(ref _closed, 1);
 
         internal void DisposeResources()
@@ -836,6 +944,7 @@ internal static class GenesisChannelFilterEditorWindow
                 return;
             }
 
+            GenesisGuiNextDesign.ThemeChanged -= OnDesignThemeChanged;
             _chrome?.Dispose();
             if (_panelBrush != 0) { _ = DeleteObject(_panelBrush); _panelBrush = 0; }
             if (_inputBrush != 0) { _ = DeleteObject(_inputBrush); _inputBrush = 0; }

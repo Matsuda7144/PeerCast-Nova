@@ -196,6 +196,10 @@ public sealed class GenesisRelayTreeTests
             Assert.Equal(width, layout.Body.Width);
             Assert.True(layout.Body.Bottom < layout.Details.Top);
             Assert.True(layout.Details.Height >= 100);
+
+            var tallLayout = new GenesisGuiNextRelayTreeLayout(width, 600);
+            Assert.Equal(118, tallLayout.Details.Height);
+            Assert.True(tallLayout.Body.Bottom < tallLayout.Details.Top);
         }
         Assert.Contains("情報未取得", GenesisGuiNextRelayTreePresentation.From(GenesisRelayTreeSnapshot.Empty(Channel)).Tree);
         Assert.Contains("チャンネルを選択", GenesisGuiNextRelayTreePresentation.From(GenesisRelayTreeSnapshot.Empty()).Tree);

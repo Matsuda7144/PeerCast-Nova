@@ -68,6 +68,7 @@ internal sealed partial class GenesisIntegratedSettingsController
         _notifySound,
         _connectionIpv6,
         _connectionWan,
+        _connectionSmartRelay,
         _connectionAutoMapping,
         _ypEnabled,
         _lowLatencyPlayback,

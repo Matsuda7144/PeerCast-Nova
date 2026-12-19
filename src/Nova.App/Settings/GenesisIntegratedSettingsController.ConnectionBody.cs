@@ -88,6 +88,17 @@ internal sealed partial class GenesisIntegratedSettingsController
 
         if (message is 0x0135 or 0x0138)
         {
+            if (message == 0x0138 && data != 0 && controller._connectionInputs.Contains(data))
+            {
+                var brush = controller._host.PrepareDarkControl(value, GetParent(window));
+                if (!IsWindowEnabled(data))
+                {
+                    _ = SetTextColor((nint)value, (uint)GenesisGuiNextDesign.DisabledText);
+                }
+
+                return brush;
+            }
+
             return controller._host.PrepareStaticControl(value, GetParent(window));
         }
 
