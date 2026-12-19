@@ -2,6 +2,7 @@ using System.Diagnostics;
 using PeerCast.Nova.Core.Recording;
 using PeerCast.Nova.Foundation.Threading;
 using PeerCast.Nova.Network.Pcp;
+using PeerCast.Nova.Playback;
 using PeerCast.Nova.Windows;
 
 namespace PeerCast.Nova.App;
@@ -347,6 +348,15 @@ internal sealed partial class NovaDailyHttpFlvPlaybackController :
                 active.Attachment?.ReadPeerCounts?.Invoke(), Stopwatch.GetElapsedTime(active.StartTimestamp),
                 Stopwatch.GetElapsedTime(active.CatalogTimestamp));
         }
+    }
+
+    private LibMpvPlaybackChannelStatus? ReadLibMpvChannelStatus(
+        ActivePlayback? active,
+        Guid id,
+        PlaybackMediaContainer container = PlaybackMediaContainer.FlashVideo)
+    {
+        var info = ReadPlayerInfo(active, id);
+        return info is null ? null : GenesisPlayerChannelInfo.ToLibMpvChannelStatus(info, container);
     }
 
     private sealed class ActivePlayback(PcpHttpFlvPlaybackHost host)

@@ -18,6 +18,7 @@ internal sealed record DailyPlaybackPlayerSource(
     public Func<string>? TimeshiftLiveUrlBuilder { get; init; }
     public Func<TimeSpan, TimeSpan, CancellationToken, ValueTask<LibMpvClipExportResult>>? ClipExportHandler { get; init; }
     public string? ClipOutputDirectory { get; init; }
+    public Func<LibMpvPlaybackChannelStatus?>? ChannelStatusProvider { get; init; }
 }
 
 internal interface IDailyPlaybackPlayerLauncher

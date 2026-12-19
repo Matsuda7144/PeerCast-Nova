@@ -183,6 +183,70 @@ internal sealed partial class LibMpvPlaybackWindowHost
         y >= layout.VideoRect.Top &&
         y < layout.VideoRect.Bottom;
 
+    internal static WindowRectangle ComputeStatusBarLabelRect(int clientWidth, int clientHeight, int statusTop)
+    {
+        var safeWidth = Math.Max(0, clientWidth);
+        var safeHeight = Math.Max(0, clientHeight);
+        var rightAreaWidth = VolumeButtonWidth + ClockWidth + 8;
+        var right = Math.Max(0, safeWidth - rightAreaWidth);
+        if (right <= 16 || statusTop >= safeHeight)
+        {
+            return default;
+        }
+
+        return new WindowRectangle
+        {
+            Left = 6,
+            Top = statusTop + 1,
+            Right = right,
+            Bottom = safeHeight,
+        };
+    }
+
+    internal static WindowRectangle ComputeStatusBarClockRect(int clientWidth, int clientHeight, int statusTop)
+    {
+        var safeWidth = Math.Max(0, clientWidth);
+        var safeHeight = Math.Max(0, clientHeight);
+        if (statusTop >= safeHeight)
+        {
+            return default;
+        }
+
+        var left = Math.Max(0, safeWidth - VolumeButtonWidth - ClockWidth - 4);
+        var right = Math.Max(left, safeWidth - VolumeButtonWidth - 4);
+        return new WindowRectangle
+        {
+            Left = left,
+            Top = statusTop + 1,
+            Right = right,
+            Bottom = safeHeight,
+        };
+    }
+
+    internal static WindowRectangle ComputeStatusBarTooltipRect(int clientWidth, int clientHeight, int statusTop, bool hidden)
+    {
+        var safeWidth = Math.Max(0, clientWidth);
+        var safeHeight = Math.Max(0, clientHeight);
+        if (hidden || statusTop >= safeHeight)
+        {
+            return default;
+        }
+
+        var right = Math.Max(0, safeWidth - VolumeButtonWidth);
+        if (right <= 0)
+        {
+            return default;
+        }
+
+        return new WindowRectangle
+        {
+            Left = 0,
+            Top = statusTop,
+            Right = right,
+            Bottom = safeHeight,
+        };
+    }
+
     private PlaybackClientLayout GetCurrentLayout(int clientWidth, int clientHeight) =>
         ComputeClientLayout(
             clientWidth,
@@ -283,42 +347,36 @@ internal sealed partial class LibMpvPlaybackWindowHost
                 try
                 {
                     _ = SetBkMode(hdc, BkModeTransparent);
-                    var rightAreaWidth = VolumeButtonWidth + ClockWidth + 8;
-                    var baseStatus = string.IsNullOrWhiteSpace(_options.StatusLabel)
+                    var fallbackLabel = string.IsNullOrWhiteSpace(_options.StatusLabel)
                         ? _options.Title
                         : _options.StatusLabel;
-                    var loudnessBadge = FormatLoudnessNormalizationBadge(LoudnessNormalization);
-                    if (!string.IsNullOrEmpty(loudnessBadge))
-                    {
-                        baseStatus = $"{baseStatus} {loudnessBadge}";
-                    }
+                    var channelStatus = Volatile.Read(ref _channelStatus);
+                    var videoStats = Volatile.Read(ref _lastVideoStats);
                     var stats = Volatile.Read(ref _statusStatsText);
-                    var statusText = string.IsNullOrWhiteSpace(stats)
-                        ? baseStatus
-                        : $"{baseStatus}  {stats}";
-                    if (client.Right - rightAreaWidth > 16)
+                    var statusText = LibMpvPlaybackStatusBarFormatter.FormatLeftText(
+                        fallbackLabel,
+                        _options.StatusModePrefix,
+                        channelStatus,
+                        videoStats,
+                        stats,
+                        LoudnessNormalization);
+                    var labelRect = ComputeStatusBarLabelRect(client.Right, client.Bottom, statusTop);
+                    if (labelRect.Right > labelRect.Left)
                     {
-                        var labelRect = new WindowRectangle
-                        {
-                            Left = 6,
-                            Top = statusTop + 1,
-                            Right = client.Right - rightAreaWidth,
-                            Bottom = client.Bottom,
-                        };
                         _ = SetTextColor(hdc, ColorSecondaryText);
                         _ = DrawTextW(hdc, statusText, statusText.Length, ref labelRect, DrawTextSingleLineLeftEllipsis);
                     }
 
-                    var clockText = DateTime.Now.ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture);
-                    var clockRect = new WindowRectangle
+                    var clockText = LibMpvPlaybackStatusBarFormatter.FormatRightTimeText(
+                        channelStatus,
+                        Volatile.Read(ref _statusBarShowClock),
+                        DateTime.Now);
+                    var clockRect = ComputeStatusBarClockRect(client.Right, client.Bottom, statusTop);
+                    if (clockRect.Right > clockRect.Left)
                     {
-                        Left = Math.Max(0, client.Right - VolumeButtonWidth - ClockWidth - 4),
-                        Top = statusTop + 1,
-                        Right = Math.Max(0, client.Right - VolumeButtonWidth - 4),
-                        Bottom = client.Bottom,
-                    };
-                    _ = SetTextColor(hdc, ColorSecondaryText);
-                    _ = DrawTextW(hdc, clockText, clockText.Length, ref clockRect, DrawTextSingleLineRight);
+                        _ = SetTextColor(hdc, ColorSecondaryText);
+                        _ = DrawTextW(hdc, clockText, clockText.Length, ref clockRect, DrawTextSingleLineRight);
+                    }
                 }
                 finally
                 {
@@ -431,9 +489,142 @@ internal sealed partial class LibMpvPlaybackWindowHost
             _ = MoveWindow(_volumeButton, volumeX, layout.StatusBarTop + 1, VolumeButtonWidth, StatusBarHeight - 1, true);
         }
 
+        UpdateStatusTooltipRect(clientWidth, clientHeight, layout.StatusBarTop);
+
         if (_window != 0)
         {
             _ = InvalidateRect(_window, 0, true);
         }
+    }
+
+    private void CreateStatusTooltip(nint instance, nint window)
+    {
+        if (window == 0)
+        {
+            return;
+        }
+
+        var tooltip = CreateWindowExW(
+            WindowExStyleTopMost,
+            TooltipClassName,
+            string.Empty,
+            TooltipStyleAlwaysTipNoPrefix,
+            0,
+            0,
+            0,
+            0,
+            window,
+            0,
+            instance,
+            0);
+        if (tooltip == 0)
+        {
+            return;
+        }
+
+        _ = SendMessageW(tooltip, TtmSetMaxTipWidth, 0, 560);
+        _ = SendMessageW(tooltip, TtmSetDelayTime, TtdtAutoPop, 20_000);
+        var initialText = LibMpvPlaybackStatusBarFormatter.FormatTooltipText(
+            string.IsNullOrWhiteSpace(_options.StatusLabel) ? _options.Title : _options.StatusLabel,
+            Volatile.Read(ref _channelStatus),
+            Volatile.Read(ref _lastVideoStats));
+        var toolInfo = new ToolInfo
+        {
+            Size = (uint)Marshal.SizeOf<ToolInfo>(),
+            Flags = TtfSubclass,
+            Window = window,
+            Id = StatusTooltipToolId,
+            Rect = default,
+            Instance = instance,
+            Text = initialText,
+        };
+        _ = SendMessageW(tooltip, TtmAddToolW, 0, ref toolInfo);
+        _statusTooltip = tooltip;
+        _lastStatusTooltipText = initialText;
+    }
+
+    private void DestroyStatusTooltip()
+    {
+        if (_statusTooltip != 0 && IsWindow(_statusTooltip))
+        {
+            _ = DestroyWindow(_statusTooltip);
+        }
+
+        _statusTooltip = 0;
+        _lastStatusTooltipText = null;
+    }
+
+    private void UpdateStatusTooltipRect(int clientWidth, int clientHeight, int statusTop)
+    {
+        if (_statusTooltip == 0 || _window == 0 || !IsWindow(_statusTooltip))
+        {
+            return;
+        }
+
+        var toolInfo = new ToolInfo
+        {
+            Size = (uint)Marshal.SizeOf<ToolInfo>(),
+            Window = _window,
+            Id = StatusTooltipToolId,
+            Rect = ComputeStatusBarTooltipRect(clientWidth, clientHeight, statusTop, _fullscreen || _miniPlayer),
+        };
+        _ = SendMessageW(_statusTooltip, TtmNewToolRectW, 0, ref toolInfo);
+    }
+
+    private void SyncStatusTooltip(nint window)
+    {
+        if (_statusTooltip == 0 || window == 0 || !IsWindow(_statusTooltip))
+        {
+            return;
+        }
+
+        var text = LibMpvPlaybackStatusBarFormatter.FormatTooltipText(
+            string.IsNullOrWhiteSpace(_options.StatusLabel) ? _options.Title : _options.StatusLabel,
+            Volatile.Read(ref _channelStatus),
+            Volatile.Read(ref _lastVideoStats));
+        if (string.Equals(text, _lastStatusTooltipText, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        var toolInfo = new ToolInfo
+        {
+            Size = (uint)Marshal.SizeOf<ToolInfo>(),
+            Window = window,
+            Id = StatusTooltipToolId,
+            Text = text,
+        };
+        _ = SendMessageW(_statusTooltip, TtmUpdateTipTextW, 0, ref toolInfo);
+        _lastStatusTooltipText = text;
+    }
+
+    private bool TryHandleStatusBarClockClick(nint window, nint lParam)
+    {
+        if (_fullscreen || _miniPlayer || !GetClientRect(window, out var client))
+        {
+            return false;
+        }
+
+        var channelStatus = Volatile.Read(ref _channelStatus);
+        if (channelStatus?.Uptime is null)
+        {
+            return false;
+        }
+
+        var layout = GetCurrentLayout(client.Right - client.Left, client.Bottom - client.Top);
+        var clockRect = ComputeStatusBarClockRect(client.Right - client.Left, client.Bottom - client.Top, layout.StatusBarTop);
+        var x = unchecked((short)(lParam.ToInt64() & 0xFFFF));
+        var y = unchecked((short)((lParam.ToInt64() >> 16) & 0xFFFF));
+        if (x < clockRect.Left || x >= clockRect.Right || y < clockRect.Top || y >= clockRect.Bottom)
+        {
+            return false;
+        }
+
+        var nextShowClock = !Volatile.Read(ref _statusBarShowClock);
+        Volatile.Write(ref _statusBarShowClock, nextShowClock);
+        UpdateSavedWindowState(s => s with { StatusBarShowClock = nextShowClock });
+        OsdMessageRequested?.Invoke(nextShowClock ? "時間表示: 現在時刻" : "時間表示: 配信経過時間", 1500);
+        _ = InvalidateRect(window, 0, false);
+        return true;
     }
 }

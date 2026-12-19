@@ -52,6 +52,21 @@ internal static class Win32WindowNativeMethods
         public byte[]? Reserved;
     }
 
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    internal struct ToolInfo
+    {
+        public uint Size;
+        public uint Flags;
+        public nint Window;
+        public nuint Id;
+        public WindowRectangle Rect;
+        public nint Instance;
+        [MarshalAs(UnmanagedType.LPWStr)]
+        public string? Text;
+        public nint LParam;
+        public nint Reserved;
+    }
+
     [StructLayout(LayoutKind.Sequential)]
     internal struct WindowPoint
     {
@@ -251,6 +266,9 @@ internal static class Win32WindowNativeMethods
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     internal static extern nint SendMessageW(nint window, uint message, nuint wParam, string lParam);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    internal static extern nint SendMessageW(nint window, uint message, nuint wParam, ref ToolInfo lParam);
 
     [DllImport("user32.dll", SetLastError = true)]
     internal static extern int GetMessageW(

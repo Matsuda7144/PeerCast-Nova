@@ -37,6 +37,7 @@ internal interface ILibMpvPlaybackWindow : IAsyncDisposable
     event Action<bool>? EffectiveMuteChanged { add { } remove { } }
     event Action<string, int>? OsdMessageRequested { add { } remove { } }
     void UpdateStatusStats(string? statsText) { }
+    void UpdateChannelStatus(LibMpvPlaybackChannelStatus? status) { }
     void UpdateVideoStats(LibMpvPlaybackStats stats) { }
     void UpdateTimeshiftProgress(double positionSeconds, double durationSeconds, double? cacheEndSeconds, bool isRecordingActive, bool? isPaused) { }
     Task Closed { get; }

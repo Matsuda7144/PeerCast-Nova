@@ -315,6 +315,28 @@ internal sealed partial class LibMpvPlaybackWindowHost
         }
     }
 
+    private void UpdateCaptionOverlayForCursor(nint window)
+    {
+        if ((!_borderless && !_miniPlayer) || _fullscreen || _captionOverlay is null ||
+            window == 0 || IsIconic(window) ||
+            !GetWindowRect(window, out var outer) || !GetCursorPos(out var point))
+        {
+            HideCaptionOverlay();
+            return;
+        }
+
+        var inHotZone = LibMpvPlaybackCaptionOverlay.IsScreenPointInHotZone(outer, point.X, point.Y);
+        var overOverlay = _captionOverlay.ContainsScreenPoint(point.X, point.Y);
+        if (inHotZone || overOverlay)
+        {
+            ShowCaptionOverlay(window);
+        }
+        else
+        {
+            HideCaptionOverlay();
+        }
+    }
+
     private void ShowCaptionOverlay(nint window)
     {
         if ((!_borderless && !_miniPlayer) || _fullscreen || _captionOverlay is null || window == 0 || IsIconic(window))
@@ -364,15 +386,16 @@ internal sealed partial class LibMpvPlaybackWindowHost
 
     private void CheckCaptionOverlayHover(nint window)
     {
-        if ((!_borderless && !_miniPlayer) || _fullscreen || window == 0 || IsIconic(window) || !GetCursorPos(out var point))
+        if ((!_borderless && !_miniPlayer) || _fullscreen || window == 0 || IsIconic(window) ||
+            !GetWindowRect(window, out var outer) || !GetCursorPos(out var point))
         {
             HideCaptionOverlay();
             return;
         }
 
-        var overOwner = IsScreenPointInWindow(window, point.X, point.Y);
+        var inHotZone = LibMpvPlaybackCaptionOverlay.IsScreenPointInHotZone(outer, point.X, point.Y);
         var overOverlay = _captionOverlay is not null && _captionOverlay.ContainsScreenPoint(point.X, point.Y);
-        if (!overOwner && !overOverlay)
+        if (!inHotZone && !overOverlay)
         {
             HideCaptionOverlay();
         }
@@ -449,7 +472,7 @@ internal sealed partial class LibMpvPlaybackWindowHost
             }
 
             _ = UpdateWindow(window);
-            ShowCaptionOverlay(window);
+            UpdateCaptionOverlayForCursor(window);
         }
         else
         {
@@ -470,7 +493,7 @@ internal sealed partial class LibMpvPlaybackWindowHost
             }
 
             _ = UpdateWindow(window);
-            ShowCaptionOverlay(window);
+            UpdateCaptionOverlayForCursor(window);
         }
     }
 

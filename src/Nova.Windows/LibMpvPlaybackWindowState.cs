@@ -31,7 +31,8 @@ internal sealed record LibMpvPlaybackWindowState(
     List<string>? BbsNgIds = null,
     LibMpvHardwareDecodeMode HardwareDecodeMode = LibMpvHardwareDecodeMode.AutoSafe,
     string? ScreenshotOutputDirectory = null,
-    bool ExclusiveAudioFocusEnabled = false)
+    bool ExclusiveAudioFocusEnabled = false,
+    bool StatusBarShowClock = false)
 {
     public const int MinVideoWidth = 160;
     public const int MinVideoHeight = 90;
@@ -342,7 +343,8 @@ internal sealed record LibMpvPlaybackWindowState(
                AreStringListsEqual(BbsNgIds, other.BbsNgIds, StringComparison.Ordinal) &&
                HardwareDecodeMode == other.HardwareDecodeMode &&
                string.Equals(ScreenshotOutputDirectory, other.ScreenshotOutputDirectory, StringComparison.OrdinalIgnoreCase) &&
-               ExclusiveAudioFocusEnabled == other.ExclusiveAudioFocusEnabled;
+               ExclusiveAudioFocusEnabled == other.ExclusiveAudioFocusEnabled &&
+               StatusBarShowClock == other.StatusBarShowClock;
     }
 
     public override int GetHashCode()
@@ -373,6 +375,7 @@ internal sealed record LibMpvPlaybackWindowState(
         hash.Add(HardwareDecodeMode);
         hash.Add(ScreenshotOutputDirectory, StringComparer.OrdinalIgnoreCase);
         hash.Add(ExclusiveAudioFocusEnabled);
+        hash.Add(StatusBarShowClock);
         if (MouseGestureBindings is not null)
         {
             foreach (var pair in MouseGestureBindings.OrderBy(static entry => entry.Key, StringComparer.Ordinal))

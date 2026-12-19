@@ -83,7 +83,10 @@ internal sealed partial class NovaDailyHttpFlvPlaybackController
             var info = ReadPlayerInfo(active, source.ChannelId.Value);
             active.Player = await playerLauncher.LaunchAsync(
                 new(streamUrl, host.PlaylistUrlFor(source.ChannelId),
-                    info?.Metadata.Name ?? channel.Name, info is null ? channel.ContactUrl : info.Metadata.ContactUrl),
+                    info?.Metadata.Name ?? channel.Name, info is null ? channel.ContactUrl : info.Metadata.ContactUrl)
+                {
+                    ChannelStatusProvider = () => ReadLibMpvChannelStatus(active, source.ChannelId.Value),
+                },
                 startupCancellation.Token).ConfigureAwait(false);
             _setStatus($"{channel.Name}: 再生中");
             _ = ObservePlaybackEndAsync(active, channel.Name, channel.Source);
@@ -200,7 +203,10 @@ internal sealed partial class NovaDailyHttpFlvPlaybackController
             var info = ReadPlayerInfo(additional, source.ChannelId.Value);
             additional.Player = await playerLauncher.LaunchAsync(
                 new(streamUrl, host.PlaylistUrlFor(source.ChannelId),
-                    info?.Metadata.Name ?? channel.Name, info is null ? channel.ContactUrl : info.Metadata.ContactUrl),
+                    info?.Metadata.Name ?? channel.Name, info is null ? channel.ContactUrl : info.Metadata.ContactUrl)
+                {
+                    ChannelStatusProvider = () => ReadLibMpvChannelStatus(additional, source.ChannelId.Value),
+                },
                 startupCancellation.Token).ConfigureAwait(false);
             _setStatus(promotedToPrimary ? $"{channel.Name}: 再生中" : $"{channel.Name}: 別ウィンドウで再生中");
             _ = ObservePlaybackEndAsync(additional, channel.Name, channel.Source);
