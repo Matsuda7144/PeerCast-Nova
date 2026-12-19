@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+- **内蔵プレイヤー再生開始時のループバック HTTP ストリームタイムアウト不具合を修正**:
+  - `PcpHttpFlvPlaybackSession` / `PcpHttpFlvClientSink` に FLV タグ境界アライメントおよび再同期（`PcpFlvClientStreamAligner`）を追加し、途中参加や上流の途中チャンク開始で前タグの残骸バイト列がブートストラップ直後に混入して `libmpv timed out opening the loopback HTTP stream.` が発生する不具合を修正しました。
+  - `LibMpvPlaybackPlayerLauncher` の初期統計ポーリング（`PollStatsAsync`）が `MPV_EVENT_FILE_LOADED` 完了まで待機するようにし、ストリームオープン中の不要な同期 `mpv_get_property` 競合を解消しました。
+
 - **リレーツリー画面の下部詳細ペインおよび操作ボタンのデザイン統一**:
   - リレーツリー画面下部の選択ノード詳細エリア（`GenesisRelayTreeTabController.PaintDetails`）に、他タブと同じ `Panel` 背景＋1px `Border` 枠線のカード描画を適用し、先頭行を見出し色（`Text`）、2 行目以降を補足色（`SecondaryText`）で表示するようにしました。
   - 右上の「更新」「IP: 非表示」ボタンを 1px 枠線・中央揃え・ホバー／フォーカス／選択下線（IP 表示中）付きのモダン描画へ統一し、`WM_ERASEBKGND` 抑止とテーマ変更時の再描画を追加しました。

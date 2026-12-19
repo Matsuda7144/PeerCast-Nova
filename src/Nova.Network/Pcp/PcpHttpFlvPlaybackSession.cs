@@ -175,7 +175,14 @@ internal sealed class PcpHttpFlvPlaybackSession :
     public bool TryAddClient(
         IPcpRelayChildSink sink,
         out PcpRelayChildRegistration? registration,
-        out PcpFlvBootstrapPayloadSnapshot? bootstrap)
+        out PcpFlvBootstrapPayloadSnapshot? bootstrap) =>
+        TryAddClient(sink, out registration, out bootstrap, out _);
+
+    public bool TryAddClient(
+        IPcpRelayChildSink sink,
+        out PcpRelayChildRegistration? registration,
+        out PcpFlvBootstrapPayloadSnapshot? bootstrap,
+        out PcpFlvStreamAlignmentState alignment)
     {
         ArgumentNullException.ThrowIfNull(sink);
 
@@ -187,18 +194,21 @@ internal sealed class PcpHttpFlvPlaybackSession :
             {
                 registration = null;
                 bootstrap = null;
+                alignment = default;
                 return false;
             }
 
             // Snapshot and child registration share this lock with ConsumeAsync,
             // so no packet can fall between bootstrap and live delivery.
-            bootstrap = _bootstrap.StatusSnapshot.HeaderRetained
+            var hasFlvHeader = _bootstrap.StatusSnapshot.HeaderRetained;
+            bootstrap = hasFlvHeader
                 ? _bootstrap.Snapshot()
                 : new PcpFlvBootstrapPayloadSnapshot(
                     _genericHead is null ? ReadOnlyMemory<byte>.Empty : _genericHead.ToArray(),
                     default,
                     default,
                     default);
+            alignment = hasFlvHeader ? _bootstrap.CaptureAlignmentState() : default;
             return true;
         }
     }

@@ -66,6 +66,28 @@ public sealed class LibMpvPlaybackPlayerLauncherTests
     }
 
     [Fact]
+    public async Task StatsPollingWaitsUntilFileLoadedBeforeReadingMpvProperties()
+    {
+        using var dll = new TestLibrary();
+        using var timeout = new CancellationTokenSource(TestTimeout);
+        var client = new ControlledClient();
+        var window = new ControlledWindow(() => Assert.Equal(1, client.DisposeCount));
+        var launcher = new LibMpvPlaybackPlayerLauncher(dll.Path, _ => client, _ => new(window));
+
+        var launching = launcher.LaunchAsync(Source, timeout.Token).AsTask();
+        await client.Loaded.Task.WaitAsync(timeout.Token);
+
+        // FileLoaded 前に 250ms 待機しても同期 mpv_get_property（TryReadStats）が呼ばれないこと。
+        await Task.Delay(250, timeout.Token);
+        Assert.Equal(0, client.StatsReadCount);
+
+        client.Signal(LibMpvPlaybackEvent.FileLoaded);
+        await using var player = await launching.WaitAsync(timeout.Token);
+        await client.StatsRead.Task.WaitAsync(timeout.Token);
+        Assert.True(client.StatsReadCount >= 1);
+    }
+
+    [Fact]
     public async Task CancellationDuringStreamOpenWakesClientAndReleasesWindow()
     {
         using var dll = new TestLibrary();
@@ -1180,6 +1202,9 @@ public sealed class LibMpvPlaybackPlayerLauncherTests
         public string? CurrentAudioDevice { get; set; }
         public int ReloadCount { get; private set; }
         public int DisposeCount { get; private set; }
+        private int _statsReadCount;
+        public int StatsReadCount => Volatile.Read(ref _statsReadCount);
+        public TaskCompletionSource StatsRead { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public void LoadFile(
             string streamUrl, PlaybackMediaContainer container, uint windowId, LibMpvPlaybackAudioState initialAudio, bool lowLatency)
@@ -1210,7 +1235,12 @@ public sealed class LibMpvPlaybackPlayerLauncherTests
         public void ShowOsdText(string text, int durationMs) => OsdMessages.Add((text, durationMs));
         public bool SaveScreenshot(string filePath) => true;
         public void SetVideoAdjustment(LibMpvVideoAdjustment adjustment) { }
-        public LibMpvPlaybackStats? TryReadStats() => null;
+        public LibMpvPlaybackStats? TryReadStats()
+        {
+            Interlocked.Increment(ref _statsReadCount);
+            StatsRead.TrySetResult();
+            return null;
+        }
         public LibMpvPlaybackEvent WaitForEvent() => _events.Reader.ReadAsync().AsTask().GetAwaiter().GetResult();
         public void Wakeup() => Signal(LibMpvPlaybackEvent.Other);
         public void Dispose() => DisposeCount++;

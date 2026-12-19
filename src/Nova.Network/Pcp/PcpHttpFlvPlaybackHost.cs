@@ -303,7 +303,7 @@ public sealed class PcpHttpFlvPlaybackHost :
             sink = new PcpHttpFlvClientSink(
                 connection,
                 _options.WriteTimeout, StartupObserver);
-            if (!source.TryAddClient(sink, out registration, out var bootstrap) ||
+            if (!source.TryAddClient(sink, out registration, out var bootstrap, out var alignment) ||
                 registration is null ||
                 bootstrap is null)
             {
@@ -311,6 +311,8 @@ public sealed class PcpHttpFlvPlaybackHost :
                     .ConfigureAwait(false);
                 return;
             }
+
+            sink.ConfigureFlvAlignment(alignment);
 
             var contentType = source.ResolveContentType(
                 _playerChannelInfo?.Invoke(source.ChannelIdValue)?.Metadata);
@@ -781,12 +783,16 @@ internal sealed class PcpHttpFlvClientSink :
     private readonly TcpTransportConnection _connection;
     private readonly TimeSpan _writeTimeout;
     private readonly PcpHttpFlvStartupLifetime _startup;
+    private readonly PcpFlvClientStreamAligner _aligner = new();
 
     public Task StartupCompletion => _startup.StartupCompletion;
     public Task StartupCancellationCompletion => _startup.CancellationCompletion;
     public void RequestStartupCancellation() => _startup.RequestCancellation();
     public void EndStartup() => _startup.EndStartup();
     public Task DisposeAfterWorkerAsync(Task workerCompletion) => _startup.DisposeAfterWorkerAsync(workerCompletion);
+
+    internal void ConfigureFlvAlignment(PcpFlvStreamAlignmentState alignment) =>
+        _aligner.Configure(alignment);
 
     public PcpHttpFlvClientSink(
         TcpTransportConnection connection,
@@ -805,7 +811,13 @@ internal sealed class PcpHttpFlvClientSink :
     {
         ArgumentNullException.ThrowIfNull(packet);
         await _startup.StartupCompletion.WaitAsync(cancellationToken).ConfigureAwait(false);
-        await WriteAsync(packet.Payload, cancellationToken).ConfigureAwait(false);
+        var aligned = _aligner.Process(packet.Payload);
+        if (aligned.IsEmpty)
+        {
+            return;
+        }
+
+        await WriteAsync(aligned, cancellationToken).ConfigureAwait(false);
     }
 
     public Task WriteResponseHeaderAsync(
