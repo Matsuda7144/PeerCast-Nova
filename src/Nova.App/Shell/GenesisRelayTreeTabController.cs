@@ -125,12 +125,21 @@ internal sealed class GenesisRelayTreeTabController
         {
             _ = InvalidateRect(_relayTreeBody, 0, true);
         }
+
+        foreach (var control in new[] { _relayTreeDetails, _relayTreeRefresh, _relayTreeMask, _relayTreeChannels })
+        {
+            if (control != 0 && IsWindow(control))
+            {
+                _ = InvalidateRect(control, 0, true);
+            }
+        }
     }
 
     internal void RefreshScrollBarTheme()
     {
         if (_relayTreeChannels != 0 && IsWindow(_relayTreeChannels))
         {
+            _ = SetWindowTheme(_relayTreeChannels, " ", " ");
             GenesisWin32ScrollBarTheme.ApplyComboBoxDropDownScrollBarTheme(_relayTreeChannels);
         }
 
@@ -236,10 +245,158 @@ internal sealed class GenesisRelayTreeTabController
             return false;
         }
 
-        return _host.DrawRecordingModeButton(
-            draw,
+        var selected = draw.ControlWindow == _relayTreeMask && !_maskTreeAddresses;
+        var disabled = (draw.ItemState & DrawItemDisabled) != 0;
+        var hot = _host.HoverControl == draw.ControlWindow;
+        var pressed = (draw.ItemState & 1) != 0;
+        var focused = (draw.ItemState & DrawItemFocused) != 0;
+        var colors = selected
+            ? GenesisGuiNextDesign.RecordingButtonColors(true, disabled, hot, pressed, focused)
+            : GenesisGuiNextDesign.TopButtonColors(false, disabled, hot, pressed, focused);
+        _host.FillRectangle(draw.DeviceContext, draw.ItemRectangle, colors.Background);
+        var box = draw.ItemRectangle;
+        using (var pen = new GenesisVisualPen(draw.DeviceContext, _host.Scale(1), colors.Border))
+        {
+            _ = GdiRectangle(draw.DeviceContext, box.Left, box.Top, box.Right, box.Bottom);
+        }
+
+        if (selected)
+        {
+            var underline = box;
+            underline.Top = Math.Max(underline.Top, underline.Bottom - _host.Scale(2));
+            _host.FillRectangle(draw.DeviceContext, underline, GenesisGuiNextDesign.Accent);
+        }
+
+        var pad = _host.Scale(5);
+        box.Left += pad;
+        box.Right -= pad;
+        _host.DrawCardLabel(
+            draw.DeviceContext,
+            box,
             _host.ReadControlText(draw.ControlWindow),
-            draw.ControlWindow == _relayTreeMask && !_maskTreeAddresses);
+            colors.Text,
+            _host.VisualFontHandle,
+            draw.ControlWindow,
+            DrawTextSingleLine | DrawTextVerticalCenter | 1 | 0x8000);
+        if (focused)
+        {
+            var focusPad = _host.Scale(3);
+            box.Top += focusPad;
+            box.Bottom -= focusPad;
+            _ = DrawFocusRect(draw.DeviceContext, ref box);
+        }
+
+        return true;
+    }
+
+    internal bool IsActionButton(nint control) =>
+        control != 0 && (control == _relayTreeRefresh || control == _relayTreeMask);
+
+    internal static (string Header, string Body) SplitDetailsHeaderAndBody(string text)
+    {
+        if (string.IsNullOrEmpty(text))
+        {
+            return (string.Empty, string.Empty);
+        }
+
+        var newlineIndex = text.IndexOf('\n');
+        if (newlineIndex < 0)
+        {
+            return (text.TrimEnd('\r'), string.Empty);
+        }
+
+        var header = text[..newlineIndex].TrimEnd('\r');
+        var body = text[(newlineIndex + 1)..].TrimStart('\r');
+        return (header, body);
+    }
+
+    internal bool PaintDetails(nint control, uint message)
+    {
+        if (!IsPageShown || control == 0 || control != _relayTreeDetails)
+        {
+            return false;
+        }
+
+        if (message == 0x0014)
+        {
+            return true;
+        }
+
+        if (message != WindowMessagePaint)
+        {
+            return false;
+        }
+
+        var dc = BeginPaint(control, out var paint);
+        try
+        {
+            if (dc == 0 || !GetClientRect(control, out var bounds))
+            {
+                return true;
+            }
+
+            _host.FillRectangle(dc, bounds, GenesisGuiNextDesign.Panel);
+            using (var border = new GenesisVisualPen(dc, _host.Scale(1), GenesisGuiNextDesign.Border))
+            {
+                _ = GdiRectangle(dc, bounds.Left, bounds.Top, bounds.Right, bounds.Bottom);
+            }
+
+            var padX = _host.Scale(10);
+            var padY = _host.Scale(6);
+            bounds.Left += padX;
+            bounds.Right -= padX;
+            bounds.Top += padY;
+            bounds.Bottom -= padY;
+            if (bounds.Right <= bounds.Left || bounds.Bottom <= bounds.Top)
+            {
+                return true;
+            }
+
+            var (header, body) = SplitDetailsHeaderAndBody(_host.ReadControlText(control));
+            if (string.IsNullOrEmpty(body))
+            {
+                _host.DrawCardLabel(
+                    dc,
+                    bounds,
+                    header,
+                    GenesisGuiNextDesign.SecondaryText,
+                    _host.VisualFontHandle,
+                    control,
+                    0x0010u | 0x8000);
+                return true;
+            }
+
+            var headerBox = bounds;
+            headerBox.Bottom = Math.Min(bounds.Bottom, bounds.Top + _host.Scale(18));
+            _host.DrawCardLabel(
+                dc,
+                headerBox,
+                header,
+                GenesisGuiNextDesign.Text,
+                _host.VisualFontHandle,
+                control,
+                DrawTextSingleLine | 0x8000);
+
+            if (headerBox.Bottom < bounds.Bottom)
+            {
+                var bodyBox = bounds;
+                bodyBox.Top = headerBox.Bottom;
+                _host.DrawCardLabel(
+                    dc,
+                    bodyBox,
+                    body,
+                    GenesisGuiNextDesign.SecondaryText,
+                    _host.VisualFontHandle,
+                    control,
+                    0x0010u | 0x8000);
+            }
+
+            return true;
+        }
+        finally
+        {
+            _ = EndPaint(control, ref paint);
+        }
     }
 
     private ChannelId? SynchronizeChannels()
@@ -333,7 +490,7 @@ internal sealed class GenesisRelayTreeTabController
         Place(_relayTreeMask, width - 160, 4, 148, 28);
         Place(_relayTreeSummary, 12, 38, width - 24, 22);
         Place(_relayTreeBody, layout.Body.Left, layout.Body.Top, layout.Body.Width, layout.Body.Height);
-        Place(_relayTreeDetails, 12, layout.Details.Top, width - 24, layout.Details.Height);
+        Place(_relayTreeDetails, 6, layout.Details.Top, Math.Max(1, width - 12), Math.Max(1, layout.Details.Height - 6));
         _ = _host.PresentText(_relayTreeMask, _maskTreeAddresses ? "IP: 非表示" : "IP: 表示中");
     }
 

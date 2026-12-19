@@ -83,6 +83,7 @@ internal sealed partial class GenesisGuiNextAppShellBridge
             if (state.PaintRecordingText(window, message)) return message == 0x0014 ? 1 : 0;
             if (message is 0x0007 or 0x0008) state.RefreshRecordingFocus(window);
             if (state.PaintChannelCardText(window, message)) return message == 0x0014 ? 1 : 0;
+            if (state.RelayTree.PaintDetails(window, message)) return message == 0x0014 ? 1 : 0;
             if (message is 0x0200 or 0x02A3) state.TrackControlHover(window, message);
             if ((window == GetParent(state.ListWindow) || window == (nint)owner) &&
                 message == 0x0014 && GetClientRect(window, out var rectangle))
@@ -109,10 +110,11 @@ internal sealed partial class GenesisGuiNextAppShellBridge
         internal nint ListBrush => _listBrush;
         internal nint HeaderBrush => _headerBrush;
         internal bool IsOwnerDrawVisualButton(nint window) =>
-            VisualButtons.Contains(window) || CardButtons.Contains(window) || RecordingToolbarControls.Contains(window);
+            VisualButtons.Contains(window) || CardButtons.Contains(window) || RecordingToolbarControls.Contains(window) || _relayTree.IsActionButton(window);
         internal bool IsCustomPaintedStatic(nint window) =>
             PaintTopStatus(window, 0x0014) || _settings.PaintText(window, 0x0014) ||
-            _publishing.PaintText(window, 0x0014) || PaintRecordingText(window, 0x0014) || PaintChannelCardText(window, 0x0014);
+            _publishing.PaintText(window, 0x0014) || PaintRecordingText(window, 0x0014) || PaintChannelCardText(window, 0x0014) ||
+            _relayTree.PaintDetails(window, 0x0014);
         private nint _hoverControl;
         private int _hoverRow = -1, _paintSelectedRow = -1;
         private nint _rowImages, _originalImages;
