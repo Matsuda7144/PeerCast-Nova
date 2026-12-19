@@ -406,6 +406,10 @@ internal static class Win32WindowNativeMethods
     [DllImport("user32.dll")]
     internal static extern nint SetFocus(nint window);
 
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool SetForegroundWindow(nint window);
+
     [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW", SetLastError = true)]
     internal static extern nint SetWindowLongPtrW(nint window, int index, nint newLong);
 

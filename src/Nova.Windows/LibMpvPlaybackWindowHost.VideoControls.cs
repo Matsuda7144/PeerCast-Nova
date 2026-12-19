@@ -219,7 +219,7 @@ internal sealed partial class LibMpvPlaybackWindowHost
 
     private void ToggleExclusiveAudioFocus()
     {
-        var next = !_exclusiveAudioFocusEnabled;
+        var next = !LibMpvExclusiveAudioFocusCoordinator.Shared.IsEnabled;
         _exclusiveAudioFocusEnabled = next;
         UpdateSavedWindowState(s => s with { ExclusiveAudioFocusEnabled = next });
         LibMpvExclusiveAudioFocusCoordinator.Shared.SetEnabled(next, _exclusiveFocusWindowId);

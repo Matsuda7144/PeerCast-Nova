@@ -172,6 +172,9 @@ internal sealed partial class LibMpvPlaybackPlayerLauncher
                 }
             }
 
+            using var sessionStop = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
+            var sessionToken = sessionStop.Token;
+
             void OnScreenshotClipboardRequested()
             {
                 async Task CopyToClipboardAsync()
@@ -181,14 +184,14 @@ internal sealed partial class LibMpvPlaybackPlayerLauncher
                         $"peercast_nova_clip_{Guid.NewGuid():N}.bmp");
                     try
                     {
-                        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
+                        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(sessionToken);
                         timeoutCts.CancelAfter(TimeSpan.FromSeconds(5));
                         var saved = await client.SaveScreenshotAsync(tempPath, timeoutCts.Token).ConfigureAwait(false);
                         if (saved && LibMpvClipboardImageHelper.TryCopyBmpFileToClipboard(tempPath))
                         {
                             client.ShowOsdText("スナップショットをクリップボードにコピーしました", 2500);
                         }
-                        else if (!_stop.IsCancellationRequested)
+                        else if (!sessionToken.IsCancellationRequested)
                         {
                             client.ShowOsdText("スナップショットのクリップボードコピーに失敗しました", 2500);
                         }
@@ -196,9 +199,12 @@ internal sealed partial class LibMpvPlaybackPlayerLauncher
                     catch (OperationCanceledException)
                     {
                     }
+                    catch (ObjectDisposedException)
+                    {
+                    }
                     catch
                     {
-                        if (!_stop.IsCancellationRequested)
+                        if (!sessionToken.IsCancellationRequested)
                         {
                             client.ShowOsdText("スナップショットのクリップボードコピーに失敗しました", 2500);
                         }
@@ -403,7 +409,7 @@ internal sealed partial class LibMpvPlaybackPlayerLauncher
                         3000);
                     try
                     {
-                        var result = await handler(start, end, _stop.Token).ConfigureAwait(false);
+                        var result = await handler(start, end, sessionToken).ConfigureAwait(false);
                         if (result.Succeeded && !string.IsNullOrWhiteSpace(result.OutputPath))
                         {
                             client.ShowOsdText(
@@ -489,9 +495,14 @@ internal sealed partial class LibMpvPlaybackPlayerLauncher
                     client.LoadFile(source.StreamUrl, source.Container, window.WindowId, startupAudio, _lowLatency, isTimeshift: false, hwdecMode);
                 }
                 var currentAudio = window.AudioState.Normalized();
+                var currentEffectiveMuted = window.EffectiveMuted;
                 if (currentAudio != initialAudio)
                 {
                     OnAudioStateChanged(currentAudio);
+                }
+                else if (currentEffectiveMuted != startupAudio.Muted)
+                {
+                    client.SetMuted(currentEffectiveMuted);
                 }
 
                 var initialLoudnessMode = window.LoudnessNormalization;
@@ -526,14 +537,16 @@ internal sealed partial class LibMpvPlaybackPlayerLauncher
             }
             finally
             {
+                sessionStop.Cancel();
                 statsStop.Cancel();
                 try
                 {
                     // 専用プレイヤーウィンドウ終了時のバックグラウンド統計ループ回収（ConfigureAwait(false) 完結のためデッドロックしない）。
                     statsTask.GetAwaiter().GetResult();
                 }
-                catch (OperationCanceledException)
+                catch
                 {
+                    // 統計ループの例外で後続のイベント購読解除をスキップさせない。
                 }
 
                 if (window.BbsSession is { } session)

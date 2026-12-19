@@ -352,8 +352,9 @@ internal sealed partial class LibMpvPlaybackWindowHost
         try
         {
             _ = SetBkMode(item.DeviceContext, BkModeTransparent);
-            _ = SetTextColor(item.DeviceContext, state.Muted ? ColorDisabledText : ColorText);
-            var text = state.Muted ? "MUTE" : $"{state.Volume}%";
+            var effectiveMuted = EffectiveMuted;
+            _ = SetTextColor(item.DeviceContext, effectiveMuted ? ColorDisabledText : ColorText);
+            var text = effectiveMuted ? "MUTE" : $"{state.Volume}%";
             var textRect = new WindowRectangle
             {
                 Left = rect.Left,

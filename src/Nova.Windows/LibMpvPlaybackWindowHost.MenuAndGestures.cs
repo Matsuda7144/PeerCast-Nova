@@ -285,7 +285,7 @@ internal sealed partial class LibMpvPlaybackWindowHost
                 AppendAudioDelaySubmenu(volumeMenu);
                 _ = AppendMenuW(
                     volumeMenu,
-                    MenuFlagString | (_exclusiveAudioFocusEnabled ? MenuFlagChecked : 0),
+                    MenuFlagString | (LibMpvExclusiveAudioFocusCoordinator.Shared.IsEnabled ? MenuFlagChecked : 0),
                     MenuCmdToggleExclusiveAudioFocus,
                     "アクティブ窓以外を自動ミュート");
                 _ = AppendMenuW(volumeMenu, MenuFlagString | (currentAudio.Muted ? MenuFlagChecked : 0), MenuCmdToggleMute, "ミュート (M)");

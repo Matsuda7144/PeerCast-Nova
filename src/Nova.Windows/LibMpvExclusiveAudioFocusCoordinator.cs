@@ -7,93 +7,117 @@ internal sealed class LibMpvExclusiveAudioFocusCoordinator
 {
     public static LibMpvExclusiveAudioFocusCoordinator Shared { get; } = new();
 
+    private readonly object _dispatchGate = new();
     private readonly object _gate = new();
     private readonly List<WindowEntry> _windows = [];
     private bool _enabled;
     private Guid? _activeWindowId;
 
+    public bool IsEnabled
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _enabled;
+            }
+        }
+    }
+
     public void Register(Guid windowId, Action<bool> setExclusiveMuted, bool initialEnabled)
     {
         ArgumentNullException.ThrowIfNull(setExclusiveMuted);
-        List<(Action<bool> Callback, bool Muted)> notifications;
-        lock (_gate)
+        lock (_dispatchGate)
         {
-            _windows.RemoveAll(entry => entry.Id == windowId);
-            _windows.Add(new WindowEntry(windowId, setExclusiveMuted));
-            if (_windows.Count == 1)
+            List<(Action<bool> Callback, bool Muted)> notifications;
+            lock (_gate)
             {
-                _enabled = initialEnabled;
-            }
-            else if (initialEnabled)
-            {
-                _enabled = true;
+                _windows.RemoveAll(entry => entry.Id == windowId);
+                _windows.Add(new WindowEntry(windowId, setExclusiveMuted));
+                if (_windows.Count == 1)
+                {
+                    _enabled = initialEnabled;
+                }
+                else if (initialEnabled)
+                {
+                    _enabled = true;
+                }
+
+                _activeWindowId = windowId;
+                notifications = CollectMuteUpdatesLocked();
             }
 
-            _activeWindowId = windowId;
-            notifications = CollectMuteUpdatesLocked();
+            DispatchNotifications(notifications);
         }
-
-        DispatchNotifications(notifications);
     }
 
     public void Unregister(Guid windowId)
     {
-        List<(Action<bool> Callback, bool Muted)> notifications;
-        lock (_gate)
+        lock (_dispatchGate)
         {
-            var removed = _windows.RemoveAll(entry => entry.Id == windowId);
-            if (removed == 0)
+            List<(Action<bool> Callback, bool Muted)> notifications;
+            lock (_gate)
             {
-                return;
+                var removed = _windows.RemoveAll(entry => entry.Id == windowId);
+                if (removed == 0)
+                {
+                    return;
+                }
+
+                if (_activeWindowId == windowId)
+                {
+                    _activeWindowId = _windows.Count > 0 ? _windows[^1].Id : null;
+                }
+
+                notifications = CollectMuteUpdatesLocked();
             }
 
-            if (_activeWindowId == windowId)
-            {
-                _activeWindowId = _windows.Count > 0 ? _windows[^1].Id : null;
-            }
-
-            notifications = CollectMuteUpdatesLocked();
+            DispatchNotifications(notifications);
         }
-
-        DispatchNotifications(notifications);
     }
 
     public void NotifyActivated(Guid windowId)
     {
-        List<(Action<bool> Callback, bool Muted)> notifications;
-        lock (_gate)
+        lock (_dispatchGate)
         {
-            if (!_windows.Any(entry => entry.Id == windowId))
+            List<(Action<bool> Callback, bool Muted)> notifications;
+            lock (_gate)
             {
-                return;
+                if (!_windows.Any(entry => entry.Id == windowId))
+                {
+                    return;
+                }
+
+                _activeWindowId = windowId;
+                notifications = CollectMuteUpdatesLocked();
             }
 
-            _activeWindowId = windowId;
-            notifications = CollectMuteUpdatesLocked();
+            DispatchNotifications(notifications);
         }
-
-        DispatchNotifications(notifications);
     }
 
     public void SetEnabled(bool enabled, Guid? activeWindowId = null)
     {
-        List<(Action<bool> Callback, bool Muted)> notifications;
-        lock (_gate)
+        lock (_dispatchGate)
         {
-            _enabled = enabled;
-            if (activeWindowId is { } targetId && _windows.Any(entry => entry.Id == targetId))
+            List<(Action<bool> Callback, bool Muted)> notifications;
+            lock (_gate)
             {
-                _activeWindowId = targetId;
-            }
-            else if (_activeWindowId is null && _windows.Count > 0)
-            {
-                _activeWindowId = _windows[^1].Id;
+                _enabled = enabled;
+                if (activeWindowId is { } targetId && _windows.Any(entry => entry.Id == targetId))
+                {
+                    _activeWindowId = targetId;
+                }
+                else if (_activeWindowId is null && _windows.Count > 0)
+                {
+                    _activeWindowId = _windows[^1].Id;
+                }
+
+                notifications = CollectMuteUpdatesLocked();
             }
 
-            notifications = CollectMuteUpdatesLocked();
+            DispatchNotifications(notifications);
         }
-
-        DispatchNotifications(notifications);
     }
 
     private List<(Action<bool> Callback, bool Muted)> CollectMuteUpdatesLocked()

@@ -669,6 +669,7 @@ internal sealed partial class LibMpvPlaybackWindowHost
             _ = AppendMenuW(menu, MenuFlagString, MenuCmdOpenBrowser, "ブラウザで開く");
 
             var trackFlags = BuildBbsThreadMenuTrackFlags(alignBottom, alignCenter);
+            _ = SetForegroundWindow(window);
             var selected = TrackPopupMenuEx(menu, trackFlags, anchor.X, anchor.Y, window, 0);
             if (selected == MenuCmdRefresh)
             {

@@ -207,7 +207,7 @@ internal sealed partial class LibMpvPlaybackWindowHost : IAsyncDisposable
     private const uint MenuCmdVolumeUp = 2180;
     private const uint MenuCmdVolumeDown = 2181;
     private const uint MenuCmdVolumePresetBase = 2182;
-    private const uint MenuCmdAudioDeviceBase = 2190;
+    private const uint MenuCmdAudioDeviceBase = 2300;
     private const uint MenuCmdToggleMouseGestures = 2200;
     private const uint MenuCmdShowGestureGuide = 2201;
     private const uint MenuCmdRightWheelBase = 2210;
@@ -626,6 +626,10 @@ internal sealed partial class LibMpvPlaybackWindowHost : IAsyncDisposable
                 IsBackground = true,
                 Name = "PeerCastNova-LibMpvWindow",
             };
+            if (OperatingSystem.IsWindows())
+            {
+                _thread.SetApartmentState(ApartmentState.STA);
+            }
             _thread.Start();
         }
 

@@ -409,24 +409,12 @@ internal sealed partial class LibMpvPlaybackPlayerLauncher : IDailyPlaybackPlaye
             _host.OsdMessageRequested -= OnOsdMessageRequested;
             _host.AudioDevicesProvider = null;
             _host.RememberedChannelVolumeCountProvider = null;
+            await _host.DisposeAsync().ConfigureAwait(false);
             if (_applyWindowStateMutation is not null)
             {
                 _host.WindowStateMutationRequested -= _applyWindowStateMutation;
             }
 
-            if (_windowStateStore is not null)
-            {
-                var last = _host.WindowState;
-                _ = _windowStateStore.Update(s => s with
-                {
-                    Left = last.Left,
-                    Top = last.Top,
-                    VideoWidth = last.VideoWidth,
-                    VideoHeight = last.VideoHeight,
-                });
-            }
-
-            await _host.DisposeAsync().ConfigureAwait(false);
             if (_bbsSession is not null)
             {
                 await _bbsSession.DisposeAsync().ConfigureAwait(false);
