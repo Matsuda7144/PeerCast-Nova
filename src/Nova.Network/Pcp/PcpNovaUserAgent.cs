@@ -4,7 +4,7 @@ namespace PeerCast.Nova.Network.Pcp;
 
 internal static class PcpNovaUserAgent
 {
-    private const string FallbackVersion = "0.7.3";
+    private const string FallbackVersion = "0.8.0";
 
     public static string Default { get; } = $"PeerCastNova/{ResolveProductVersion()}";
 
