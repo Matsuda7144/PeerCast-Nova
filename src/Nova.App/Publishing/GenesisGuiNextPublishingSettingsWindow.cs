@@ -178,7 +178,16 @@ internal sealed class GenesisGuiNextPublishingSettingsWindow : IGenesisPublishin
             }
         }
 
-        if (message == 0x020A) { _ = PostMessageW(state.Window, message, wParam, lParam); return 0; }
+        if (message == 0x020A)
+        {
+            if (isComboBox && SendMessageW(control, 0x0157, 0, 0) != 0) // CB_GETDROPPEDSTATE
+            {
+                return DefSubclassProc(control, message, wParam, lParam);
+            }
+
+            _ = PostMessageW(state.Window, message, wParam, lParam);
+            return 0;
+        }
         var action = ResolveKey(message, wParam, GetKeyState(0x10) < 0, isActionButton);
         switch (action)
         {
@@ -187,7 +196,14 @@ internal sealed class GenesisGuiNextPublishingSettingsWindow : IGenesisPublishin
                 var next = GetNextDlgTabItem(state.Window, control, action == GenesisPublishingSettingsKeyAction.Previous);
                 if (next != 0) _ = SetFocus(next);
                 return 0;
-            case GenesisPublishingSettingsKeyAction.Close: _ = PostMessageW(state.Window, Close, 0, 0); return 0;
+            case GenesisPublishingSettingsKeyAction.Close:
+                if (isComboBox && SendMessageW(control, 0x0157, 0, 0) != 0) // CB_GETDROPPEDSTATE
+                {
+                    return DefSubclassProc(control, message, wParam, lParam);
+                }
+
+                _ = PostMessageW(state.Window, Close, 0, 0);
+                return 0;
             case GenesisPublishingSettingsKeyAction.ActivateButton: _ = SendMessageW(control, 0x00F5, 0, 0); return 0;
         }
         return DefSubclassProc(control, message, wParam, lParam);
@@ -218,8 +234,9 @@ internal sealed class GenesisGuiNextPublishingSettingsWindow : IGenesisPublishin
         private Task _save = Task.CompletedTask;
         private bool _ready, _saving;
         private volatile bool _saveFailed;
+        private enum StatusTone { Warning, Success, Error }
         private int _scroll, _page;
-        private uint _statusColor = (uint)GenesisGuiNextDesign.Warning;
+        private StatusTone _statusTone = StatusTone.Warning;
         private int _closed;
         internal bool Closed => Volatile.Read(ref _closed) != 0;
 
@@ -285,7 +302,7 @@ internal sealed class GenesisGuiNextPublishingSettingsWindow : IGenesisPublishin
                 !Add("STATIC", "内部PCPポート (1～65535)", 0, 20, 656, 240, 24) ||
                 !Add("EDIT", "", 1008, 272, 654, 160, inputH, style: 0x10080) ||
                 !Add("STATIC", "公開IPv4（WANのみ・任意）", 0, 20, 700, 240, 24) ||
-                !Add("EDIT", "", 1009, 272, 698, 320, inputH, style: 0x10080) ||
+                !Add("EDIT", "", 1009, 272, 698, 320, inputH, true, 0x10080) ||
                 !Add("STATIC", "外部ポート (1～65535)", 0, 20, 742, 240, 24) ||
                 !Add("EDIT", "", 1010, 272, 740, 160, inputH, style: 0x10080) ||
                 !Add("STATIC", "YP Announce", 0, 20, 782, 200, 24) ||
@@ -442,11 +459,11 @@ internal sealed class GenesisGuiNextPublishingSettingsWindow : IGenesisPublishin
             EnableInputs(true);
             if (_saveFailed)
             {
-                _statusColor = (uint)GenesisGuiNextDesign.Warning;
+                _statusTone = StatusTone.Warning;
                 SetText(StatusId, "保存の完了を確認できませんでした。保存済みの値を再確認してください。");
                 return;
             }
-            _statusColor = _editor.Result.Saved ? (uint)GenesisGuiNextDesign.Success : (uint)GenesisGuiNextDesign.Warning;
+            _statusTone = _editor.Result.Saved ? StatusTone.Success : StatusTone.Warning;
             Initialize();
             if (_editor.Result.Field is { } field)
             {
@@ -597,7 +614,11 @@ internal sealed class GenesisGuiNextPublishingSettingsWindow : IGenesisPublishin
                     using var pen = new GenesisVisualPen(
                         dc,
                         Scale(1, Dpi),
-                        focus == edit ? GenesisGuiNextDesign.Accent : GenesisGuiNextDesign.Border);
+                        !IsWindowEnabled(edit)
+                            ? GenesisGuiNextDesign.Separator
+                            : focus == edit
+                                ? GenesisGuiNextDesign.Accent
+                                : GenesisGuiNextDesign.Border);
                     _ = GdiRectangle(
                         dc,
                         point.X - 1,
@@ -632,18 +653,35 @@ internal sealed class GenesisGuiNextPublishingSettingsWindow : IGenesisPublishin
         {
             var item = _controls.FirstOrDefault(item => item.Handle == control);
             if (item is null) return;
+            var height = _comboControls.Contains(control) ? GenesisGuiNextSettingsLayout.InputHeight : item.Height;
             var top = Scale(item.Y, Dpi);
-            var bottom = Scale(item.Y + item.Height + 8, Dpi);
+            var bottom = Scale(item.Y + height + 8, Dpi);
+            var previousScroll = _scroll;
             if (top < _scroll) _scroll = top;
             else if (bottom > _scroll + _page) _scroll = bottom - _page;
-            ApplyLayout();
+            if (_scroll != previousScroll) ApplyLayout();
         }
         internal nint Color(nint dc, nint control, bool edit)
         {
+            var isEdit = edit || (control != 0 && _editControls.Contains(control));
+            if (isEdit)
+            {
+                var enabled = control == 0 || IsWindowEnabled(control);
+                _ = SetTextColor(dc, (uint)(enabled ? GenesisGuiNextDesign.Text : GenesisGuiNextDesign.DisabledText));
+                _ = SetBkColor(dc, EditBackground);
+                return _editBrush;
+            }
+
             var id = GetDlgCtrlID(control);
-            _ = SetTextColor(dc, id == StatusId ? _statusColor : id is 1030 or 1031 ? (uint)GenesisGuiNextDesign.Accent : TextColor);
-            _ = SetBkColor(dc, edit ? EditBackground : Background);
-            return edit ? _editBrush : _brush;
+            var statusColor = _statusTone switch
+            {
+                StatusTone.Success => (uint)GenesisGuiNextDesign.Success,
+                StatusTone.Error => (uint)GenesisGuiNextDesign.Recording,
+                _ => (uint)GenesisGuiNextDesign.Warning,
+            };
+            _ = SetTextColor(dc, id == StatusId ? statusColor : id is 1030 or 1031 ? (uint)GenesisGuiNextDesign.Accent : TextColor);
+            _ = SetBkColor(dc, Background);
+            return _brush;
         }
         private static void FillSolid(nint dc, Win32Rect rect, int color)
         {
@@ -705,24 +743,31 @@ internal sealed class GenesisGuiNextPublishingSettingsWindow : IGenesisPublishin
             using var borderPen = new GenesisVisualPen(item.DeviceContext, Scale(1, dpi), colors.Border);
             var borderBox = item.ItemRectangle;
             _ = GdiRectangle(item.DeviceContext, borderBox.Left, borderBox.Top, borderBox.Right, borderBox.Bottom);
-            _ = SetBkMode(item.DeviceContext, 1);
-            _ = SetTextColor(item.DeviceContext, colors.Text);
-            var previousFont = SelectObject(item.DeviceContext, SendMessageW(item.ControlWindow, 0x0031, 0, 0));
+            var font = SendMessageW(item.ControlWindow, 0x0031, 0, 0);
+            var previousFont = font != 0 ? SelectObject(item.DeviceContext, font) : 0;
             var textBox = item.ItemRectangle;
-            var pad = Scale(5, dpi);
-            textBox.Left += pad;
-            textBox.Right -= pad;
-            _ = DrawTextW(item.DeviceContext, isSave ? "保存" : "キャンセル", -1, ref textBox, 0x0825);
-            if (previousFont != 0 && previousFont != -1) _ = SelectObject(item.DeviceContext, previousFont);
-            if ((item.ItemState & 0x10) != 0)
+            try
             {
-                var focusPad = Scale(3, dpi);
-                textBox.Top += focusPad;
-                textBox.Bottom -= focusPad;
-                _ = DrawFocusRect(item.DeviceContext, ref textBox);
+                _ = SetBkMode(item.DeviceContext, 1);
+                _ = SetTextColor(item.DeviceContext, colors.Text);
+                var pad = Scale(5, dpi);
+                textBox.Left += pad;
+                textBox.Right -= pad;
+                _ = DrawTextW(item.DeviceContext, isSave ? "保存" : "キャンセル", -1, ref textBox, 0x0825);
+                if ((item.ItemState & 0x10) != 0)
+                {
+                    var focusPad = Scale(3, dpi);
+                    textBox.Top += focusPad;
+                    textBox.Bottom -= focusPad;
+                    _ = DrawFocusRect(item.DeviceContext, ref textBox);
+                }
+            }
+            finally
+            {
+                if (previousFont != 0 && previousFont != -1) _ = SelectObject(item.DeviceContext, previousFont);
             }
         }
-        internal void ShowFailure() { if (!Closed) { _statusColor = (uint)GenesisGuiNextDesign.Recording; SetText(StatusId, "操作を完了できませんでした。入力内容を確認してください。"); } }
+        internal void ShowFailure() { if (!Closed) { _statusTone = StatusTone.Error; SetText(StatusId, "操作を完了できませんでした。入力内容を確認してください。"); } }
         internal void CloseNative(bool restoreFocus)
         {
             if (Closed) return;

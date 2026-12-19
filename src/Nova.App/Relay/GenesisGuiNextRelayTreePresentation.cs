@@ -78,6 +78,7 @@ internal sealed record GenesisGuiNextRelayTreePresentation(string Tree, string S
 internal sealed record GenesisGuiNextRelayTreeLayout(int Width, int Height = 400)
 {
     internal static bool Applies(GenesisGuiNextTab tab) => tab == GenesisGuiNextTab.RelayTree;
-    internal GenesisGuiNextAppShellPlacement.WindowRectangle Body => new(0, 64, Width, Math.Max(144, Height - 116));
-    internal GenesisGuiNextAppShellPlacement.WindowRectangle Details => new(12, Math.Max(156, Height - 104), Width - 12, Height);
+    private int DetailsHeight => Height >= 400 ? 118 : 104;
+    internal GenesisGuiNextAppShellPlacement.WindowRectangle Body => new(0, 64, Width, Math.Max(144, Height - DetailsHeight - 12));
+    internal GenesisGuiNextAppShellPlacement.WindowRectangle Details => new(12, Math.Max(156, Height - DetailsHeight), Width - 12, Height);
 }

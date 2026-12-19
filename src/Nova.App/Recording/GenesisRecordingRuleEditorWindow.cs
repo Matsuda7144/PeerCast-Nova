@@ -12,11 +12,16 @@ internal static class GenesisRecordingRuleEditorWindow
     internal const string Title = "録画ルール";
     internal static readonly string[] MatchModes = ["完全一致", "一部一致", "正規表現"];
     private const uint CompletedMessage = 0x8000 + 0x731;
+    private const uint ThemeChangedMessage = 0x8000 + 0x732;
     private const uint PaintMessage = 0x000F, EraseBkgndMessage = 0x0014, NcDestroyMessage = 0x0082, NcPaintMessage = 0x0085;
-    private const uint SetFocusMessage = 0x0007, KillFocusMessage = 0x0008, EnableMessage = 0x000A;
-    private const uint DrawItemMessage = 0x002B, CommandMessage = 0x0111, CloseMessage = 0x0010;
+    private const uint SetFocusMessage = 0x0007, KillFocusMessage = 0x0008, EnableMessage = 0x000A, GetDlgCodeMessage = 0x0087;
+    private const uint DrawItemMessage = 0x002B, KeyDownMessage = 0x0100, CommandMessage = 0x0111, CloseMessage = 0x0010;
     private const uint CtlColorEdit = 0x0133, CtlColorListBox = 0x0134, CtlColorBtn = 0x0135, CtlColorStatic = 0x0138;
     private const uint MouseMoveMessage = 0x0200, LeftButtonDownMessage = 0x0201, LeftButtonUpMessage = 0x0202, CaptureChangedMessage = 0x0215, MouseLeaveMessage = 0x02A3;
+    private const uint DpiChangedMessage = 0x02E0;
+    private const nuint VkReturn = 0x0D;
+    private const uint BmClickMessage = 0x00F5;
+    private const nuint DlgcButton = 0x2000, DlgcDefPushButton = 0x0010, DlgcUndefPushButton = 0x0020;
     private const nuint ControlSubclassId = 0x52524554;
     private const int SaveButtonId = 1, CancelButtonId = 2, StatusLabelId = 24, HintLabelId = 26;
     private static readonly ConcurrentDictionary<nint, State> States = new();
@@ -159,8 +164,9 @@ internal static class GenesisRecordingRuleEditorWindow
         finally
         {
             editor.Cancel(); // Cancel the attempt, never dispose the application repository.
+            if (wasEnabled && IsWindow(owner)) _ = EnableWindow(owner, true);
             handle?.Dispose();
-            if (wasEnabled && IsWindow(owner)) { _ = EnableWindow(owner, true); _ = SetForegroundWindow(owner); }
+            if (wasEnabled && IsWindow(owner)) _ = SetForegroundWindow(owner);
         }
     }
 
@@ -218,6 +224,12 @@ internal static class GenesisRecordingRuleEditorWindow
                 case CompletedMessage:
                     state.Complete();
                     return 0;
+                case ThemeChangedMessage:
+                    state.ApplyTheme();
+                    return 0;
+                case DpiChangedMessage:
+                    state.ApplyDpi((uint)(wParam & 0xffff), lParam);
+                    return 0;
             }
         }
         return DefWindowProcW(window, message, wParam, lParam);
@@ -240,6 +252,17 @@ internal static class GenesisRecordingRuleEditorWindow
             if (message == EraseBkgndMessage)
             {
                 return 1;
+            }
+
+            if (message == GetDlgCodeMessage)
+            {
+                return unchecked((nint)(DlgcButton | (state.IsDefaultButton(control) ? DlgcDefPushButton : DlgcUndefPushButton)));
+            }
+
+            if (message == KeyDownMessage && wParam == VkReturn)
+            {
+                _ = SendMessageW(control, BmClickMessage, 0, 0);
+                return 0;
             }
 
             if (message == MouseMoveMessage)
@@ -283,21 +306,45 @@ internal static class GenesisRecordingRuleEditorWindow
         return DefSubclassProc(control, message, wParam, lParam);
     }
 
-    internal sealed class State(nint window, nint instance, GenesisRecordingRuleEditor editor, GenesisRecordingRuleDraft draft, uint dpi)
+    internal sealed class State
     {
+        private readonly nint window;
+        private readonly nint instance;
+        private readonly GenesisRecordingRuleEditor editor;
+        private uint dpi;
         private readonly Dictionary<int, nint> controls = [];
+        private readonly List<(nint Handle, int X, int Y, int Width, int Height)> _controlLayout = [];
         private readonly List<nint> _editControls = [];
         private readonly List<nint> _comboControls = [];
         private readonly HashSet<nint> _ownerDrawButtons = [];
-        private readonly GenesisGuiNextWindowChrome? _chrome = GenesisGuiNextWindowChrome.TryCreate(window);
+        private readonly GenesisGuiNextWindowChrome? _chrome;
         private nint _panelBrush = CreateSolidBrush((uint)GenesisGuiNextDesign.Panel);
         private nint _inputBrush = CreateSolidBrush((uint)GenesisGuiNextDesign.Input);
         private nint _hoverControl;
-        private GenesisRecordingRuleDraft frozen = draft;
+        private GenesisRecordingRuleDraft frozen;
         private GenesisRecordingRuleEditorResult? completed;
         private Task? saveOperation;
         private int closed;
         private int _resourcesDisposed;
+
+        internal State(nint window, nint instance, GenesisRecordingRuleEditor editor, GenesisRecordingRuleDraft draft, uint dpi)
+        {
+            this.window = window;
+            this.instance = instance;
+            this.editor = editor;
+            frozen = draft;
+            this.dpi = dpi;
+            _chrome = GenesisGuiNextWindowChrome.TryCreate(window);
+            GenesisGuiNextDesign.ThemeChanged += OnDesignThemeChanged;
+        }
+
+        private void OnDesignThemeChanged()
+        {
+            if (Open && IsWindow(window))
+            {
+                _ = PostMessageW(window, ThemeChangedMessage, 0, 0);
+            }
+        }
 
         public bool Open => Volatile.Read(ref closed) == 0;
         public uint Dpi => dpi;
@@ -305,6 +352,7 @@ internal static class GenesisRecordingRuleEditorWindow
         internal bool IsEdit(nint control) => _editControls.Contains(control);
         internal bool IsComboBox(nint control) => _comboControls.Contains(control);
         internal bool IsOwnerDrawButton(nint control) => _ownerDrawButtons.Contains(control);
+        internal bool IsDefaultButton(nint control) => controls.TryGetValue(SaveButtonId, out var save) && save == control;
 
         private nint Add(int id, string type, string text, int x, int y, int width, int height, uint extra = 0)
         {
@@ -324,6 +372,7 @@ internal static class GenesisRecordingRuleEditorWindow
                 return 0;
             }
 
+            _controlLayout.Add((value, x, y, width, height));
             _ = GenesisWindowUiFont.Apply(value);
             if (type == "EDIT")
             {
@@ -581,6 +630,71 @@ internal static class GenesisRecordingRuleEditorWindow
             }
             _ = RedrawWindow(window, 0, 0, 0x0085);
         }
+        internal void ApplyTheme()
+        {
+            if (!Open)
+            {
+                return;
+            }
+
+            var nextPanel = CreateSolidBrush((uint)GenesisGuiNextDesign.Panel);
+            if (nextPanel != 0)
+            {
+                var old = _panelBrush;
+                _panelBrush = nextPanel;
+                if (old != 0) _ = DeleteObject(old);
+            }
+
+            var nextInput = CreateSolidBrush((uint)GenesisGuiNextDesign.Input);
+            if (nextInput != 0)
+            {
+                var old = _inputBrush;
+                _inputBrush = nextInput;
+                if (old != 0) _ = DeleteObject(old);
+            }
+
+            _chrome?.Refresh();
+            foreach (var combo in _comboControls)
+            {
+                GenesisGuiNextModalTheme.ConfigureComboBox(combo, dpi);
+            }
+
+            _ = RedrawWindow(window, 0, 0, 0x0085);
+        }
+
+        internal void ApplyDpi(uint newDpi, nint lParam)
+        {
+            if (!Open)
+            {
+                return;
+            }
+
+            dpi = newDpi == 0 ? 96u : newDpi;
+            if (lParam != 0)
+            {
+                var bounds = Marshal.PtrToStructure<Win32Rect>(lParam);
+                _ = SetWindowPos(window, 0, bounds.Left, bounds.Top, bounds.Right - bounds.Left, bounds.Bottom - bounds.Top, 0x0014);
+            }
+
+            foreach (var item in _controlLayout)
+            {
+                _ = MoveWindow(
+                    item.Handle,
+                    GenesisMainWindowLayout.Scale(item.X, dpi),
+                    GenesisMainWindowLayout.Scale(item.Y, dpi),
+                    GenesisMainWindowLayout.Scale(item.Width, dpi),
+                    GenesisMainWindowLayout.Scale(item.Height, dpi),
+                    false);
+            }
+
+            foreach (var combo in _comboControls)
+            {
+                GenesisGuiNextModalTheme.ConfigureComboBox(combo, dpi);
+            }
+
+            _ = RedrawWindow(window, 0, 0, 0x0085);
+        }
+
         public void Close() { Interlocked.Exchange(ref closed, 1); editor.Cancel(); }
         internal void DisposeResources()
         {
@@ -589,6 +703,7 @@ internal static class GenesisRecordingRuleEditorWindow
                 return;
             }
 
+            GenesisGuiNextDesign.ThemeChanged -= OnDesignThemeChanged;
             _chrome?.Dispose();
             if (_panelBrush != 0) { _ = DeleteObject(_panelBrush); _panelBrush = 0; }
             if (_inputBrush != 0) { _ = DeleteObject(_inputBrush); _inputBrush = 0; }

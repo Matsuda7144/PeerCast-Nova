@@ -203,6 +203,10 @@ internal sealed partial class GenesisIntegratedSettingsController
         if ((window == _settingsPath || window == _externalPlayerArgs || window == _timeshiftRetentionInput || window == _timeshiftMaxGbInput || window == _notifySoundPath || NetworkSettingsInputs.Contains(window)) && IsOpen)
         {
             _ = RedrawWindow(_settingsPane, 0, 0, 0x0001 | 0x0004);
+            if (_connectionBody != 0 && IsWindow(_connectionBody))
+            {
+                _ = InvalidateRect(_connectionBody, 0, false);
+            }
         }
     }
 }

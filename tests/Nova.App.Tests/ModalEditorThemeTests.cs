@@ -61,6 +61,8 @@ public sealed class ModalEditorThemeTests
                 var button = GetDlgItem(window, buttonId);
                 Assert.Equal(0x0Bu, unchecked((uint)GetWindowLongW(button, -16)) & 0x0Fu); // BS_OWNERDRAW
                 Assert.Equal((nint)1, SendMessageW(button, 0x0014, 0, 0)); // WM_ERASEBKGND 抑止
+                var dlgCode = unchecked((uint)SendMessageW(button, 0x0087, 0, 0)); // WM_GETDLGCODE
+                Assert.NotEqual(0u, dlgCode & (buttonId == 1 ? 0x0010u : 0x0020u));
                 AssertDrawItemReturnsOne(window, button, (uint)buttonId, controlType: 4, itemId: 0);
             }
 
@@ -118,6 +120,11 @@ public sealed class ModalEditorThemeTests
                 var button = GetDlgItem(window, buttonId);
                 Assert.Equal(0x0Bu, unchecked((uint)GetWindowLongW(button, -16)) & 0x0Fu); // BS_OWNERDRAW
                 Assert.Equal((nint)1, SendMessageW(button, 0x0014, 0, 0)); // WM_ERASEBKGND 抑止
+                if (buttonId is 1 or 2)
+                {
+                    var dlgCode = unchecked((uint)SendMessageW(button, 0x0087, 0, 0)); // WM_GETDLGCODE
+                    Assert.NotEqual(0u, dlgCode & (buttonId == 1 ? 0x0010u : 0x0020u));
+                }
                 AssertDrawItemReturnsOne(window, button, (uint)buttonId, controlType: 4, itemId: 0);
             }
 

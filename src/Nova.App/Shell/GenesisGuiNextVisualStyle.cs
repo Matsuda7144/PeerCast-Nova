@@ -297,6 +297,7 @@ internal sealed partial class GenesisGuiNextAppShellBridge
             _channelListStyle = null;
             _visualDpi = dpi;
             _searchBox.UpdateItemHeight(dpi);
+            _relayTree.UpdateItemHeight(dpi);
         }
 
         internal bool PaintPaneBackground(nint pane, nint dc)

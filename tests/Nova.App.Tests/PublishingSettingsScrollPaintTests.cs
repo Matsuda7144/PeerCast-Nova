@@ -163,6 +163,59 @@ public sealed class PublishingSettingsScrollPaintTests
         }
     }
 
+    [Fact]
+    public async Task ComboFocusDoesNotOverScrollDisabledEditUsesBrushAndMinWidthContainsPublicIpv4()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        var settings = new PublishingSettingsController(new PublishingSettingsTests.MemoryStore());
+        await settings.LoadAsync();
+        var owner = CreateWindowExW(0, "STATIC", "Publishing layout test owner", 0, 0, 0, 800, 800, 0, 0, 0, 0);
+        Assert.NotEqual(0, owner);
+        try
+        {
+            using var editor = GenesisGuiNextPublishingSettingsWindow.TryCreate(owner, settings, () => false);
+            Assert.NotNull(editor);
+            var window = FindWindowW("PeerCastNovaPublishingSettingsV1", "配信設定");
+            Assert.NotEqual(0, window);
+            var dpi = GetDpiForWindow(window);
+            if (dpi == 0) dpi = 96;
+
+            // 1. 十分大きい高さでコンボボックスにフォーカスしても不要スクロールしないこと
+            Assert.True(SetWindowPos(window, 0, 0, 0, GenesisGuiNextPublishingSettingsWindow.Scale(700, dpi), GenesisGuiNextPublishingSettingsWindow.Scale(900, dpi), 0x0016));
+            var scrollBefore = GetScrollPos(window, 1);
+            var modeCombo = GetDlgItem(window, 1006);
+            _ = SendMessageW(modeCombo, 0x0007, 0, 0); // WM_SETFOCUS
+            Assert.Equal(scrollBefore, GetScrollPos(window, 1));
+
+            // 2. 無効 EDIT (1009) への WM_CTLCOLORSTATIC が非ゼロブラシを返すこと
+            var publicIpv4 = GetDlgItem(window, 1009);
+            Assert.NotEqual(0, publicIpv4);
+            Assert.False(IsWindowEnabled(publicIpv4));
+            var dc = GetDC(publicIpv4);
+            try
+            {
+                Assert.NotEqual(0, SendMessageW(window, 0x0138, (nuint)dc, publicIpv4));
+            }
+            finally
+            {
+                if (dc != 0) _ = ReleaseDC(publicIpv4, dc);
+            }
+
+            // 3. 最小幅時に公開IPv4入力欄 (1009) がクライアント領域右端からはみ出さないこと
+            Assert.True(SetWindowPos(window, 0, 0, 0, GenesisGuiNextPublishingSettingsWindow.Scale(460, dpi), GenesisGuiNextPublishingSettingsWindow.Scale(700, dpi), 0x0016));
+            Assert.True(GetClientRect(window, out var client));
+            Assert.True(GetWindowRect(publicIpv4, out var editRect));
+            var rightTop = new Win32NativeMethods.Win32Point { X = editRect.Right, Y = editRect.Top };
+            Assert.True(ScreenToClient(window, ref rightTop));
+            Assert.True(rightTop.X <= client.Right);
+        }
+        finally
+        {
+            _ = DestroyWindow(owner);
+            await settings.DisposeAsync();
+        }
+    }
+
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern nint CreateWindowExW(uint extended, string className, string text, uint style,
         int x, int y, int width, int height, nint parent, nint menu, nint instance, nint parameter);
@@ -180,4 +233,9 @@ public sealed class PublishingSettingsScrollPaintTests
     [DllImport("user32.dll")][return: MarshalAs(UnmanagedType.Bool)] private static extern bool GetWindowRect(nint window, out Win32NativeMethods.Win32Rect rect);
     [DllImport("user32.dll")] private static extern nint GetDC(nint window);
     [DllImport("user32.dll")] private static extern int ReleaseDC(nint window, nint deviceContext);
+    [DllImport("user32.dll")][return: MarshalAs(UnmanagedType.Bool)] private static extern bool SetWindowPos(nint window, nint insertAfter, int x, int y, int width, int height, uint flags);
+    [DllImport("user32.dll")] private static extern int GetScrollPos(nint window, int bar);
+    [DllImport("user32.dll")][return: MarshalAs(UnmanagedType.Bool)] private static extern bool IsWindowEnabled(nint window);
+    [DllImport("user32.dll")][return: MarshalAs(UnmanagedType.Bool)] private static extern bool GetClientRect(nint window, out Win32NativeMethods.Win32Rect rect);
+    [DllImport("user32.dll")][return: MarshalAs(UnmanagedType.Bool)] private static extern bool ScreenToClient(nint window, ref Win32NativeMethods.Win32Point point);
 }
