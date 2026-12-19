@@ -93,4 +93,76 @@ public sealed class GenesisPlayerInformationTests
 
         Assert.Equal(["--fullscreen", "--qt-minimal-view", url], start.ArgumentList);
     }
+
+    [Fact]
+    public void CatalogFieldsAndUptimeFallbackWhenPcpMetadataIsMissingAndConvertToLibMpvStatus()
+    {
+        var catalog = new GenesisChannelItem(
+            "あくえり",
+            "pcp://tracker.test:7144/channel/531DC8DFC7FB42928AC2C0A626517A87",
+            "[game steam - スーパードリフトブレード]",
+            Listeners: 1,
+            Relays: 0,
+            BitrateKbps: 894,
+            Uptime: new TimeSpan(3, 48, 30),
+            Type: "FLV")
+        {
+            Genre = "game",
+            Detail = "steam-スーパードリフトブレード",
+            Comment = "初見歓迎",
+            TrackArtist = "Artist",
+            TrackTitle = "Title",
+            TrackAlbum = "Album",
+            TrackContactUrl = "https://example.test/track",
+            ContactUrl = "https://example.test/ch",
+        };
+
+        var fallback = GenesisPlayerChannelInfo.Create(
+            catalog,
+            status: null,
+            peers: null,
+            uptime: TimeSpan.FromSeconds(5),
+            catalogAge: TimeSpan.FromSeconds(14));
+
+        Assert.Equal("game", fallback.Metadata.Genre);
+        Assert.Equal("steam-スーパードリフトブレード", fallback.Metadata.Description);
+        Assert.Equal("初見歓迎", fallback.Metadata.Comment);
+        Assert.Equal("Title", fallback.Metadata.Track!.Title);
+        Assert.Equal("Artist", fallback.Metadata.Track.Creator);
+        Assert.Equal("Album", fallback.Metadata.Track.Album);
+        Assert.Equal(new TimeSpan(3, 48, 44), fallback.Uptime);
+
+        var libMpvStatus = GenesisPlayerChannelInfo.ToLibMpvChannelStatus(fallback, PeerCast.Nova.Playback.PlaybackMediaContainer.FlashVideo);
+        Assert.Equal("あくえり", libMpvStatus.ChannelName);
+        Assert.Equal("FLV", libMpvStatus.Format);
+        Assert.Equal("game", libMpvStatus.Genre);
+        Assert.Equal("steam-スーパードリフトブレード", libMpvStatus.Description);
+        Assert.Equal("初見歓迎", libMpvStatus.Comment);
+        Assert.Equal("Artist / Title / Album", libMpvStatus.TrackSummary);
+        Assert.Equal(1, libMpvStatus.Listeners);
+        Assert.Equal(0, libMpvStatus.Relays);
+        Assert.Equal(894, libMpvStatus.BitrateKbps);
+        Assert.Equal(new TimeSpan(3, 48, 44), libMpvStatus.Uptime);
+
+        var tracker = new ChannelStatusTracker(new(Guid.NewGuid()), new(Guid.NewGuid()));
+        tracker.TransitionTo(ChannelSessionState.Connecting);
+        tracker.TransitionTo(ChannelSessionState.Negotiating);
+        tracker.UpdateMetadata(new("新名", "talk", "PCP詳細", "https://example.test/pcp", "WMV", 1200,
+            comment: "PCPコメント", track: new("PCP曲", null, null, "PCP作者", null)));
+
+        var overridden = GenesisPlayerChannelInfo.Create(
+            catalog,
+            tracker.Snapshot,
+            new(2, 5, 3, 1),
+            TimeSpan.FromSeconds(10),
+            TimeSpan.FromSeconds(14));
+        Assert.Equal("新名", overridden.Metadata.Name);
+        Assert.Equal("talk", overridden.Metadata.Genre);
+        Assert.Equal("PCP詳細", overridden.Metadata.Description);
+        Assert.Equal("PCPコメント", overridden.Metadata.Comment);
+        Assert.Equal("PCP曲", overridden.Metadata.Track!.Title);
+        Assert.Equal(5, overridden.Listeners);
+        Assert.Equal(3, overridden.Relays);
+        Assert.Equal(1, overridden.LocalRelays);
+    }
 }

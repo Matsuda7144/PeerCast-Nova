@@ -504,6 +504,39 @@ public sealed class LibMpvPlaybackPlayerLauncherTests
     }
 
     [Fact]
+    public void CaptionOverlayHotZoneMatchesOnlyTopRightCornerAndClampsSmallWindows()
+    {
+        var rect = new Win32WindowNativeMethods.WindowRectangle { Left = 100, Top = 200, Right = 740, Bottom = 560 };
+
+        // ボタン領域とホットゾーン余白内
+        Assert.True(LibMpvPlaybackCaptionOverlay.IsScreenPointInHotZone(rect, 736, 204));
+        Assert.True(LibMpvPlaybackCaptionOverlay.IsScreenPointInHotZone(rect, 740 - LibMpvPlaybackCaptionOverlay.HotZoneWidth, 200));
+        Assert.True(LibMpvPlaybackCaptionOverlay.IsScreenPointInHotZone(rect, 740, 200 + LibMpvPlaybackCaptionOverlay.HotZoneHeight));
+
+        // 境界外・中央・左下・右下・上部中央・ウィンドウ外
+        Assert.False(LibMpvPlaybackCaptionOverlay.IsScreenPointInHotZone(rect, 740 - LibMpvPlaybackCaptionOverlay.HotZoneWidth - 1, 204));
+        Assert.False(LibMpvPlaybackCaptionOverlay.IsScreenPointInHotZone(rect, 736, 200 + LibMpvPlaybackCaptionOverlay.HotZoneHeight + 1));
+        Assert.False(LibMpvPlaybackCaptionOverlay.IsScreenPointInHotZone(rect, 420, 380));
+        Assert.False(LibMpvPlaybackCaptionOverlay.IsScreenPointInHotZone(rect, 110, 550));
+        Assert.False(LibMpvPlaybackCaptionOverlay.IsScreenPointInHotZone(rect, 730, 550));
+        Assert.False(LibMpvPlaybackCaptionOverlay.IsScreenPointInHotZone(rect, 420, 210));
+        Assert.False(LibMpvPlaybackCaptionOverlay.IsScreenPointInHotZone(rect, 741, 204));
+        Assert.False(LibMpvPlaybackCaptionOverlay.IsScreenPointInHotZone(rect, 736, 199));
+
+        // ホットゾーンより小さい極小ウィンドウはウィンドウ内へクランプされる
+        var tiny = new Win32WindowNativeMethods.WindowRectangle { Left = 10, Top = 20, Right = 60, Bottom = 45 };
+        Assert.True(LibMpvPlaybackCaptionOverlay.IsScreenPointInHotZone(tiny, 10, 20));
+        Assert.True(LibMpvPlaybackCaptionOverlay.IsScreenPointInHotZone(tiny, 60, 45));
+        Assert.False(LibMpvPlaybackCaptionOverlay.IsScreenPointInHotZone(tiny, 9, 20));
+        Assert.False(LibMpvPlaybackCaptionOverlay.IsScreenPointInHotZone(tiny, 60, 46));
+
+        // 空／不正矩形
+        Assert.False(LibMpvPlaybackCaptionOverlay.IsScreenPointInHotZone(default, 0, 0));
+        Assert.False(LibMpvPlaybackCaptionOverlay.IsScreenPointInHotZone(new Win32WindowNativeMethods.WindowRectangle { Left = 100, Top = 100, Right = 100, Bottom = 200 }, 100, 150));
+        Assert.False(LibMpvPlaybackCaptionOverlay.IsScreenPointInHotZone(new Win32WindowNativeMethods.WindowRectangle { Left = 100, Top = 200, Right = 200, Bottom = 100 }, 150, 150));
+    }
+
+    [Fact]
     public void ScaleVideoSizeComputesPresetsAndAutoResizePersists()
     {
         Assert.Equal((320, 180), LibMpvPlaybackWindowState.ScaleVideoSize(1280, 720, 25));

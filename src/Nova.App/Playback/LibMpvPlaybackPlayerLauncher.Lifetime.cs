@@ -587,6 +587,16 @@ internal sealed partial class LibMpvPlaybackPlayerLauncher
         {
             await fileLoadedTask.WaitAsync(cancellationToken).ConfigureAwait(false);
 
+            static void PublishChannelStatus(
+                ILibMpvPlaybackWindow targetWindow,
+                DailyPlaybackPlayerSource playbackSource)
+            {
+                if (playbackSource.ChannelStatusProvider is { } provider)
+                {
+                    targetWindow.UpdateChannelStatus(provider());
+                }
+            }
+
             static void PublishStats(
                 ILibMpvPlaybackWindow targetWindow,
                 LibMpvPlaybackStats stats,
@@ -606,10 +616,13 @@ internal sealed partial class LibMpvPlaybackPlayerLauncher
                 targetWindow.UpdateTimeshiftProgress(pos, dur, stats.CacheEndSeconds, active, stats.IsPaused);
             }
 
+            PublishChannelStatus(window, source);
+
             // Poll quickly at startup so 100% auto-resize triggers immediately when native video dimensions arrive.
             for (var i = 0; i < 15; i++)
             {
                 await Task.Delay(200, cancellationToken).ConfigureAwait(false);
+                PublishChannelStatus(window, source);
                 var initialStats = client.TryReadStats();
                 if (initialStats is not null)
                 {
@@ -625,6 +638,7 @@ internal sealed partial class LibMpvPlaybackPlayerLauncher
             using var timer = new PeriodicTimer(interval);
             while (await timer.WaitForNextTickAsync(cancellationToken).ConfigureAwait(false))
             {
+                PublishChannelStatus(window, source);
                 var stats = client.TryReadStats();
                 if (stats is not null)
                 {

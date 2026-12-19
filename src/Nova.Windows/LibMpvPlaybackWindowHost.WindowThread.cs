@@ -247,6 +247,12 @@ internal sealed partial class LibMpvPlaybackWindowHost
                 }
             }
             LayoutControls(clientWidth, clientHeight);
+            CreateStatusTooltip(instance, window);
+            if (GetClientRect(window, out var initialClient))
+            {
+                var initialLayout = GetCurrentLayout(initialClient.Right - initialClient.Left, initialClient.Bottom - initialClient.Top);
+                UpdateStatusTooltipRect(initialClient.Right - initialClient.Left, initialClient.Bottom - initialClient.Top, initialLayout.StatusBarTop);
+            }
             _ = SetTimer(window, ClockTimerId, 1000, 0);
 
             bool requestStop;
@@ -302,7 +308,7 @@ internal sealed partial class LibMpvPlaybackWindowHost
                 {
                     if ((_borderless || _miniPlayer) && !_fullscreen)
                     {
-                        ShowCaptionOverlay(window);
+                        UpdateCaptionOverlayForCursor(window);
                     }
 
                     if (HasBbs && message.Window == _bbsThreadBar)
@@ -401,6 +407,7 @@ internal sealed partial class LibMpvPlaybackWindowHost
                 _ = KillTimer(window, ClockTimerId);
             }
 
+            DestroyStatusTooltip();
             _captionOverlay?.Dispose();
             _captionOverlay = null;
             _bbsSidePanel?.Dispose();

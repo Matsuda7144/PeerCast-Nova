@@ -18,6 +18,10 @@ internal sealed class LibMpvPlaybackCaptionOverlay : IDisposable
     internal const int TotalWidth = ButtonWidth * 3;
     internal const int TotalHeight = ButtonHeight;
     internal const int EdgeInset = 4;
+    internal const int HotZoneExtraLeft = 4;
+    internal const int HotZoneExtraBottom = 4;
+    internal const int HotZoneWidth = TotalWidth + EdgeInset + HotZoneExtraLeft;
+    internal const int HotZoneHeight = TotalHeight + EdgeInset + HotZoneExtraBottom;
 
     private const uint WindowStylePopup = 0x80000000; // WS_POPUP
     private const uint ExStylePopupLayered = 0x08080080; // WS_EX_NOACTIVATE | WS_EX_LAYERED | WS_EX_TOOLWINDOW
@@ -104,6 +108,19 @@ internal sealed class LibMpvPlaybackCaptionOverlay : IDisposable
             2 => LibMpvCaptionOverlayButton.Close,
             _ => LibMpvCaptionOverlayButton.None,
         };
+    }
+
+    internal static bool IsScreenPointInHotZone(WindowRectangle ownerRect, int screenX, int screenY)
+    {
+        if (ownerRect.Right <= ownerRect.Left || ownerRect.Bottom <= ownerRect.Top)
+        {
+            return false;
+        }
+
+        var left = Math.Max(ownerRect.Left, ownerRect.Right - HotZoneWidth);
+        var bottom = Math.Min(ownerRect.Bottom, ownerRect.Top + HotZoneHeight);
+        return screenX >= left && screenX <= ownerRect.Right &&
+               screenY >= ownerRect.Top && screenY <= bottom;
     }
 
     public void ShowAtTopRight(int ownerRightScreenX, int ownerTopScreenY, bool maximized)

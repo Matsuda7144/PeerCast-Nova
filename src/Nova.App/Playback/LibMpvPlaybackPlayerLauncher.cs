@@ -243,6 +243,8 @@ internal sealed partial class LibMpvPlaybackPlayerLauncher : IDailyPlaybackPlaye
             Title = title,
             ChannelName = source.ChannelName,
             StatusLabel = statusLabel,
+            StatusModePrefix = prefix,
+            InitialChannelStatus = source.ChannelStatusProvider?.Invoke(),
             ContactUrl = GenesisContactUrl.Normalize(source.ContactUrl),
             VideoWidth = initialWindowState?.VideoWidth ?? 960,
             VideoHeight = initialWindowState?.VideoHeight ?? 540,
@@ -372,6 +374,8 @@ internal sealed partial class LibMpvPlaybackPlayerLauncher : IDailyPlaybackPlaye
         public Task Closed => _host.Closed;
 
         public void UpdateStatusStats(string? statsText) => _host.UpdateStatusStats(statsText);
+
+        public void UpdateChannelStatus(LibMpvPlaybackChannelStatus? status) => _host.UpdateChannelStatus(status);
 
         public void UpdateVideoStats(LibMpvPlaybackStats stats) => _host.UpdateVideoStats(stats);
 

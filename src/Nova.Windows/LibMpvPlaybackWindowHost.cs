@@ -8,6 +8,8 @@ internal sealed record LibMpvPlaybackWindowOptions
     public string Title { get; init; } = "PeerCast Nova - FLV Playback";
     public string? ChannelName { get; init; }
     public string? StatusLabel { get; init; }
+    public string? StatusModePrefix { get; init; }
+    public LibMpvPlaybackChannelStatus? InitialChannelStatus { get; init; }
     public string? ContactUrl { get; init; }
     public int VideoWidth { get; init; } = 960;
     public int VideoHeight { get; init; } = 540;
@@ -55,7 +57,18 @@ internal sealed partial class LibMpvPlaybackWindowHost : IAsyncDisposable
     private const int BbsSendButtonWidth = 26;
     internal const int BbsSidePanelSplitterWidth = 4;
     private const int VolumeButtonWidth = 58;
-    private const int ClockWidth = 44;
+    private const int ClockWidth = 66;
+    private const int StatusTooltipToolId = 1;
+    private const string TooltipClassName = "tooltips_class32";
+    private const uint WindowExStyleTopMost = 0x00000008;
+    private const uint TooltipStyleAlwaysTipNoPrefix = 0x80000003; // WS_POPUP | TTS_ALWAYSTIP | TTS_NOPREFIX
+    private const uint TtfSubclass = 0x0010;
+    private const uint TtmSetDelayTime = 0x0403;
+    private const uint TtmSetMaxTipWidth = 0x0418;
+    private const uint TtmAddToolW = 0x0432;
+    private const uint TtmNewToolRectW = 0x0434;
+    private const uint TtmUpdateTipTextW = 0x0439;
+    private const nuint TtdtAutoPop = 2;
 
     private const uint ClassStyleOwnDeviceContextDoubleClicks = 0x0028; // CS_OWNDC | CS_DBLCLKS
     private const uint WindowStyleVisible = 0x10000000; // WS_VISIBLE
@@ -74,7 +87,7 @@ internal sealed partial class LibMpvPlaybackWindowHost : IAsyncDisposable
     private const int CursorSizeWe = 32644;
     private const int StockBlackBrush = 4;
     private const int StockDefaultGuiFont = 17;
-    private const uint CommonControlsBarClasses = 0x00000004;
+    private const uint CommonControlsBarClasses = 0x000000FF; // ICC_WIN95_CLASSES（ツールチップ含む）
 
     private const uint WindowMessageDestroy = 0x0002;
     private const uint WindowMessageMove = 0x0003;
@@ -110,6 +123,7 @@ internal sealed partial class LibMpvPlaybackWindowHost : IAsyncDisposable
     private const uint WindowMessageTimeshiftInvalidate = 0x8004;
     private const uint WindowMessageThemeChanged = 0x8005;
     private const uint WindowMessageExclusiveMuteChanged = 0x8006;
+    private const uint WindowMessageStatusUpdated = 0x8007;
 
     private const int GwlStyle = -16;
     private const nint HwndTopMost = -1;
@@ -341,6 +355,11 @@ internal sealed partial class LibMpvPlaybackWindowHost : IAsyncDisposable
     private LibMpvPlaybackWindowState _windowState;
     private LibMpvVideoAdjustment _videoAdjustment = LibMpvVideoAdjustment.Default;
     private string? _statusStatsText;
+    private LibMpvPlaybackChannelStatus? _channelStatus;
+    private LibMpvPlaybackStats? _lastVideoStats;
+    private bool _statusBarShowClock;
+    private nint _statusTooltip;
+    private string? _lastStatusTooltipText;
     private int _nativeVideoWidth;
     private int _nativeVideoHeight;
     private bool _autoResizeTo100PercentOnStart;
@@ -405,6 +424,8 @@ internal sealed partial class LibMpvPlaybackWindowHost : IAsyncDisposable
         _hardwareDecodeModeValue = (int)initialState.HardwareDecodeMode;
         _screenshotOutputDirectory = initialState.ScreenshotOutputDirectory;
         _exclusiveAudioFocusEnabled = initialState.ExclusiveAudioFocusEnabled;
+        _channelStatus = _options.InitialChannelStatus;
+        _statusBarShowClock = initialState.StatusBarShowClock;
         var restored = false;
         var initialAudio = _options.InitialWindowState is not null
             ? initialState.ResolveInitialAudioState(_options.ChannelName, out restored)
@@ -519,6 +540,27 @@ internal sealed partial class LibMpvPlaybackWindowHost : IAsyncDisposable
         Volatile.Write(ref _statusStatsText, statsText);
     }
 
+    public void UpdateChannelStatus(LibMpvPlaybackChannelStatus? status)
+    {
+        var previous = Volatile.Read(ref _channelStatus);
+        if (Equals(previous, status))
+        {
+            return;
+        }
+
+        Volatile.Write(ref _channelStatus, status);
+        nint window;
+        lock (_sync)
+        {
+            window = _window;
+        }
+
+        if (window != 0 && IsWindow(window))
+        {
+            _ = PostMessageW(window, WindowMessageStatusUpdated, 0, 0);
+        }
+    }
+
     public void UpdateTimeshiftProgress(
         double positionSeconds,
         double durationSeconds,
@@ -553,10 +595,28 @@ internal sealed partial class LibMpvPlaybackWindowHost : IAsyncDisposable
     public void UpdateVideoStats(LibMpvPlaybackStats stats)
     {
         ArgumentNullException.ThrowIfNull(stats);
+        var previousStats = Volatile.Read(ref _lastVideoStats);
+        Volatile.Write(ref _lastVideoStats, stats);
         var formatted = stats.FormatCompact();
         if (!string.IsNullOrEmpty(formatted))
         {
             Volatile.Write(ref _statusStatsText, formatted);
+        }
+
+        var resolutionChanged = previousStats?.VideoWidth != stats.VideoWidth ||
+                                previousStats?.VideoHeight != stats.VideoHeight;
+        if (resolutionChanged)
+        {
+            nint statusWindow;
+            lock (_sync)
+            {
+                statusWindow = _window;
+            }
+
+            if (statusWindow != 0 && IsWindow(statusWindow))
+            {
+                _ = PostMessageW(statusWindow, WindowMessageStatusUpdated, 0, 0);
+            }
         }
 
         if (stats.VideoWidth <= 0 || stats.VideoHeight <= 0)

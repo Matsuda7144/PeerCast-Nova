@@ -239,6 +239,11 @@ internal sealed partial class LibMpvPlaybackWindowHost
                 return DefWindowProcW(window, message, wParam, lParam);
 
             case WindowMessageLeftButtonDown:
+                if (TryHandleStatusBarClockClick(window, lParam))
+                {
+                    return 0;
+                }
+
                 if (IsBbsSidePanelActive && TryHandleBbsSplitterLeftButtonDown(window, lParam))
                 {
                     return 0;
@@ -540,8 +545,14 @@ internal sealed partial class LibMpvPlaybackWindowHost
                 SyncControls();
                 return 0;
 
+            case WindowMessageStatusUpdated:
+                SyncStatusTooltip(window);
+                _ = InvalidateRect(window, 0, false);
+                return 0;
+
             case WindowMessageClose:
                 CaptureNormalWindowBounds(window);
+                DestroyStatusTooltip();
                 _ = Win32AccessibilityAnnotation.Clear(_videoWindow);
                 _ = Win32AccessibilityAnnotation.Clear(_volumeButton);
                 if (HasBbs)
