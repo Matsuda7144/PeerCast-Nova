@@ -11,12 +11,12 @@ PeerCast Nova は、既存の PeerCast / PeerCastStation ネットワークと�
 
 ---
 
-## 主な機能（v0.8.0）
+## 主な機能（v0.8.1）
 
 - **チャンネル視聴とリレー**
   - Yellow Pages 一覧表示・検索・ソート順の永続化・お気に入り管理（グループ分類・グループ絞り込み・チャンネル別通知音カスタマイズ）・視聴履歴（自動記録・再視聴・個別／一括削除）・PeCaRecorder 準拠の NG／フィルタ管理（左ペイン「NG」「フィルタ」タブ・正規表現／色設定／通知抑止）・通知設定、PCP によるリレー配信。
 - **内蔵プレイヤー（`libmpv`）と外部プレイヤー連携**
-  - 内蔵 `libmpv` 再生（公式 `libmpv` 自動導入対応、チャンネル別音量記憶、リアルタイム音量自動調整、再生中の音声出力デバイス切替、複数窓視聴時の排他音声フォーカス（アクティブ窓以外を自動ミュート）、A/V 音ズレ補正、アスペクト比／黒帯クロップ／ズーム・ハードウェアデコード切替、ミニプレイヤー（PiP 風小窓）モード、スクリーンショット（ファイル保存／保存先変更／クリップボードコピー）・低遅延再生・BBS スレッド表示（クリック引用・アンカー参照プレビュー・URL 起動・次スレ自動検出・簡易 NG・選択テーマ追従）、コメント OSD 切替および「掲示板を横に常に表示」サイドパネル対応）。
+  - 内蔵 `libmpv` 再生（公式 `libmpv` 自動導入対応、PCRPlayer 風の下部ステータスバー詳細表示・詳細ツールチップ・配信経過時間／現在時刻クリック切替、枠なし／ミニプレイヤー時の右上ホバーボタン、チャンネル別音量記憶、リアルタイム音量自動調整、再生中の音声出力デバイス切替、複数窓視聴時の排他音声フォーカス（アクティブ窓以外を自動ミュート）、A/V 音ズレ補正、アスペクト比／黒帯クロップ／ズーム・ハードウェアデコード切替、ミニプレイヤー（PiP 風小窓）モード、スクリーンショット（ファイル保存／保存先変更／クリップボードコピー）・低遅延再生・BBS スレッド表示（クリック引用・アンカー参照プレビュー・URL 起動・次スレ自動検出・簡易 NG・選択テーマ追従）、コメント OSD 切替および「掲示板を横に常に表示」サイドパネル対応）。
   - 録画中チャンネルのリアルタイム**追っかけ再生**（頭出し・一時停止/再開・シークバー・倍速切替・最新位置ジャンプ）および録画済みファイル（`.flv` / `.mp4`）の見逃し再生、再生中の指定区間からの**無劣化 MP4 クリップ切り出し**に対応。
   - 内蔵プレイヤー未導入時や設定に応じて外部プレイヤー（`PCRPlayer64.exe` / `DSPlayer` / 任意のプレイヤー＋カスタム引数テンプレート `NOVA_PCRPLAYER_ARGS`）を利用可能。詳細手順は [内蔵 FLV プレイヤーのセットアップ（Windows x64）](docs/internal-flv-player-setup-ja.md) を参照してください。
 - **手動・自動録画とタイムシフト管理・MP4 変換**
@@ -39,19 +39,19 @@ PeerCast Nova は、既存の PeerCast / PeerCastStation ネットワークと�
 
 | ファイル名 | 内容とおすすめ対象 |
 | --- | --- |
-| `PeerCast-Nova-0.8.0-win-x64-setup.exe` | **インストーラー版（推奨）** — .NET ランタイム同梱。ウィザードに従って導入できます。 |
-| `PeerCast-Nova-0.8.0-win-x64-self-contained.zip` | **Self-Contained 版 ZIP** — インストール不要。.NET ランタイム同梱で展開してすぐ使えます。 |
-| `PeerCast-Nova-0.8.0-win-x64-portable.zip` | **Portable 版 ZIP** — .NET 10 デスクトップランタイム導入済み環境向けの軽量版（診断用 PDB 同梱）。 |
-| `PeerCast-Nova-0.8.0-win-x64-symbols.zip` | Self-Contained 版向けの診断用デバッグシンボル（PDB）。 |
+| `PeerCast-Nova-0.8.1-win-x64-setup.exe` | **インストーラー版（推奨）** — .NET ランタイム同梱。ウィザードに従って導入できます。 |
+| `PeerCast-Nova-0.8.1-win-x64-self-contained.zip` | **Self-Contained 版 ZIP** — インストール不要。.NET ランタイム同梱で展開してすぐ使えます。 |
+| `PeerCast-Nova-0.8.1-win-x64-portable.zip` | **Portable 版 ZIP** — .NET 10 デスクトップランタイム導入済み環境向けの軽量版（診断用 PDB 同梱）。 |
+| `PeerCast-Nova-0.8.1-win-x64-symbols.zip` | Self-Contained 版向けの診断用デバッグシンボル（PDB）。 |
 | `SHA256SUMS.txt` | 各配布ファイルの SHA-256 チェックサム一覧。 |
 
 ### 導入手順
 
 - **インストーラー版を使う場合**:
-  1. `PeerCast-Nova-0.8.0-win-x64-setup.exe` をダウンロードして実行します。
+  1. `PeerCast-Nova-0.8.1-win-x64-setup.exe` をダウンロードして実行します。
   2. 画面の指示に従ってインストール先などを選び、完了後に **PeerCast Nova** を起動します。
 - **ZIP 版を使う場合**:
-  1. `PeerCast-Nova-0.8.0-win-x64-self-contained.zip`（または `portable.zip`）をダウンロードし、任意のフォルダーへ展開します。
+  1. `PeerCast-Nova-0.8.1-win-x64-self-contained.zip`（または `portable.zip`）をダウンロードし、任意のフォルダーへ展開します。
   2. 展開したフォルダー内の `Nova.App.exe` を起動します。
 
 ### 補足事項
@@ -59,7 +59,7 @@ PeerCast Nova は、既存の PeerCast / PeerCastStation ネットワークと�
 - **Windows SmartScreen の警告について**: 配布バイナリはコード署名されていないため、初回起動時に「Windows によって PC が保護されました」と表示される場合があります。内容をご確認のうえ「詳細情報」→「実行」から起動してください。
 - **ハッシュ検証（PowerShell 例）**:
   ```powershell
-  Get-FileHash .\PeerCast-Nova-0.8.0-win-x64-setup.exe -Algorithm SHA256
+  Get-FileHash .\PeerCast-Nova-0.8.1-win-x64-setup.exe -Algorithm SHA256
   ```
   出力されたハッシュ値が `SHA256SUMS.txt` の該当行と一致することを確認できます。
 - **アプリ内からの更新確認・ワンクリック更新**: **設定 → 更新 → 更新を確認** から新しいバージョンを確認し、SHA-256 検証付きで自動ダウンロード・更新起動を行えます。
