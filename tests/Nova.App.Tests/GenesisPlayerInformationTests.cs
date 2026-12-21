@@ -165,4 +165,86 @@ public sealed class GenesisPlayerInformationTests
         Assert.Equal(3, overridden.Relays);
         Assert.Equal(1, overridden.LocalRelays);
     }
+
+    [Fact]
+    public void StructuredCatalogWithoutDetailDoesNotFallbackToCombinedDescription()
+    {
+        var catalog = new GenesisChannelItem(
+            "あくえり",
+            "pcp://tracker.test:7144/channel/531DC8DFC7FB42928AC2C0A626517A87",
+            "[game] 初見歓迎",
+            Listeners: 2,
+            Relays: 1,
+            BitrateKbps: 800,
+            Uptime: new TimeSpan(1, 5, 0),
+            Type: "FLV")
+        {
+            Genre = "game",
+            Detail = null,
+            Comment = "初見歓迎",
+        };
+
+        var info = GenesisPlayerChannelInfo.Create(
+            catalog,
+            status: null,
+            peers: null,
+            uptime: TimeSpan.FromSeconds(5),
+            catalogAge: TimeSpan.FromSeconds(10));
+
+        Assert.Equal("game", info.Metadata.Genre);
+        Assert.Null(info.Metadata.Description);
+        Assert.Equal("初見歓迎", info.Metadata.Comment);
+
+        var libMpvStatus = GenesisPlayerChannelInfo.ToLibMpvChannelStatus(
+            info,
+            PeerCast.Nova.Playback.PlaybackMediaContainer.FlashVideo);
+        var leftText = PeerCast.Nova.Windows.LibMpvPlaybackStatusBarFormatter.FormatLeftText(
+            "あくえり (FLV)",
+            string.Empty,
+            libMpvStatus,
+            videoStats: null,
+            fallbackStatsText: null,
+            PeerCast.Nova.Windows.LibMpvLoudnessNormalizationMode.Off);
+        Assert.Equal("あくえり (FLV) [game] 初見歓迎 [2/1]  800 kbps", leftText);
+    }
+
+    [Fact]
+    public void ReconcileUptimeAnchorPreventsMinuteTruncationRollbackAndResyncsOnRestart()
+    {
+        var baseTimestamp = System.Diagnostics.Stopwatch.GetTimestamp();
+        var anchor = GenesisPlayerChannelInfo.ReconcileUptimeAnchor(
+            current: null,
+            updatedUptime: new TimeSpan(1, 5, 0),
+            baseTimestamp);
+        Assert.NotNull(anchor);
+
+        // 42 秒経過後に YP が同じ 01:05:00 を返しても巻き戻らないこと。
+        var after42Seconds = baseTimestamp + (long)(System.Diagnostics.Stopwatch.Frequency * 42);
+        var kept = GenesisPlayerChannelInfo.ReconcileUptimeAnchor(
+            anchor,
+            new TimeSpan(1, 5, 0),
+            after42Seconds);
+        Assert.Equal(anchor, kept);
+        var resolved = GenesisPlayerChannelInfo.ResolveElapsedUptime(kept, after42Seconds);
+        Assert.NotNull(resolved);
+        Assert.InRange(resolved.Value, TimeSpan.FromMinutes(65) + TimeSpan.FromSeconds(41.5), TimeSpan.FromMinutes(65) + TimeSpan.FromSeconds(43));
+
+        // 前向き更新（01:06:00）には追従すること。
+        var after55Seconds = baseTimestamp + (long)(System.Diagnostics.Stopwatch.Frequency * 55);
+        var advanced = GenesisPlayerChannelInfo.ReconcileUptimeAnchor(
+            kept,
+            new TimeSpan(1, 6, 0),
+            after55Seconds);
+        Assert.NotNull(advanced);
+        Assert.Equal(new TimeSpan(1, 6, 0), advanced.Value.BaseUptime);
+
+        // 2 分以上の大幅逆行（配信再起動等）では新値へ再同期すること。
+        var after70Seconds = baseTimestamp + (long)(System.Diagnostics.Stopwatch.Frequency * 70);
+        var restarted = GenesisPlayerChannelInfo.ReconcileUptimeAnchor(
+            advanced,
+            new TimeSpan(0, 1, 0),
+            after70Seconds);
+        Assert.NotNull(restarted);
+        Assert.Equal(new TimeSpan(0, 1, 0), restarted.Value.BaseUptime);
+    }
 }

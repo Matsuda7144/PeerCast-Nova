@@ -193,6 +193,85 @@ public sealed class LibMpvTimeshiftPlaybackTests : IDisposable
         Assert.Equal(GenesisTimeshiftPlaybackCommandKind.Unavailable, unavailable.Kind);
     }
 
+    [Fact]
+    public async Task StartTimeshiftAsync_ProvidesObservedCatalogStatusWithoutRollback()
+    {
+        Directory.CreateDirectory(_directory);
+        var channelId = new ChannelId(Guid.NewGuid());
+        var channelHex = channelId.Value.ToString("N").ToUpperInvariant();
+        await using var composition = new PcpRecordingRuntimeComposition(_directory);
+        var sharedRuntime = new GenesisSharedPcpPlaybackRuntime(composition);
+        var capturingLauncher = new CapturingTimeshiftLauncher();
+        await using var controller = new NovaDailyHttpFlvPlaybackController(
+            () => capturingLauncher,
+            static _ => { },
+            static _ => { },
+            composition,
+            sharedRuntime,
+            createTimeshiftPlayerLauncher: () => capturingLauncher);
+
+        var initialCatalog = new GenesisChannelItem(
+            "追っかけテスト",
+            $"pcp://127.0.0.1:7144/channel/{channelHex}",
+            "[game] 初見歓迎",
+            Listeners: 4,
+            Relays: 2,
+            BitrateKbps: 1200,
+            Uptime: new TimeSpan(1, 10, 0),
+            Type: "FLV",
+            ChannelId: channelHex)
+        {
+            Genre = "game",
+            Detail = null,
+            Comment = "初見歓迎",
+        };
+        _ = await controller.ObserveAsync([initialCatalog]);
+
+        await using var leaseStream = new BlockingMemoryStream();
+        var leaseFactory = new SingleLeaseFactory(leaseStream);
+        Assert.True(composition.RelayRuntime.RecordingStreamSourceLeaseRegistry.TryRegister(
+            channelId,
+            leaseFactory,
+            out var registration));
+        using (registration)
+        {
+            var startRecording = await composition.Recording.StartManualAsync(
+                new PeerCast.Nova.Core.Recording.RecordingCandidate(
+                    channelId,
+                    new ChannelMetadataSnapshot(name: "追っかけテスト", streamType: "FLV", streamExtension: ".flv")));
+            Assert.Equal(PeerCast.Nova.Core.Recording.RecordingManualStartResultKind.Started, startRecording.Kind);
+            Assert.True(controller.CanStartTimeshift(channelId));
+
+            var outcome = await controller.StartTimeshiftAsync(channelId, "追っかけテスト", null);
+            Assert.Equal(GenesisTimeshiftPlaybackCommandKind.Started, outcome.Kind);
+            Assert.NotNull(capturingLauncher.LastSource);
+            Assert.NotNull(capturingLauncher.LastSource!.ChannelStatusProvider);
+
+            var status = capturingLauncher.LastSource.ChannelStatusProvider!();
+            Assert.NotNull(status);
+            Assert.Equal("追っかけテスト", status!.ChannelName);
+            Assert.Equal("game", status.Genre);
+            Assert.Null(status.Description);
+            Assert.Equal("初見歓迎", status.Comment);
+            Assert.Equal(4, status.Listeners);
+            Assert.Equal(2, status.Relays);
+            Assert.NotNull(status.Uptime);
+            Assert.True(status.Uptime >= new TimeSpan(1, 10, 0));
+
+            // 追っかけ中のカタログ更新も反映されること。
+            var updatedCatalog = initialCatalog with { Comment = "更新後コメント", Listeners = 9, Relays = 3 };
+            _ = await controller.ObserveAsync([updatedCatalog]);
+            var updatedStatus = capturingLauncher.LastSource.ChannelStatusProvider!();
+            Assert.NotNull(updatedStatus);
+            Assert.Equal("更新後コメント", updatedStatus!.Comment);
+            Assert.Equal(9, updatedStatus.Listeners);
+            Assert.Equal(3, updatedStatus.Relays);
+
+            leaseStream.Complete();
+            _ = await composition.Recording.StopAsync(channelId);
+        }
+    }
+
     public void Dispose()
     {
         if (Directory.Exists(_directory))
@@ -214,6 +293,70 @@ public sealed class LibMpvTimeshiftPlaybackTests : IDisposable
         public void ValidateConfiguration() { }
         public ValueTask<IDailyPlaybackPlayerLifetime> LaunchAsync(DailyPlaybackPlayerSource source, CancellationToken cancellationToken) =>
             throw new NotSupportedException();
+    }
+
+    private sealed class CapturingTimeshiftLauncher : IDailyPlaybackPlayerLauncher
+    {
+        public DailyPlaybackPlayerSource? LastSource { get; private set; }
+        public void ValidateConfiguration() { }
+
+        public ValueTask<IDailyPlaybackPlayerLifetime> LaunchAsync(DailyPlaybackPlayerSource source, CancellationToken cancellationToken)
+        {
+            LastSource = source;
+            return ValueTask.FromResult<IDailyPlaybackPlayerLifetime>(new NoOpLifetime());
+        }
+    }
+
+    private sealed class NoOpLifetime : IDailyPlaybackPlayerLifetime
+    {
+        private readonly TaskCompletionSource _completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public Task Completion => _completion.Task;
+
+        public ValueTask DisposeAsync()
+        {
+            _completion.TrySetResult();
+            return ValueTask.CompletedTask;
+        }
+    }
+
+    private sealed class SingleLeaseFactory(Stream stream) : PeerCast.Nova.Core.Recording.IRecordingStreamSourceLeaseFactory
+    {
+        public ValueTask<PeerCast.Nova.Core.Recording.IRecordingStreamSourceLease?> AcquireAsync(
+            PeerCast.Nova.Core.Recording.RecordingSinkStartRequest request,
+            CancellationToken cancellationToken) =>
+            ValueTask.FromResult<PeerCast.Nova.Core.Recording.IRecordingStreamSourceLease?>(new SingleLease(stream));
+    }
+
+    private sealed class SingleLease(Stream stream) : PeerCast.Nova.Core.Recording.IRecordingStreamSourceLease
+    {
+        public Stream ReadStream => stream;
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+
+    private sealed class BlockingMemoryStream : Stream
+    {
+        private readonly TaskCompletionSource _done = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public void Complete() => _done.TrySetResult();
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override int Read(byte[] buffer, int offset, int count) => 0;
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            await _done.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+            return 0;
+        }
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        protected override void Dispose(bool disposing)
+        {
+            _done.TrySetResult();
+            base.Dispose(disposing);
+        }
     }
 
     private sealed class MockTimeshiftClient : ILibMpvPlaybackClient

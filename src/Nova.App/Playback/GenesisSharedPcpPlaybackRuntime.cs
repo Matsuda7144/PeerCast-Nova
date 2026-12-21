@@ -60,7 +60,9 @@ internal sealed partial class GenesisSharedPcpPlaybackRuntime :
 {
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly object _disposeGate = new();
+    private readonly object _liveOwnersGate = new();
     private readonly Dictionary<ChannelId, SharedOwner> _owners = [];
+    private readonly Dictionary<ChannelId, SharedOwner> _liveOwners = [];
     private readonly Dictionary<ChannelId, LocalBroadcastRecordingOwner> _localBroadcastRecordings = [];
     private readonly PcpRecordingRuntimeComposition _composition;
     private readonly GenesisGuiNextPublicChannelComposition? _publicChannels;
@@ -89,6 +91,65 @@ internal sealed partial class GenesisSharedPcpPlaybackRuntime :
             {
                 _gate.Release();
             }
+        }
+    }
+
+    internal bool TryReadLiveChannelInfo(
+        ChannelId channelId,
+        out ChannelStatusSnapshot? status,
+        out PcpPlayerPeerCounts? peers)
+    {
+        ArgumentNullException.ThrowIfNull(channelId);
+        SharedOwner? owner;
+        lock (_liveOwnersGate)
+        {
+            _ = _liveOwners.TryGetValue(channelId, out owner);
+        }
+
+        if (owner is not null)
+        {
+            status = owner.Status;
+            peers = owner.Coordinator.ReadPlayerPeerCounts();
+            return true;
+        }
+
+        if (TryGetActiveBroadcastHost(channelId, out var broadcastHost))
+        {
+            status = broadcastHost.Snapshot;
+            peers = broadcastHost.ReadPlayerPeerCounts();
+            return true;
+        }
+
+        status = null;
+        peers = null;
+        return false;
+    }
+
+    private void SetLiveOwner(ChannelId channelId, SharedOwner owner)
+    {
+        lock (_liveOwnersGate)
+        {
+            _liveOwners[channelId] = owner;
+        }
+    }
+
+    private void RemoveLiveOwner(ChannelId channelId, SharedOwner owner)
+    {
+        lock (_liveOwnersGate)
+        {
+            if (_liveOwners.TryGetValue(channelId, out var current) &&
+                ReferenceEquals(current, owner))
+            {
+                _ = _liveOwners.Remove(channelId);
+            }
+        }
+    }
+
+    private void ClearLiveOwners()
+    {
+        lock (_liveOwnersGate)
+        {
+            _liveOwners.Clear();
         }
     }
 
@@ -208,6 +269,7 @@ internal sealed partial class GenesisSharedPcpPlaybackRuntime :
                                     source.Port,
                                     cancellationToken: CancellationToken.None));
                                 _owners.Add(source.ChannelId, owner);
+                                SetLiveOwner(source.ChannelId, owner);
                                 owner.SetRetirementTask(
                                     RetireOwnerAsync(source.ChannelId, owner));
                                 owner.PublicOwner?.StartPublicRouteIfEnabled();
@@ -446,6 +508,7 @@ internal sealed partial class GenesisSharedPcpPlaybackRuntime :
                                     source.Port,
                                     cancellationToken: CancellationToken.None));
                                 _owners.Add(source.ChannelId, owner);
+                                SetLiveOwner(source.ChannelId, owner);
                                 owner.SetRetirementTask(
                                     RetireOwnerAsync(source.ChannelId, owner));
                                 owner.PublicOwner?.StartPublicRouteIfEnabled();
@@ -595,6 +658,7 @@ internal sealed partial class GenesisSharedPcpPlaybackRuntime :
             _disposed = true;
             owners = [.. _owners.Values];
             _owners.Clear();
+            ClearLiveOwners();
             localOwners = [.. _localBroadcastRecordings.Values];
             _localBroadcastRecordings.Clear();
         }
@@ -731,6 +795,7 @@ internal sealed partial class GenesisSharedPcpPlaybackRuntime :
                 ReferenceEquals(current, owner))
             {
                 _owners.Remove(channelId);
+                RemoveLiveOwner(channelId, owner);
             }
         }
         finally

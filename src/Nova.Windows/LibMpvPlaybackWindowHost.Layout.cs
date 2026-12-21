@@ -497,11 +497,16 @@ internal sealed partial class LibMpvPlaybackWindowHost
         }
     }
 
-    private void CreateStatusTooltip(nint instance, nint window)
+    internal static nint CreateConfiguredStatusTooltip(
+        nint instance,
+        nint window,
+        string initialText,
+        out bool registered)
     {
+        registered = false;
         if (window == 0)
         {
-            return;
+            return 0;
         }
 
         var tooltip = CreateWindowExW(
@@ -519,15 +524,11 @@ internal sealed partial class LibMpvPlaybackWindowHost
             0);
         if (tooltip == 0)
         {
-            return;
+            return 0;
         }
 
         _ = SendMessageW(tooltip, TtmSetMaxTipWidth, 0, 560);
         _ = SendMessageW(tooltip, TtmSetDelayTime, TtdtAutoPop, 20_000);
-        var initialText = LibMpvPlaybackStatusBarFormatter.FormatTooltipText(
-            string.IsNullOrWhiteSpace(_options.StatusLabel) ? _options.Title : _options.StatusLabel,
-            Volatile.Read(ref _channelStatus),
-            Volatile.Read(ref _lastVideoStats));
         var toolInfo = new ToolInfo
         {
             Size = (uint)Marshal.SizeOf<ToolInfo>(),
@@ -538,7 +539,72 @@ internal sealed partial class LibMpvPlaybackWindowHost
             Instance = instance,
             Text = initialText,
         };
-        _ = SendMessageW(tooltip, TtmAddToolW, 0, ref toolInfo);
+        if (SendMessageW(tooltip, TtmAddToolW, 0, ref toolInfo) == 0)
+        {
+            _ = DestroyWindow(tooltip);
+            return 0;
+        }
+
+        registered = true;
+        return tooltip;
+    }
+
+    internal static bool UpdateStatusTooltipToolRect(
+        nint tooltip,
+        nint ownerWindow,
+        WindowRectangle rect)
+    {
+        if (tooltip == 0 || ownerWindow == 0 || !IsWindow(tooltip))
+        {
+            return false;
+        }
+
+        var toolInfo = new ToolInfo
+        {
+            Size = (uint)Marshal.SizeOf<ToolInfo>(),
+            Window = ownerWindow,
+            Id = StatusTooltipToolId,
+            Rect = rect,
+        };
+        _ = SendMessageW(tooltip, TtmNewToolRectW, 0, ref toolInfo);
+        return true;
+    }
+
+    internal static bool UpdateStatusTooltipTipText(
+        nint tooltip,
+        nint ownerWindow,
+        string text)
+    {
+        if (tooltip == 0 || ownerWindow == 0 || !IsWindow(tooltip))
+        {
+            return false;
+        }
+
+        var toolInfo = new ToolInfo
+        {
+            Size = (uint)Marshal.SizeOf<ToolInfo>(),
+            Window = ownerWindow,
+            Id = StatusTooltipToolId,
+            Text = text,
+        };
+        _ = SendMessageW(tooltip, TtmUpdateTipTextW, 0, ref toolInfo);
+        return true;
+    }
+
+    private void CreateStatusTooltip(nint instance, nint window)
+    {
+        var initialText = LibMpvPlaybackStatusBarFormatter.FormatTooltipText(
+            string.IsNullOrWhiteSpace(_options.StatusLabel) ? _options.Title : _options.StatusLabel,
+            Volatile.Read(ref _channelStatus),
+            Volatile.Read(ref _lastVideoStats));
+        var tooltip = CreateConfiguredStatusTooltip(instance, window, initialText, out var registered);
+        if (!registered || tooltip == 0)
+        {
+            _statusTooltip = 0;
+            _lastStatusTooltipText = null;
+            return;
+        }
+
         _statusTooltip = tooltip;
         _lastStatusTooltipText = initialText;
     }
@@ -556,19 +622,10 @@ internal sealed partial class LibMpvPlaybackWindowHost
 
     private void UpdateStatusTooltipRect(int clientWidth, int clientHeight, int statusTop)
     {
-        if (_statusTooltip == 0 || _window == 0 || !IsWindow(_statusTooltip))
-        {
-            return;
-        }
-
-        var toolInfo = new ToolInfo
-        {
-            Size = (uint)Marshal.SizeOf<ToolInfo>(),
-            Window = _window,
-            Id = StatusTooltipToolId,
-            Rect = ComputeStatusBarTooltipRect(clientWidth, clientHeight, statusTop, _fullscreen || _miniPlayer),
-        };
-        _ = SendMessageW(_statusTooltip, TtmNewToolRectW, 0, ref toolInfo);
+        _ = UpdateStatusTooltipToolRect(
+            _statusTooltip,
+            _window,
+            ComputeStatusBarTooltipRect(clientWidth, clientHeight, statusTop, _fullscreen || _miniPlayer));
     }
 
     private void SyncStatusTooltip(nint window)
@@ -587,15 +644,10 @@ internal sealed partial class LibMpvPlaybackWindowHost
             return;
         }
 
-        var toolInfo = new ToolInfo
+        if (UpdateStatusTooltipTipText(_statusTooltip, window, text))
         {
-            Size = (uint)Marshal.SizeOf<ToolInfo>(),
-            Window = window,
-            Id = StatusTooltipToolId,
-            Text = text,
-        };
-        _ = SendMessageW(_statusTooltip, TtmUpdateTipTextW, 0, ref toolInfo);
-        _lastStatusTooltipText = text;
+            _lastStatusTooltipText = text;
+        }
     }
 
     private bool TryHandleStatusBarClockClick(nint window, nint lParam)

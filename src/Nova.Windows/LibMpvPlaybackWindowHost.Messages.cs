@@ -285,6 +285,11 @@ internal sealed partial class LibMpvPlaybackWindowHost
                 return DefWindowProcW(window, message, wParam, lParam);
 
             case WindowMessageLeftButtonDblClk:
+                if (TryHandleStatusBarClockClick(window, lParam))
+                {
+                    return 0;
+                }
+
                 if (IsClientPointInVideoArea(window, lParam))
                 {
                     if (_miniPlayer)

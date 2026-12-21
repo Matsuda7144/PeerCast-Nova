@@ -186,6 +186,77 @@ public sealed class LibMpvStatusBarTests : IDisposable
     }
 
     [Fact]
+    public void StatusTooltip_RegistersUpdatesAndMovesOnComCtl32Window()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var icc = new Win32WindowNativeMethods.InitCommonControlsExData
+        {
+            Size = (uint)System.Runtime.InteropServices.Marshal.SizeOf<Win32WindowNativeMethods.InitCommonControlsExData>(),
+            Icc = 0x000000FF,
+        };
+        _ = Win32WindowNativeMethods.InitCommonControlsEx(ref icc);
+
+        var owner = Win32WindowNativeMethods.CreateWindowExW(
+            0,
+            "STATIC",
+            string.Empty,
+            0x80000000u,
+            0,
+            0,
+            320,
+            180,
+            0,
+            0,
+            0,
+            0);
+        Assert.NotEqual(0, owner);
+
+        nint tooltip = 0;
+        try
+        {
+            tooltip = LibMpvPlaybackWindowHost.CreateConfiguredStatusTooltip(
+                instance: 0,
+                owner,
+                initialText: "初期ツールチップ",
+                out var registered);
+            Assert.True(registered);
+            Assert.NotEqual(0, tooltip);
+
+            var count = Win32WindowNativeMethods.SendMessageW(
+                tooltip,
+                LibMpvPlaybackWindowHost.TtmGetToolCount,
+                0,
+                0);
+            Assert.Equal(1, count.ToInt32());
+
+            Assert.True(LibMpvPlaybackWindowHost.UpdateStatusTooltipToolRect(
+                tooltip,
+                owner,
+                new Win32WindowNativeMethods.WindowRectangle { Left = 0, Top = 160, Right = 260, Bottom = 180 }));
+            Assert.True(LibMpvPlaybackWindowHost.UpdateStatusTooltipTipText(
+                tooltip,
+                owner,
+                "更新後ツールチップ"));
+        }
+        finally
+        {
+            if (tooltip != 0 && Win32WindowNativeMethods.IsWindow(tooltip))
+            {
+                _ = Win32WindowNativeMethods.DestroyWindow(tooltip);
+            }
+
+            if (Win32WindowNativeMethods.IsWindow(owner))
+            {
+                _ = Win32WindowNativeMethods.DestroyWindow(owner);
+            }
+        }
+    }
+
+    [Fact]
     public async Task Launcher_PollsChannelStatusProviderAndForwardsUpdatesToWindow()
     {
         Directory.CreateDirectory(_directory);

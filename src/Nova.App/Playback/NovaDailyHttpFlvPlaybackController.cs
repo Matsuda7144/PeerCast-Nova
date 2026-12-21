@@ -45,6 +45,8 @@ internal sealed partial class NovaDailyHttpFlvPlaybackController :
     private readonly Action<string> _setStatus;
     private readonly Action<string> _showError;
     private readonly List<ActivePlayback> _additionalPlaybacks = [];
+    private readonly Dictionary<Guid, ObservedCatalogEntry> _observedCatalog = [];
+    private readonly Dictionary<Guid, TimeshiftChannelStatusState> _timeshiftStatuses = [];
     private readonly Dictionary<Guid, TimeshiftPlaybackSession> _timeshiftSessions = [];
     private readonly Dictionary<string, RecordedFilePlaybackSession> _recordedFileSessions =
         new(GenesisRecordingLibraryKnownRootRegistry.PathComparer);
@@ -344,9 +346,17 @@ internal sealed partial class NovaDailyHttpFlvPlaybackController :
                 return null;
             }
 
-            return GenesisPlayerChannelInfo.Create(active.CatalogChannel, active.Attachment?.ReadStatus?.Invoke(),
-                active.Attachment?.ReadPeerCounts?.Invoke(), Stopwatch.GetElapsedTime(active.StartTimestamp),
-                Stopwatch.GetElapsedTime(active.CatalogTimestamp));
+            var now = Stopwatch.GetTimestamp();
+            var broadcastUptime = GenesisPlayerChannelInfo.ResolveElapsedUptime(active.UptimeAnchor, now);
+            var elapsed = Stopwatch.GetElapsedTime(active.StartTimestamp, now);
+            var catalogAge = Stopwatch.GetElapsedTime(active.CatalogTimestamp, now);
+            return GenesisPlayerChannelInfo.Create(
+                active.CatalogChannel,
+                active.Attachment?.ReadStatus?.Invoke(),
+                active.Attachment?.ReadPeerCounts?.Invoke(),
+                elapsed > TimeSpan.Zero ? elapsed : TimeSpan.Zero,
+                catalogAge > TimeSpan.Zero ? catalogAge : TimeSpan.Zero,
+                broadcastUptime);
         }
     }
 
@@ -359,12 +369,67 @@ internal sealed partial class NovaDailyHttpFlvPlaybackController :
         return info is null ? null : GenesisPlayerChannelInfo.ToLibMpvChannelStatus(info, container);
     }
 
+    private LibMpvPlaybackChannelStatus? ReadTimeshiftLibMpvChannelStatus(TimeshiftChannelStatusState statusState)
+    {
+        GenesisChannelItem? catalog;
+        long startTimestamp;
+        long catalogTimestamp;
+        GenesisPlayerChannelInfo.BroadcastUptimeAnchor? uptimeAnchor;
+        lock (_stateGate)
+        {
+            catalog = statusState.CatalogChannel;
+            startTimestamp = statusState.StartTimestamp;
+            catalogTimestamp = statusState.CatalogTimestamp;
+            uptimeAnchor = statusState.UptimeAnchor;
+        }
+
+        if (catalog is null)
+        {
+            return null;
+        }
+
+        _ = _sharedPlaybackRuntime.TryReadLiveChannelInfo(statusState.ChannelId, out var pcpStatus, out var peers);
+        var now = Stopwatch.GetTimestamp();
+        var broadcastUptime = GenesisPlayerChannelInfo.ResolveElapsedUptime(uptimeAnchor, now);
+        var elapsed = Stopwatch.GetElapsedTime(startTimestamp, now);
+        var catalogAge = Stopwatch.GetElapsedTime(catalogTimestamp, now);
+        var info = GenesisPlayerChannelInfo.Create(
+            catalog,
+            pcpStatus,
+            peers,
+            elapsed > TimeSpan.Zero ? elapsed : TimeSpan.Zero,
+            catalogAge > TimeSpan.Zero ? catalogAge : TimeSpan.Zero,
+            broadcastUptime);
+        return GenesisPlayerChannelInfo.ToLibMpvChannelStatus(info, PlaybackMediaContainer.FlashVideo);
+    }
+
+    private (long CatalogTimestamp, GenesisPlayerChannelInfo.BroadcastUptimeAnchor? UptimeAnchor) InitializeCatalogTimingLocked(
+        Guid channelId,
+        GenesisChannelItem channel)
+    {
+        var now = Stopwatch.GetTimestamp();
+        var catalogTimestamp = now;
+        if (_observedCatalog.TryGetValue(channelId, out var observed) &&
+            observed.Channel.Uptime == channel.Uptime)
+        {
+            catalogTimestamp = observed.FetchedTimestamp;
+        }
+
+        var uptimeAnchor = channel.Uptime is { } uptime && uptime >= TimeSpan.Zero
+            ? new GenesisPlayerChannelInfo.BroadcastUptimeAnchor(uptime, catalogTimestamp)
+            : (GenesisPlayerChannelInfo.BroadcastUptimeAnchor?)null;
+        return (catalogTimestamp, uptimeAnchor);
+    }
+
+    private sealed record ObservedCatalogEntry(GenesisChannelItem Channel, long FetchedTimestamp);
+
     private sealed class ActivePlayback(PcpHttpFlvPlaybackHost host)
     {
         public Guid ChannelId { get; init; }
         public GenesisChannelItem? CatalogChannel { get; set; }
         public long StartTimestamp { get; } = Stopwatch.GetTimestamp();
         public long CatalogTimestamp { get; set; } = Stopwatch.GetTimestamp();
+        public GenesisPlayerChannelInfo.BroadcastUptimeAnchor? UptimeAnchor { get; set; }
         public GenesisSharedPcpPlaybackAttachment? Attachment { get; set; }
         public PcpHttpFlvPlaybackHost Host { get; } = host;
 
@@ -377,11 +442,21 @@ internal sealed partial class NovaDailyHttpFlvPlaybackController :
         public IDailyPlaybackPlayerLifetime? Player { get; set; }
     }
 
+    private sealed class TimeshiftChannelStatusState
+    {
+        public required PeerCast.Nova.Core.Channels.ChannelId ChannelId { get; init; }
+        public GenesisChannelItem? CatalogChannel { get; set; }
+        public long StartTimestamp { get; } = Stopwatch.GetTimestamp();
+        public long CatalogTimestamp { get; set; } = Stopwatch.GetTimestamp();
+        public GenesisPlayerChannelInfo.BroadcastUptimeAnchor? UptimeAnchor { get; set; }
+    }
+
     private sealed record TimeshiftPlaybackSession(
         Guid ChannelKey,
         RecordingSessionId SessionId,
         RecordingLiveFileHandle LiveHandle,
-        IDailyPlaybackPlayerLifetime Player);
+        IDailyPlaybackPlayerLifetime Player,
+        TimeshiftChannelStatusState StatusState);
 
     private sealed record RecordedFilePlaybackSession(
         string FilePath,

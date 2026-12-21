@@ -135,6 +135,7 @@ internal sealed partial class LibMpvPlaybackWindowHost
             }
 
             _ = UpdateWindow(window);
+            UpdateCaptionOverlayForCursor(window);
             OsdMessageRequested?.Invoke("ミニプレイヤー: ON (P で通常表示)", 1500);
         }
         else
@@ -181,8 +182,34 @@ internal sealed partial class LibMpvPlaybackWindowHost
             }
 
             _ = UpdateWindow(window);
+            UpdateCaptionOverlayForCursor(window);
             OsdMessageRequested?.Invoke("ミニプレイヤー: OFF", 1200);
         }
+    }
+
+    internal enum BorderlessTransitionMode
+    {
+        ToBorderlessNormal = 0,
+        ToBorderlessMaximized = 1,
+        ToOverlappedNormal = 2,
+        ToOverlappedMaximized = 3,
+    }
+
+    internal static BorderlessTransitionMode ResolveBorderlessTransition(
+        bool currentlyBorderless,
+        bool currentlyBorderlessMaximized,
+        bool currentlyZoomed)
+    {
+        if (!currentlyBorderless)
+        {
+            return currentlyZoomed
+                ? BorderlessTransitionMode.ToBorderlessMaximized
+                : BorderlessTransitionMode.ToBorderlessNormal;
+        }
+
+        return currentlyBorderlessMaximized
+            ? BorderlessTransitionMode.ToOverlappedMaximized
+            : BorderlessTransitionMode.ToOverlappedNormal;
     }
 
     private void ToggleBorderless(nint window)
@@ -205,34 +232,103 @@ internal sealed partial class LibMpvPlaybackWindowHost
 
         HideBbsPopup();
         HideCaptionOverlay();
+
+        var transition = ResolveBorderlessTransition(
+            _borderless,
+            _borderlessMaximized,
+            !_borderless && IsZoomed(window));
+
+        if (transition == BorderlessTransitionMode.ToBorderlessMaximized)
+        {
+            // 最大化解除後の通常矩形を保存してからワークエリアいっぱいの枠なし最大化へ移行する。
+            _ = ShowWindow(window, ShowWindowRestore);
+            CaptureNormalWindowBounds(window);
+            if (GetWindowRect(window, out var restoredRect))
+            {
+                _preMaximizeRect = restoredRect;
+            }
+
+            var monitor = MonitorFromWindow(window, MonitorDefaultToNearest);
+            var info = new MonitorInfo { Size = (uint)Marshal.SizeOf<MonitorInfo>() };
+            if (monitor != 0 && GetMonitorInfoW(monitor, ref info))
+            {
+                _borderless = true;
+                _borderlessMaximized = true;
+                SetVisibleWindowStyle(window, WindowStyleBorderlessClipChildren);
+                var work = info.Work;
+                _ = SetWindowPos(
+                    window,
+                    _alwaysOnTop ? HwndTopMost : HwndNoTopMost,
+                    work.Left,
+                    work.Top,
+                    work.Right - work.Left,
+                    work.Bottom - work.Top,
+                    SwpFrameChanged | SwpShowWindow);
+                if (GetClientRect(window, out var maximizedClient))
+                {
+                    LayoutControls(maximizedClient.Right - maximizedClient.Left, maximizedClient.Bottom - maximizedClient.Top);
+                }
+
+                _ = UpdateWindow(window);
+                UpdateCaptionOverlayForCursor(window);
+                UpdateSavedWindowState(s => s with { Borderless = _borderless });
+                return;
+            }
+
+            transition = BorderlessTransitionMode.ToBorderlessNormal;
+        }
+
         if (!GetClientRect(window, out var client) || !GetWindowRect(window, out var outer))
         {
             return;
         }
 
-        _borderless = !_borderless;
+        _borderless = transition is BorderlessTransitionMode.ToBorderlessNormal or BorderlessTransitionMode.ToBorderlessMaximized;
         _borderlessMaximized = false;
         var style = _borderless ? WindowStyleBorderlessClipChildren : WindowStyleOverlappedClipChildren;
         SetVisibleWindowStyle(window, style);
-        var adjusted = new WindowRectangle
+
+        if (transition == BorderlessTransitionMode.ToOverlappedMaximized)
         {
-            Left = 0,
-            Top = 0,
-            Right = Math.Max(LibMpvPlaybackWindowState.MinVideoWidth + EffectiveSidePanelTotalWidth, client.Right - client.Left),
-            Bottom = Math.Max(LibMpvPlaybackWindowState.MinVideoHeight + BottomBarsHeight, client.Bottom - client.Top),
-        };
-        _ = AdjustWindowRectEx(ref adjusted, style, false, 0);
-        _ = SetWindowPos(
-            window,
-            _alwaysOnTop ? HwndTopMost : HwndNoTopMost,
-            outer.Left,
-            outer.Top,
-            adjusted.Right - adjusted.Left,
-            adjusted.Bottom - adjusted.Top,
-            SwpFrameChanged | SwpShowWindow);
-        if (!_borderless)
-        {
+            if (_preMaximizeRect.Right > _preMaximizeRect.Left && _preMaximizeRect.Bottom > _preMaximizeRect.Top)
+            {
+                var restoreWidth = Math.Max(LibMpvPlaybackWindowState.MinVideoWidth + EffectiveSidePanelTotalWidth, _preMaximizeRect.Right - _preMaximizeRect.Left);
+                var restoreHeight = Math.Max(LibMpvPlaybackWindowState.MinVideoHeight + BottomBarsHeight, _preMaximizeRect.Bottom - _preMaximizeRect.Top);
+                _ = SetWindowPos(
+                    window,
+                    _alwaysOnTop ? HwndTopMost : HwndNoTopMost,
+                    _preMaximizeRect.Left,
+                    _preMaximizeRect.Top,
+                    restoreWidth,
+                    restoreHeight,
+                    SwpFrameChanged | SwpShowWindow);
+            }
+
             ApplyDarkTitleBar(window);
+            _ = ShowWindow(window, ShowWindowMaximize);
+        }
+        else
+        {
+            var adjusted = new WindowRectangle
+            {
+                Left = 0,
+                Top = 0,
+                Right = Math.Max(LibMpvPlaybackWindowState.MinVideoWidth + EffectiveSidePanelTotalWidth, client.Right - client.Left),
+                Bottom = Math.Max(LibMpvPlaybackWindowState.MinVideoHeight + BottomBarsHeight, client.Bottom - client.Top),
+            };
+            _ = AdjustWindowRectEx(ref adjusted, style, false, 0);
+            _ = SetWindowPos(
+                window,
+                _alwaysOnTop ? HwndTopMost : HwndNoTopMost,
+                outer.Left,
+                outer.Top,
+                adjusted.Right - adjusted.Left,
+                adjusted.Bottom - adjusted.Top,
+                SwpFrameChanged | SwpShowWindow);
+            if (!_borderless)
+            {
+                ApplyDarkTitleBar(window);
+            }
         }
 
         if (GetClientRect(window, out var newClient))
@@ -241,6 +337,7 @@ internal sealed partial class LibMpvPlaybackWindowHost
         }
 
         _ = UpdateWindow(window);
+        UpdateCaptionOverlayForCursor(window);
         UpdateSavedWindowState(s => s with { Borderless = _borderless });
     }
 
@@ -312,6 +409,7 @@ internal sealed partial class LibMpvPlaybackWindowHost
             }
 
             _ = UpdateWindow(window);
+            UpdateCaptionOverlayForCursor(window);
         }
     }
 
