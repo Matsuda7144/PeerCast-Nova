@@ -1677,4 +1677,22 @@ public sealed class LibMpvPlaybackPlayerLauncherTests
         Assert.False(LibMpvPlaybackPlayerLauncher.IsLibraryPath(unsafePath));
         Assert.False(LibMpvPlaybackPlayerLauncher.IsLocalRecordedFilePath(unsafePath.Replace(".dll", ".flv", StringComparison.Ordinal)));
     }
+
+    [Theory]
+    [InlineData(false, false, false, "ToBorderlessNormal")]
+    [InlineData(false, false, true, "ToBorderlessMaximized")]
+    [InlineData(true, false, false, "ToOverlappedNormal")]
+    [InlineData(true, true, false, "ToOverlappedMaximized")]
+    public void ResolveBorderlessTransitionPreservesMaximizedStateAcrossToggle(
+        bool currentlyBorderless,
+        bool currentlyBorderlessMaximized,
+        bool currentlyZoomed,
+        string expected)
+    {
+        var actual = LibMpvPlaybackWindowHost.ResolveBorderlessTransition(
+            currentlyBorderless,
+            currentlyBorderlessMaximized,
+            currentlyZoomed);
+        Assert.Equal(expected, actual.ToString());
+    }
 }

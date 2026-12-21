@@ -10,25 +10,54 @@ internal sealed partial class NovaDailyHttpFlvPlaybackController
         IReadOnlyList<GenesisChannelItem> channels,
         CancellationToken cancellationToken = default)
     {
+        var now = Stopwatch.GetTimestamp();
         lock (_stateGate)
         {
-            if (_active is { } active)
+            foreach (var item in channels)
             {
-                var updated = channels.FirstOrDefault(c => DailyPcpPlaybackSourceParser.TryParse(c.Source, out var s) && s?.ChannelId.Value == active.ChannelId);
-                if (updated is not null)
+                if (DailyPcpPlaybackSourceParser.TryParse(item.Source, out var parsed) && parsed is not null)
                 {
-                    active.CatalogChannel = updated;
-                    active.CatalogTimestamp = Stopwatch.GetTimestamp();
+                    _observedCatalog[parsed.ChannelId.Value] = new ObservedCatalogEntry(item, now);
                 }
+            }
+
+            if (_active is { } active &&
+                _observedCatalog.TryGetValue(active.ChannelId, out var activeEntry) &&
+                activeEntry.FetchedTimestamp == now)
+            {
+                active.CatalogChannel = activeEntry.Channel;
+                active.CatalogTimestamp = now;
+                active.UptimeAnchor = GenesisPlayerChannelInfo.ReconcileUptimeAnchor(
+                    active.UptimeAnchor,
+                    activeEntry.Channel.Uptime,
+                    now);
             }
 
             foreach (var additional in _additionalPlaybacks)
             {
-                var updated = channels.FirstOrDefault(c => DailyPcpPlaybackSourceParser.TryParse(c.Source, out var s) && s?.ChannelId.Value == additional.ChannelId);
-                if (updated is not null)
+                if (_observedCatalog.TryGetValue(additional.ChannelId, out var additionalEntry) &&
+                    additionalEntry.FetchedTimestamp == now)
                 {
-                    additional.CatalogChannel = updated;
-                    additional.CatalogTimestamp = Stopwatch.GetTimestamp();
+                    additional.CatalogChannel = additionalEntry.Channel;
+                    additional.CatalogTimestamp = now;
+                    additional.UptimeAnchor = GenesisPlayerChannelInfo.ReconcileUptimeAnchor(
+                        additional.UptimeAnchor,
+                        additionalEntry.Channel.Uptime,
+                        now);
+                }
+            }
+
+            foreach (var (channelKey, statusState) in _timeshiftStatuses)
+            {
+                if (_observedCatalog.TryGetValue(channelKey, out var timeshiftEntry) &&
+                    timeshiftEntry.FetchedTimestamp == now)
+                {
+                    statusState.CatalogChannel = timeshiftEntry.Channel;
+                    statusState.CatalogTimestamp = now;
+                    statusState.UptimeAnchor = GenesisPlayerChannelInfo.ReconcileUptimeAnchor(
+                        statusState.UptimeAnchor,
+                        timeshiftEntry.Channel.Uptime,
+                        now);
                 }
             }
         }

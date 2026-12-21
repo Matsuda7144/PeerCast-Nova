@@ -63,8 +63,8 @@ internal static class Win32WindowNativeMethods
         public nint Instance;
         [MarshalAs(UnmanagedType.LPWStr)]
         public string? Text;
+        // ComCtl32 v5.82（v6 マニフェスト未指定プロセス）は TTTOOLINFOW_V2 サイズを超える cbSize を拒否するため Reserved を持たない。
         public nint LParam;
-        public nint Reserved;
     }
 
     [StructLayout(LayoutKind.Sequential)]

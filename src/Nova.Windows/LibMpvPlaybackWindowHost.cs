@@ -64,10 +64,11 @@ internal sealed partial class LibMpvPlaybackWindowHost : IAsyncDisposable
     private const uint TooltipStyleAlwaysTipNoPrefix = 0x80000003; // WS_POPUP | TTS_ALWAYSTIP | TTS_NOPREFIX
     private const uint TtfSubclass = 0x0010;
     private const uint TtmSetDelayTime = 0x0403;
+    internal const uint TtmGetToolCount = 0x040D;
     private const uint TtmSetMaxTipWidth = 0x0418;
-    private const uint TtmAddToolW = 0x0432;
-    private const uint TtmNewToolRectW = 0x0434;
-    private const uint TtmUpdateTipTextW = 0x0439;
+    internal const uint TtmAddToolW = 0x0432;
+    internal const uint TtmNewToolRectW = 0x0434;
+    internal const uint TtmUpdateTipTextW = 0x0439;
     private const nuint TtdtAutoPop = 2;
 
     private const uint ClassStyleOwnDeviceContextDoubleClicks = 0x0028; // CS_OWNDC | CS_DBLCLKS

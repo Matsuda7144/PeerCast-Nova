@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using PeerCast.Nova.Core.Channels;
 using PeerCast.Nova.Core.Media;
 using PeerCast.Nova.Playback;
@@ -68,6 +69,7 @@ internal sealed partial class NovaDailyHttpFlvPlaybackController
 
             if (_timeshiftSessions.Remove(channelId.Value, out var existing))
             {
+                RemoveTimeshiftStatusIfCurrent(existing.ChannelKey, existing.StatusState);
                 _timeshiftHttpHost?.UnregisterSession(existing.SessionId);
                 try
                 {
@@ -87,6 +89,45 @@ internal sealed partial class NovaDailyHttpFlvPlaybackController
             var host = _timeshiftHttpHost;
             var streamUrl = host.RegisterSession(liveHandle);
             var logicalFinalPath = liveHandle.GetSnapshot().FinalPath;
+            TimeshiftChannelStatusState statusState;
+            lock (_stateGate)
+            {
+                var now = Stopwatch.GetTimestamp();
+                if (_observedCatalog.TryGetValue(channelId.Value, out var observed))
+                {
+                    var uptimeAnchor = observed.Channel.Uptime is { } uptime && uptime >= TimeSpan.Zero
+                        ? new GenesisPlayerChannelInfo.BroadcastUptimeAnchor(uptime, observed.FetchedTimestamp)
+                        : (GenesisPlayerChannelInfo.BroadcastUptimeAnchor?)null;
+                    statusState = new TimeshiftChannelStatusState
+                    {
+                        ChannelId = channelId,
+                        CatalogChannel = observed.Channel,
+                        CatalogTimestamp = observed.FetchedTimestamp,
+                        UptimeAnchor = uptimeAnchor,
+                    };
+                }
+                else
+                {
+                    var fallbackName = string.IsNullOrWhiteSpace(channelName)
+                        ? channelId.Value.ToString("N").ToUpperInvariant()
+                        : channelName.Trim();
+                    statusState = new TimeshiftChannelStatusState
+                    {
+                        ChannelId = channelId,
+                        CatalogChannel = new GenesisChannelItem(
+                            fallbackName,
+                            string.Empty,
+                            ChannelId: channelId.Value.ToString("N").ToUpperInvariant())
+                        {
+                            ContactUrl = contactUrl,
+                        },
+                        CatalogTimestamp = now,
+                    };
+                }
+
+                _timeshiftStatuses[channelId.Value] = statusState;
+            }
+
             var source = new DailyPlaybackPlayerSource(
                 streamUrl,
                 string.Empty,
@@ -95,6 +136,7 @@ internal sealed partial class NovaDailyHttpFlvPlaybackController
                 PlaybackMediaContainer.FlashVideo)
             {
                 IsTimeshift = true,
+                ChannelStatusProvider = () => ReadTimeshiftLibMpvChannelStatus(statusState),
                 TimeshiftDurationSecondsProvider = () => liveHandle.GetSnapshot().LatestTimestampMilliseconds / 1000.0,
                 TimeshiftRecordingActiveProvider = () => !liveHandle.GetSnapshot().IsClosed,
                 TimeshiftSeekUrlBuilder = ms => host.BuildSeekUrl(liveHandle.SessionId, ms),
@@ -119,23 +161,26 @@ internal sealed partial class NovaDailyHttpFlvPlaybackController
             }
             catch (LibMpvPlaybackException exception)
             {
+                RemoveTimeshiftStatusIfCurrent(channelId.Value, statusState);
                 host.UnregisterSession(liveHandle.SessionId);
                 return new(GenesisTimeshiftPlaybackCommandKind.Failed, exception.Message);
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
+                RemoveTimeshiftStatusIfCurrent(channelId.Value, statusState);
                 host.UnregisterSession(liveHandle.SessionId);
                 throw;
             }
             catch (Exception exception)
             {
+                RemoveTimeshiftStatusIfCurrent(channelId.Value, statusState);
                 host.UnregisterSession(liveHandle.SessionId);
                 return new(
                     GenesisTimeshiftPlaybackCommandKind.Failed,
                     $"追っかけ再生の開始に失敗しました: {exception.Message}");
             }
 
-            var session = new TimeshiftPlaybackSession(channelId.Value, liveHandle.SessionId, liveHandle, player);
+            var session = new TimeshiftPlaybackSession(channelId.Value, liveHandle.SessionId, liveHandle, player, statusState);
             lock (_protectedPlaybackPathsGate)
             {
                 _timeshiftSessions[channelId.Value] = session;
@@ -400,6 +445,7 @@ internal sealed partial class NovaDailyHttpFlvPlaybackController
                 }
             }
 
+            RemoveTimeshiftStatusIfCurrent(session.ChannelKey, session.StatusState);
             _timeshiftHttpHost?.UnregisterSession(session.SessionId);
             await session.Player.DisposeAsync().ConfigureAwait(false);
         }
@@ -425,6 +471,11 @@ internal sealed partial class NovaDailyHttpFlvPlaybackController
                 _timeshiftSessions.Clear();
                 recordedSessions = _recordedFileSessions.Values.ToArray();
                 _recordedFileSessions.Clear();
+            }
+
+            lock (_stateGate)
+            {
+                _timeshiftStatuses.Clear();
             }
 
             foreach (var session in sessions)
@@ -490,5 +541,17 @@ internal sealed partial class NovaDailyHttpFlvPlaybackController
             result.Duration,
             result.OutputBytes,
             result.Message);
+    }
+
+    private void RemoveTimeshiftStatusIfCurrent(Guid channelKey, TimeshiftChannelStatusState statusState)
+    {
+        lock (_stateGate)
+        {
+            if (_timeshiftStatuses.TryGetValue(channelKey, out var current) &&
+                ReferenceEquals(current, statusState))
+            {
+                _ = _timeshiftStatuses.Remove(channelKey);
+            }
+        }
     }
 }

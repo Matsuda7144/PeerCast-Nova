@@ -45,6 +45,9 @@ internal sealed partial class NovaDailyHttpFlvPlaybackController
             lock (_stateGate)
             {
                 ObjectDisposedException.ThrowIf(_disposed, this);
+                var (catalogTimestamp, uptimeAnchor) = InitializeCatalogTimingLocked(source.ChannelId.Value, channel);
+                active.CatalogTimestamp = catalogTimestamp;
+                active.UptimeAnchor = uptimeAnchor;
                 _active = active;
             }
 
@@ -155,6 +158,9 @@ internal sealed partial class NovaDailyHttpFlvPlaybackController
             lock (_stateGate)
             {
                 ObjectDisposedException.ThrowIf(_disposed, this);
+                var (catalogTimestamp, uptimeAnchor) = InitializeCatalogTimingLocked(source.ChannelId.Value, channel);
+                additional.CatalogTimestamp = catalogTimestamp;
+                additional.UptimeAnchor = uptimeAnchor;
                 if (_active is null)
                 {
                     _active = additional;
