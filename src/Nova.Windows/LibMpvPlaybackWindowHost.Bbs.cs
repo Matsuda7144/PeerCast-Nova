@@ -133,6 +133,144 @@ internal sealed partial class LibMpvPlaybackWindowHost
         }
     }
 
+    internal const int BbsThreadBarHorizontalPadding = 8;
+    internal const int BbsThreadTitleHoverHorizontalSlop = 4;
+
+    /// <summary>
+    /// スレッドバー内でコメントポップアップを表示・維持するホバー判定矩形（スクリーン座標）を算出する。
+    /// <para>
+    /// 意図的な仕様（バグではない）: スレッドバーの左右余白をカーソルが通過しただけでコメント一覧が
+    /// 誤表示されるのを防ぐため、行全体ではなく中央に描画されるスレッドタイトル文字列の範囲（最小限の
+    /// 左右マージン込み）のみをホバー対象とする。行全体判定（<c>IsScreenPointInWindow(_bbsThreadBar, ...)</c>）
+    /// へ戻さないこと。
+    /// </para>
+    /// </summary>
+    internal static bool TryComputeBbsThreadTitleHoverRect(
+        WindowRectangle barRect,
+        int measuredTextWidth,
+        out WindowRectangle titleRect)
+    {
+        var innerLeft = barRect.Left + BbsThreadBarHorizontalPadding;
+        var innerRight = barRect.Right - BbsThreadBarHorizontalPadding;
+        if (measuredTextWidth <= 0 || innerRight <= innerLeft || barRect.Bottom <= barRect.Top)
+        {
+            titleRect = default;
+            return false;
+        }
+
+        var availableWidth = innerRight - innerLeft;
+        var renderedWidth = Math.Min(availableWidth, measuredTextWidth);
+        var textLeft = innerLeft + ((availableWidth - renderedWidth) / 2);
+        var textRight = textLeft + renderedWidth;
+        titleRect = new WindowRectangle
+        {
+            Left = Math.Max(innerLeft, textLeft - BbsThreadTitleHoverHorizontalSlop),
+            Top = barRect.Top,
+            Right = Math.Min(innerRight, textRight + BbsThreadTitleHoverHorizontalSlop),
+            Bottom = barRect.Bottom,
+        };
+        return true;
+    }
+
+    /// <summary>
+    /// 指定スクリーン座標がスレッドタイトル文字列のホバー領域内にあるかを判定する。
+    /// 意図的な仕様（バグではない）: 左右の余白は <see langword="false"/> を返す。行全体判定へ戻さないこと。
+    /// </summary>
+    internal static bool IsScreenPointOverBbsThreadTitle(
+        WindowRectangle barRect,
+        int measuredTextWidth,
+        int screenX,
+        int screenY) =>
+        TryComputeBbsThreadTitleHoverRect(barRect, measuredTextWidth, out var titleRect) &&
+        screenX >= titleRect.Left &&
+        screenX < titleRect.Right &&
+        screenY >= titleRect.Top &&
+        screenY < titleRect.Bottom;
+
+    private int MeasureBbsThreadTitleWidth(string text)
+    {
+        if (string.IsNullOrEmpty(text))
+        {
+            return 0;
+        }
+
+        if (string.Equals(_cachedBbsThreadTitleText, text, StringComparison.Ordinal))
+        {
+            return _cachedBbsThreadTitleWidth;
+        }
+
+        if (_bbsThreadBar == 0)
+        {
+            return 0;
+        }
+
+        var hdc = GetDC(_bbsThreadBar);
+        if (hdc == 0)
+        {
+            return 0;
+        }
+
+        try
+        {
+            var font = GetStockObject(StockDefaultGuiFont);
+            var previousFont = font != 0 ? SelectObject(hdc, font) : 0;
+            try
+            {
+                var measured = new WindowRectangle();
+                _ = DrawTextW(hdc, text, text.Length, ref measured, DrawTextCalcSingleLineNoPrefix);
+                var width = Math.Max(0, measured.Right - measured.Left);
+                _cachedBbsThreadTitleText = text;
+                _cachedBbsThreadTitleWidth = width;
+                return width;
+            }
+            finally
+            {
+                if (previousFont != 0)
+                {
+                    _ = SelectObject(hdc, previousFont);
+                }
+            }
+        }
+        finally
+        {
+            _ = ReleaseDC(_bbsThreadBar, hdc);
+        }
+    }
+
+    private bool IsScreenPointOverBbsThreadTitle(int screenX, int screenY)
+    {
+        if (!HasBbs || _bbsThreadBar == 0 || !GetWindowRect(_bbsThreadBar, out var barRect))
+        {
+            return false;
+        }
+
+        var text = FormatThreadBarDisplayText(_options.BbsSession!.Snapshot);
+        var measuredWidth = MeasureBbsThreadTitleWidth(text);
+        return IsScreenPointOverBbsThreadTitle(barRect, measuredWidth, screenX, screenY);
+    }
+
+    /// <summary>
+    /// スレッドバー上のマウス移動を処理する。
+    /// 意図的な仕様（バグではない）: スレッドバー行全体ではなく、中央のスレッドタイトル文字上への
+    /// ホバー時のみコメントポップアップを表示し、タイトルから左右余白へ外れたら即座に非表示にする。
+    /// </summary>
+    private void HandleBbsThreadBarMouseMove()
+    {
+        if (!HasBbs || IsBbsSidePanelActive || _bbsThreadBar == 0 || !GetCursorPos(out var point))
+        {
+            return;
+        }
+
+        if (IsScreenPointOverBbsThreadTitle(point.X, point.Y))
+        {
+            ShowBbsPopup();
+        }
+        else if (_bbsPopup is { IsVisible: true } && !_bbsPopup.ContainsScreenPoint(point.X, point.Y))
+        {
+            HideBbsPopup();
+        }
+    }
+
     private void DrawBbsThreadBar(nint drawItemPointer)
     {
         var item = Marshal.PtrToStructure<DrawItemStruct>(drawItemPointer);
@@ -162,9 +300,9 @@ internal sealed partial class LibMpvPlaybackWindowHost
             var text = HasBbs ? FormatThreadBarDisplayText(_options.BbsSession!.Snapshot) : string.Empty;
             var textRect = new WindowRectangle
             {
-                Left = rect.Left + 8,
+                Left = rect.Left + BbsThreadBarHorizontalPadding,
                 Top = rect.Top,
-                Right = rect.Right - 8,
+                Right = rect.Right - BbsThreadBarHorizontalPadding,
                 Bottom = rect.Bottom,
             };
             _ = DrawTextW(item.DeviceContext, text, text.Length, ref textRect, DrawTextSingleLineCenterEllipsis);
@@ -268,9 +406,10 @@ internal sealed partial class LibMpvPlaybackWindowHost
             return;
         }
 
-        var overThreadBar = _bbsThreadBar != 0 && IsScreenPointInWindow(_bbsThreadBar, point.X, point.Y);
+        // 意図的な仕様（バグではない）: 行全体ではなくスレッドタイトル文字上（またはポップアップ上）のみで維持する。
+        var overThreadTitle = IsScreenPointOverBbsThreadTitle(point.X, point.Y);
         var overPopup = _bbsPopup is not null && _bbsPopup.ContainsScreenPoint(point.X, point.Y);
-        if (!overThreadBar && !overPopup)
+        if (!overThreadTitle && !overPopup)
         {
             HideBbsPopup();
         }
@@ -303,9 +442,11 @@ internal sealed partial class LibMpvPlaybackWindowHost
             return false;
         }
 
+        // 意図的な仕様（バグではない）: 非サイドパネル時は行余白でのホイール回転で誤表示せず、
+        // スレッドタイトル文字上またはポップアップ上のみ対象とする。
         var overPopup = _bbsPopup is { IsVisible: true } && _bbsPopup.ContainsScreenPoint(point.X, point.Y);
-        var overThreadBar = _bbsThreadBar != 0 && IsScreenPointInWindow(_bbsThreadBar, point.X, point.Y);
-        if (overPopup || overThreadBar)
+        var overThreadTitle = IsScreenPointOverBbsThreadTitle(point.X, point.Y);
+        if (overPopup || overThreadTitle)
         {
             if (_bbsPopup is not { IsVisible: true })
             {

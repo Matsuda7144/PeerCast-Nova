@@ -94,7 +94,7 @@ internal sealed partial class GenesisGuiNextAppShellBridge
                     if (i == 4) continue;
                     using var divider = new GenesisVisualPen(dc, Scale(1), GenesisGuiNextDesign.Separator);
                     var x = Scale(cell.Left + cell.Width - 1);
-                    Line(dc, x, Scale(7), x, bounds.Bottom - Scale(7));
+                    Line(dc, x, Scale(5), x, bounds.Bottom - Scale(5));
                 }
                 return true;
             }

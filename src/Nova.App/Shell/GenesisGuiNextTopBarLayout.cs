@@ -3,6 +3,7 @@ namespace PeerCast.Nova.App;
 // Modern UI 上部バーの論理座標レイアウト。
 internal static class GenesisGuiNextTopBarLayout
 {
+    internal const int ControlTop = 2;
     internal const int Height = 24;
     internal const int SearchLabelWidth = 24;
     internal const int FilterGap = 8;

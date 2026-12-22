@@ -337,11 +337,12 @@ internal sealed partial class GenesisGuiNextAppShellBridge
                         sidebar.Width, GenesisGuiNextNavigationPresentation.RowHeight - 2);
                 Place(_playButton, playLeft, playbackTop, playbackWidth, playbackHeight);
                 Place(_stopButton, stopLeft, playbackTop, playbackWidth, playbackHeight);
-                Place(_statusLabel, 8, 0, statusWidth, status.Height);
-                _searchBox.ApplyLayout(searchLeft, searchWidth, status.Height, dpi);
+                const int topControlTop = GenesisGuiNextTopBarLayout.ControlTop;
                 const int topControlHeight = GenesisGuiNextTopBarLayout.Height;
-                Place(_refreshButton, refreshLeft, 2, RefreshButtonWidth, topControlHeight);
-                Place(_favoriteButton, favoriteLeft, 2, GenesisGuiNextTopBarLayout.FavoriteWidth, topControlHeight);
+                Place(_statusLabel, 8, topControlTop, statusWidth, topControlHeight);
+                _searchBox.ApplyLayout(searchLeft, searchWidth, dpi);
+                Place(_refreshButton, refreshLeft, topControlTop, RefreshButtonWidth, topControlHeight);
+                Place(_favoriteButton, favoriteLeft, topControlTop, GenesisGuiNextTopBarLayout.FavoriteWidth, topControlHeight);
 
                 var actions = ResolveDetailsActions(details.Width);
                 _detailsTextWidth = actions.TextWidth;

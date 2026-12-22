@@ -89,4 +89,21 @@ public sealed class GenesisGuiNextTopBarTests
             Enumerable.Range(0, 5).Select(i => GenesisGuiNextTopStatusPresentation.Label(i, false)));
         Assert.Equal("—", GenesisGuiNextTopStatusPresentation.UnknownValue);
     }
+
+    [Theory]
+    [InlineData(96u)]
+    [InlineData(120u)]
+    [InlineData(144u)]
+    [InlineData(168u)]
+    [InlineData(192u)]
+    [InlineData(216u)]
+    [InlineData(240u)]
+    [InlineData(288u)]
+    public void TopBarControlsDoNotCoverBottomBorderAcrossStandardDpis(uint dpi)
+    {
+        int S(int value) => GenesisMainWindowLayout.Scale(value, dpi);
+        var controlBottom = S(GenesisGuiNextTopBarLayout.ControlTop) + S(GenesisGuiNextTopBarLayout.Height);
+        var borderTop = S(GenesisGuiNextAppShellPlacement.StatusHeight) - S(1);
+        Assert.True(controlBottom <= borderTop);
+    }
 }

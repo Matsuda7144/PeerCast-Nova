@@ -324,6 +324,56 @@ public sealed class BbsEnhancementsTests
     }
 
     [Fact]
+    public void LibMpvPlaybackWindowHost_BbsThreadTitleHover_IntentionalTitleOnlyHitAreaRejectsBarMargins()
+    {
+        // 意図的な仕様（バグではない）: コメントポップアップはスレッドバー行全体ではなく
+        // 中央に描画されたスレッドタイトル文字列上でのホバー時のみ表示・維持する。
+        var barRect = new Win32WindowNativeMethods.WindowRectangle
+        {
+            Left = 100,
+            Top = 500,
+            Right = 1100,
+            Bottom = 520,
+        };
+
+        // inner = [108, 1092), width = 984, rendered = 200, text = [500, 700), slop = 4 -> [496, 704)
+        Assert.True(LibMpvPlaybackWindowHost.TryComputeBbsThreadTitleHoverRect(barRect, 200, out var titleRect));
+        Assert.Equal(496, titleRect.Left);
+        Assert.Equal(500, titleRect.Top);
+        Assert.Equal(704, titleRect.Right);
+        Assert.Equal(520, titleRect.Bottom);
+
+        Assert.True(LibMpvPlaybackWindowHost.IsScreenPointOverBbsThreadTitle(barRect, 200, 496, 510));
+        Assert.True(LibMpvPlaybackWindowHost.IsScreenPointOverBbsThreadTitle(barRect, 200, 600, 510));
+        Assert.True(LibMpvPlaybackWindowHost.IsScreenPointOverBbsThreadTitle(barRect, 200, 703, 510));
+
+        // 同じ行でも左右余白では必ず false にし、行全体ホバーへの先祖返りを防ぐ。
+        Assert.False(LibMpvPlaybackWindowHost.IsScreenPointOverBbsThreadTitle(barRect, 200, 120, 510));
+        Assert.False(LibMpvPlaybackWindowHost.IsScreenPointOverBbsThreadTitle(barRect, 200, 495, 510));
+        Assert.False(LibMpvPlaybackWindowHost.IsScreenPointOverBbsThreadTitle(barRect, 200, 704, 510));
+        Assert.False(LibMpvPlaybackWindowHost.IsScreenPointOverBbsThreadTitle(barRect, 200, 1080, 510));
+
+        // 縦方向外は false。
+        Assert.False(LibMpvPlaybackWindowHost.IsScreenPointOverBbsThreadTitle(barRect, 200, 600, 499));
+        Assert.False(LibMpvPlaybackWindowHost.IsScreenPointOverBbsThreadTitle(barRect, 200, 600, 520));
+
+        // 省略表示時は内側パディング [Left + 8, Right - 8) にクランプされる。
+        Assert.True(LibMpvPlaybackWindowHost.TryComputeBbsThreadTitleHoverRect(barRect, 5000, out var clampedRect));
+        Assert.Equal(108, clampedRect.Left);
+        Assert.Equal(1092, clampedRect.Right);
+        Assert.False(LibMpvPlaybackWindowHost.IsScreenPointOverBbsThreadTitle(barRect, 5000, 107, 510));
+        Assert.True(LibMpvPlaybackWindowHost.IsScreenPointOverBbsThreadTitle(barRect, 5000, 108, 510));
+        Assert.True(LibMpvPlaybackWindowHost.IsScreenPointOverBbsThreadTitle(barRect, 5000, 1091, 510));
+        Assert.False(LibMpvPlaybackWindowHost.IsScreenPointOverBbsThreadTitle(barRect, 5000, 1092, 510));
+
+        // 無効幅・無効矩形では false。
+        Assert.False(LibMpvPlaybackWindowHost.TryComputeBbsThreadTitleHoverRect(barRect, 0, out _));
+        Assert.False(LibMpvPlaybackWindowHost.TryComputeBbsThreadTitleHoverRect(barRect, -10, out _));
+        var narrowBar = barRect with { Right = 110 };
+        Assert.False(LibMpvPlaybackWindowHost.TryComputeBbsThreadTitleHoverRect(narrowBar, 200, out _));
+    }
+
+    [Fact]
     public void LibMpvPlaybackPlayerLauncher_SelectBbsPostForOsd_AppliesOverlayAndNgFilter()
     {
         var post1 = new BbsPost(1, "名1", "", "t", "id1", "通常コメント");

@@ -109,9 +109,9 @@ internal sealed class GenesisChannelSearchBoxBridge : IAsyncDisposable
             "検索",
             WindowStyleChild | WindowStyleVisible,
             left,
-            0,
+            GenesisGuiNextTopBarLayout.ControlTop,
             labelWidth - 4,
-            height,
+            Math.Max(1, height - GenesisGuiNextTopBarLayout.ControlTop * 2),
             statusBar,
             0,
             0,
@@ -125,9 +125,9 @@ internal sealed class GenesisChannelSearchBoxBridge : IAsyncDisposable
                 WindowStyleTabStop |
                 EditStyleAutoHorizontalScroll,
             left + labelWidth,
-            2,
+            GenesisGuiNextTopBarLayout.ControlTop,
             editWidth,
-            Math.Max(1, height - 4),
+            Math.Max(1, height - GenesisGuiNextTopBarLayout.ControlTop * 2),
             statusBar,
             0,
             0,
@@ -142,7 +142,7 @@ internal sealed class GenesisChannelSearchBoxBridge : IAsyncDisposable
                 WindowStyleVerticalScroll |
                 ComboBoxStyleDropDownList | 0x0010u | 0x0200u, // CBS_OWNERDRAWFIXED | CBS_HASSTRINGS
             left + yellowPageFilterLeft,
-            2,
+            GenesisGuiNextTopBarLayout.ControlTop,
             GenesisGuiNextTopBarLayout.FilterWidth,
             YellowPageDropDownHeight,
             statusBar,
@@ -212,14 +212,15 @@ internal sealed class GenesisChannelSearchBoxBridge : IAsyncDisposable
         _ = SendMessageW(_edit, 0x00D3, 3, margin | (margin << 16)); // EM_SETMARGINS; keep native EDIT/IME.
     }
 
-    internal void ApplyLayout(int left, int width, int height, uint dpi)
+    internal void ApplyLayout(int left, int width, uint dpi)
     {
         if (!TryResolveControlLayout(width, out var editWidth, out var filterLeft)) return;
         int S(int value) => GenesisMainWindowLayout.Scale(value, dpi);
         const int labelWidth = GenesisGuiNextTopBarLayout.SearchLabelWidth;
-        _ = MoveWindow(_label, S(left), 0, S(labelWidth - 4), S(height), true);
-        _ = MoveWindow(_edit, S(left + labelWidth), S(2), S(editWidth), S(GenesisGuiNextTopBarLayout.Height), true);
-        _ = MoveWindow(_yellowPageFilter, S(left + filterLeft), S(2), S(GenesisGuiNextTopBarLayout.FilterWidth), S(YellowPageDropDownHeight), true);
+        const int controlTop = GenesisGuiNextTopBarLayout.ControlTop;
+        _ = MoveWindow(_label, S(left), S(controlTop), S(labelWidth - 4), S(GenesisGuiNextTopBarLayout.Height), true);
+        _ = MoveWindow(_edit, S(left + labelWidth), S(controlTop), S(editWidth), S(GenesisGuiNextTopBarLayout.Height), true);
+        _ = MoveWindow(_yellowPageFilter, S(left + filterLeft), S(controlTop), S(GenesisGuiNextTopBarLayout.FilterWidth), S(YellowPageDropDownHeight), true);
     }
 
     public bool Focus()

@@ -311,9 +311,10 @@ internal sealed partial class LibMpvPlaybackWindowHost
                         UpdateCaptionOverlayForCursor(window);
                     }
 
+                    // 意図的な仕様（バグではない）: スレッドバー行全体ではなく、中央のスレッドタイトル文字上へのホバー時のみコメントポップアップを表示する。
                     if (HasBbs && message.Window == _bbsThreadBar)
                     {
-                        ShowBbsPopup();
+                        HandleBbsThreadBarMouseMove();
                     }
                 }
 
