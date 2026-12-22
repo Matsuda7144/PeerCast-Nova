@@ -154,6 +154,7 @@ internal sealed partial class LibMpvPlaybackWindowHost : IAsyncDisposable
     private const int BkModeTransparent = 1;
     private const uint DrawTextSingleLineCenter = 0x00000025; // DT_CENTER | DT_VCENTER | DT_SINGLELINE
     private const uint DrawTextSingleLineCenterEllipsis = 0x00008825; // DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS
+    private const uint DrawTextCalcSingleLineNoPrefix = 0x00000C20; // DT_CALCRECT | DT_SINGLELINE | DT_NOPREFIX
     private const uint DrawTextSingleLineLeftEllipsis = 0x00008824; // DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS
     private const uint DrawTextSingleLineRight = 0x00000826; // DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX
 
@@ -337,6 +338,8 @@ internal sealed partial class LibMpvPlaybackWindowHost : IAsyncDisposable
     private bool _bbsHoverTimerActive;
     private string? _bbsPostError;
     private string? _lastBbsThreadBarText;
+    private string? _cachedBbsThreadTitleText;
+    private int _cachedBbsThreadTitleWidth;
     private string? _notifiedNextThreadKey;
     private bool _alwaysOnTop;
     private bool _borderless;
