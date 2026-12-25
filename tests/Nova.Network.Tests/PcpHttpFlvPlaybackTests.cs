@@ -538,6 +538,9 @@ public sealed class PcpHttpFlvPlaybackTests
             $"Host: 127.0.0.1:{port}\r\nOrigin: https://attacker.example\r\n",
             $"Host: 127.0.0.1:{port}\r\nOrigin: http://127.0.0.1:{port}\r\n",
             $"Host: 127.0.0.1:{port}\r\nOrigin: null\r\n",
+            $"Host: 127.0.0.1:{port}\r\nSec-Fetch-Site: cross-site\r\n",
+            $"Host: 127.0.0.1:{port}\r\nSec-Fetch-Site: same-site\r\n",
+            $"Host: 127.0.0.1:{port}\r\nSec-Fetch-Site: same-origin\r\nSec-Fetch-Site: cross-site\r\n",
         ];
 
         foreach (var path in paths)
@@ -570,6 +573,8 @@ public sealed class PcpHttpFlvPlaybackTests
         string[] validRequests =
         [
             $"GET /admin?cmd=viewxml HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n",
+            $"GET /admin?cmd=viewxml HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nSec-Fetch-Site: same-origin\r\nConnection: close\r\n\r\n",
+            $"GET /admin?cmd=viewxml HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nSec-Fetch-Site: none\r\nConnection: close\r\n\r\n",
             $"GET /admin?cmd=viewxml HTTP/1.1\r\nHost: localhost:{port}\r\nConnection: close\r\n\r\n",
             $"GET /admin?cmd=viewxml HTTP/1.1\r\nHost: [::1]:{port}\r\nConnection: close\r\n\r\n",
             "GET /admin?cmd=viewxml HTTP/1.0\r\n\r\n",

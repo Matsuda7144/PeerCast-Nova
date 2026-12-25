@@ -588,6 +588,17 @@ public sealed class PcpHttpFlvPlaybackHost :
             return false;
         }
 
+        // 単純 GET では Origin が省略され Sec-Fetch-Site のみ付与されるため、クロスサイト系を拒否する。
+        if (request.Headers.TryGetValue("Sec-Fetch-Site", out var fetchSite))
+        {
+            var normalizedFetchSite = fetchSite.Trim();
+            if (!normalizedFetchSite.Equals("same-origin", StringComparison.OrdinalIgnoreCase) &&
+                !normalizedFetchSite.Equals("none", StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+        }
+
         if (!request.Headers.TryGetValue("Host", out var hostValue))
         {
             // HTTP/1.0 クライアントなど Host を省略するローカル再生クライアントとの互換を維持する。

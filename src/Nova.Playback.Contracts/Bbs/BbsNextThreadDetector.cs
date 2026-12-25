@@ -13,10 +13,10 @@ public static partial class BbsNextThreadDetector
     public const int ThreadFullCount = 1000;
     private const int MinimumMatchScore = 40;
 
-    [GeneratedRegex(@"(?i)(?:part|p|その|スレ目?|★|#|【|\()\s*([0-9０-９]{1,4})\s*(?:スレ目?|】|\))?\s*$")]
+    [GeneratedRegex(@"(?:part|p|その|スレ目?|★|#|【|\()\s*([0-9０-９]{1,4})\s*(?:スレ目?|】|\))?\s*$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 1000)]
     private static partial Regex TrailingPartRegex();
 
-    [GeneratedRegex(@"(?i)\b(?:part|vol)\s*([0-9０-９]{1,4})\b")]
+    [GeneratedRegex(@"\b(?:part|vol)\s*([0-9０-９]{1,4})\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 1000)]
     private static partial Regex EmbeddedPartRegex();
 
     public static BbsThreadSummary? DetectNextThread(
@@ -132,24 +132,31 @@ public static partial class BbsNextThreadDetector
         int? partNumber = null;
         var withoutPart = trimmed;
 
-        var trailingMatch = TrailingPartRegex().Match(trimmed);
-        if (trailingMatch.Success &&
-            TryParseAsciiDigits(trailingMatch.Groups[1].Value, out var trailingPart))
+        try
         {
-            partNumber = trailingPart;
-            withoutPart = trimmed[..trailingMatch.Index];
-        }
-        else
-        {
-            var embeddedMatch = EmbeddedPartRegex().Match(trimmed);
-            if (embeddedMatch.Success &&
-                TryParseAsciiDigits(embeddedMatch.Groups[1].Value, out var embeddedPart))
+            var trailingMatch = TrailingPartRegex().Match(trimmed);
+            if (trailingMatch.Success &&
+                TryParseAsciiDigits(trailingMatch.Groups[1].Value, out var trailingPart))
             {
-                partNumber = embeddedPart;
-                withoutPart = string.Concat(
-                    trimmed.AsSpan(0, embeddedMatch.Index),
-                    trimmed.AsSpan(embeddedMatch.Index + embeddedMatch.Length));
+                partNumber = trailingPart;
+                withoutPart = trimmed[..trailingMatch.Index];
             }
+            else
+            {
+                var embeddedMatch = EmbeddedPartRegex().Match(trimmed);
+                if (embeddedMatch.Success &&
+                    TryParseAsciiDigits(embeddedMatch.Groups[1].Value, out var embeddedPart))
+                {
+                    partNumber = embeddedPart;
+                    withoutPart = string.Concat(
+                        trimmed.AsSpan(0, embeddedMatch.Index),
+                        trimmed.AsSpan(embeddedMatch.Index + embeddedMatch.Length));
+                }
+            }
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            return new ParsedThreadTitle(NormalizeBaseTitle(trimmed), null);
         }
 
         return new ParsedThreadTitle(NormalizeBaseTitle(withoutPart), partNumber);

@@ -72,13 +72,14 @@ internal static class GenesisRecordingFileContextActions
         ".wmv",
     ];
 
-    internal static bool TryValidatePlayableRecordingPath(
+    internal static bool TryValidateLocalRecordingPath(
         string? filePath,
+        string operationLabel,
         out string? errorMessage)
     {
-        if (string.IsNullOrWhiteSpace(filePath) || filePath.Contains('\0', StringComparison.Ordinal))
+        if (string.IsNullOrWhiteSpace(filePath) || filePath.Any(char.IsControl))
         {
-            errorMessage = "再生対象の録画ファイルパスが不正です。";
+            errorMessage = $"{operationLabel}の録画ファイルパスが不正です。";
             return false;
         }
 
@@ -86,13 +87,13 @@ internal static class GenesisRecordingFileContextActions
             filePath[0] is '\\' or '/' &&
             filePath[1] is '\\' or '/')
         {
-            errorMessage = $"UNC パスやデバイスパスは外部再生できません:\n{filePath}";
+            errorMessage = $"UNC パスやデバイスパスは{operationLabel}できません:\n{filePath}";
             return false;
         }
 
         if (!Path.IsPathFullyQualified(filePath))
         {
-            errorMessage = $"完全修飾されていないパスは外部再生できません:\n{filePath}";
+            errorMessage = $"完全修飾されていないパスは{operationLabel}できません:\n{filePath}";
             return false;
         }
 
@@ -103,7 +104,20 @@ internal static class GenesisRecordingFileContextActions
             return false;
         }
 
-        var extension = Path.GetExtension(filePath);
+        errorMessage = null;
+        return true;
+    }
+
+    internal static bool TryValidatePlayableRecordingPath(
+        string? filePath,
+        out string? errorMessage)
+    {
+        if (!TryValidateLocalRecordingPath(filePath, "外部再生", out errorMessage))
+        {
+            return false;
+        }
+
+        var extension = Path.GetExtension(filePath!);
         if (!AllowedPlayableExtensions.Contains(extension, StringComparer.OrdinalIgnoreCase))
         {
             errorMessage = $"許可されていない拡張子のファイルは外部再生できません ({extension}):\n{filePath}";
@@ -299,6 +313,14 @@ internal static class GenesisRecordingFileContextActions
                     return true;
 
                 case GenesisRecordingFileContextCommand.RevealInExplorer:
+                    if (!TryValidateLocalRecordingPath(target.FilePath, "エクスプローラー表示", out var revealValidationError))
+                    {
+                        effects.ReportError(
+                            "録画ファイル操作",
+                            revealValidationError!);
+                        return false;
+                    }
+
                     if (!effects.FileExists(target.FilePath))
                     {
                         effects.ReportError(
@@ -339,6 +361,14 @@ internal static class GenesisRecordingFileContextActions
                     return true;
 
                 case GenesisRecordingFileContextCommand.DeleteFile:
+                    if (!TryValidateLocalRecordingPath(target.FilePath, "削除", out var deleteValidationError))
+                    {
+                        effects.ReportError(
+                            "録画ファイル操作",
+                            deleteValidationError!);
+                        return false;
+                    }
+
                     if (!effects.FileExists(target.FilePath))
                     {
                         effects.ReportError(
@@ -408,6 +438,11 @@ internal sealed class SystemGenesisRecordingFileContextEffects(
 
     public void RevealInExplorer(string filePath)
     {
+        if (!GenesisRecordingFileContextActions.TryValidateLocalRecordingPath(filePath, "エクスプローラー表示", out var validationError))
+        {
+            throw new InvalidOperationException(validationError);
+        }
+
         if (!filePath.Contains('"', StringComparison.Ordinal))
         {
             _ = Process.Start(
@@ -437,7 +472,15 @@ internal sealed class SystemGenesisRecordingFileContextEffects(
             "録画ファイルの削除",
             MbYesNo | MbIconWarning | MbDefButton2) == IdYes;
 
-    public void DeleteFile(string filePath) => File.Delete(filePath);
+    public void DeleteFile(string filePath)
+    {
+        if (!GenesisRecordingFileContextActions.TryValidateLocalRecordingPath(filePath, "削除", out var validationError))
+        {
+            throw new InvalidOperationException(validationError);
+        }
+
+        File.Delete(filePath);
+    }
 
     public void ReportError(string title, string message) =>
         _ = MessageBoxW(owner, message, title, MbOk | MbIconError);

@@ -73,7 +73,7 @@ internal sealed partial class LibMpvPlaybackClient
             if (key.Length == 0 ||
                 ContainsControlCharacter(key) ||
                 ContainsControlCharacter(value) ||
-                ReservedHostOptions.Contains(key))
+                IsReservedHostOption(key))
             {
                 continue;
             }
@@ -82,6 +82,29 @@ internal sealed partial class LibMpvPlaybackClient
         }
 
         return entries;
+    }
+
+    internal static bool IsReservedHostOption(string key)
+    {
+        if (ReservedHostOptions.Contains(key))
+        {
+            return true;
+        }
+
+        foreach (var suffix in ListOptionSuffixes)
+        {
+            if (key.Length > suffix.Length &&
+                key.EndsWith(suffix, StringComparison.OrdinalIgnoreCase))
+            {
+                var baseName = key[..^suffix.Length];
+                if (ReservedHostOptions.Contains(baseName))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     internal static int ApplyUserConfigIfPresent(Action<string, string> trySetOption, string? configPath = null)

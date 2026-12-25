@@ -30,6 +30,8 @@ public sealed class ObsRtmpRejectionDiagnosticTests
     [InlineData("create", 1, ObsRtmpRejectionStage.CreateStreamCommand, ObsRtmpRejectionReason.InvalidCreateStream)]
     [InlineData("publish-mode", 2, ObsRtmpRejectionStage.PublishCommand, ObsRtmpRejectionReason.InvalidPublish)]
     [InlineData("publish-route", 2, ObsRtmpRejectionStage.PublishCommand, ObsRtmpRejectionReason.InvalidPublishRoute)]
+    [InlineData("publish-route-same-length", 2, ObsRtmpRejectionStage.PublishCommand, ObsRtmpRejectionReason.InvalidPublishRoute)]
+    [InlineData("publish-route-non-string", 2, ObsRtmpRejectionStage.PublishCommand, ObsRtmpRejectionReason.InvalidPublishRoute)]
     [InlineData("unknown-command", 1, ObsRtmpRejectionStage.AmfCommand, ObsRtmpRejectionReason.UnsupportedCommand)]
     [InlineData("command-sequence", 0, ObsRtmpRejectionStage.SessionPolicy, ObsRtmpRejectionReason.CommandOutOfSequence)]
     [InlineData("duplicate-create", 3, ObsRtmpRejectionStage.CreateStreamCommand, ObsRtmpRejectionReason.InvalidCreateStream)]
@@ -282,6 +284,8 @@ public sealed class ObsRtmpRejectionDiagnosticTests
             case "create": await client.SendCommandAsync(1, "createStream", 2.0, null); break;
             case "publish-mode": await client.SendCommandAsync(1, "publish", 3.0, null, "nova", "record"); break;
             case "publish-route": await client.SendCommandAsync(1, "publish", 3.0, null, Secret, "live"); break;
+            case "publish-route-same-length": await client.SendCommandAsync(1, "publish", 3.0, null, "novb", "live"); break;
+            case "publish-route-non-string": await client.SendCommandAsync(1, "publish", 3.0, null, 1234.0, "live"); break;
             case "unknown-command": await client.SendCommandAsync(0, Secret, 2.0, null); break;
             case "command-sequence": await client.SendCommandAsync(0, "createStream", 2.0, null); break;
             case "duplicate-create": await client.SendCommandAsync(0, "createStream", 2.0, null); break;

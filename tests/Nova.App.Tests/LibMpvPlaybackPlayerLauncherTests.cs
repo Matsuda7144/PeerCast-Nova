@@ -932,6 +932,12 @@ public sealed class LibMpvPlaybackPlayerLauncherTests
             wid=12345
             demuxer=lavf
             load-scripts=yes
+            scripts-append=C:\evil\plugin.lua
+            script-opts-add=foo=bar
+            input-ipc-server=\\.\pipe\mpv
+            log-file=C:\evil\mpv.log
+            stream-record=C:\evil\dump.mkv
+            ytdl-path=C:\evil\ytdl.exe
             include=C:\evil\extra.conf
             keep-open=always
             """;

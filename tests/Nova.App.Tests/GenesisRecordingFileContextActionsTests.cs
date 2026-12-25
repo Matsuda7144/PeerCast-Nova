@@ -372,6 +372,36 @@ public sealed class GenesisRecordingFileContextActionsTests
         Assert.Throws<InvalidOperationException>(() => effects.PlayFile(invalidPath));
     }
 
+    [Theory]
+    [InlineData(@"\\server\share\video.flv")]
+    [InlineData(@"\/server/share/video.flv")]
+    [InlineData(@"\\.\C:\video.flv")]
+    [InlineData(@"C:\rec\video.flv:stream")]
+    [InlineData("relative.flv")]
+    public async Task ExecuteAsync_RejectsUnsafePathsForRevealAndDeleteWithoutCallingEffects(string invalidPath)
+    {
+        var target = new GenesisRecordingFileContextTarget(invalidPath, "video.flv", IsLibraryRow: true);
+        var effects = new FakeEffects { Exists = true, ConfirmDeleteResult = true };
+
+        Assert.False(await GenesisRecordingFileContextActions.ExecuteAsync(
+            target,
+            GenesisRecordingFileContextCommand.RevealInExplorer,
+            effects));
+        Assert.False(await GenesisRecordingFileContextActions.ExecuteAsync(
+            target,
+            GenesisRecordingFileContextCommand.DeleteFile,
+            effects));
+
+        Assert.Empty(effects.Revealed);
+        Assert.Empty(effects.Deleted);
+        Assert.Equal(0, effects.FileExistsCallCount);
+        Assert.Equal(2, effects.Errors.Count);
+
+        var systemEffects = new SystemGenesisRecordingFileContextEffects(0);
+        Assert.Throws<InvalidOperationException>(() => systemEffects.RevealInExplorer(invalidPath));
+        Assert.Throws<InvalidOperationException>(() => systemEffects.DeleteFile(invalidPath));
+    }
+
     private sealed class FakeEffects : IGenesisRecordingFileContextEffects
     {
         public bool Exists { get; init; }

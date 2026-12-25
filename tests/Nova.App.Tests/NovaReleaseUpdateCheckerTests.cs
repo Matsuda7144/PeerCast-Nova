@@ -260,6 +260,67 @@ public sealed class NovaReleaseUpdateCheckerTests
         }
     }
 
+    [Fact]
+    public async Task CheckForUpdatesAsync_FollowsApprovedApiRedirectAndRejectsUnapprovedOrExcessiveRedirects()
+    {
+        const string initialUrl = "https://api.github.com/repos/Matsuda7144/PeerCast-Nova/releases/latest";
+        const string redirectedUrl = "https://api.github.com/repositories/1/releases/latest";
+        const string validJson = """
+            {
+              "tag_name": "v0.9.0",
+              "html_url": "https://github.com/Matsuda7144/PeerCast-Nova/releases/tag/v0.9.0",
+              "draft": false,
+              "prerelease": false,
+              "assets": []
+            }
+            """;
+
+        using (var approvedHandler = new StubHttpMessageHandler(request =>
+        {
+            if (request.RequestUri?.AbsoluteUri == initialUrl)
+            {
+                var redirect = new HttpResponseMessage(HttpStatusCode.TemporaryRedirect);
+                redirect.Headers.Location = new Uri(redirectedUrl);
+                return redirect;
+            }
+
+            return request.RequestUri?.AbsoluteUri == redirectedUrl
+                ? JsonResponse(validJson)
+                : new HttpResponseMessage(HttpStatusCode.NotFound);
+        }))
+        using (var checker = new NovaReleaseUpdateChecker(approvedHandler, currentVersion: new NovaSemanticVersion(0, 8, 1)))
+        {
+            var result = await checker.CheckForUpdatesAsync();
+            Assert.Equal(NovaUpdateCheckStatus.UpdateAvailable, result.Status);
+            Assert.Equal(new NovaSemanticVersion(0, 9, 0), result.LatestVersion);
+        }
+
+        foreach (var badTarget in new[] { "https://evil.example/latest", "http://api.github.com/repositories/1/releases/latest" })
+        {
+            using var badHandler = new StubHttpMessageHandler(_ =>
+            {
+                var redirect = new HttpResponseMessage(HttpStatusCode.Found);
+                redirect.Headers.Location = new Uri(badTarget);
+                return redirect;
+            });
+            using var checker = new NovaReleaseUpdateChecker(badHandler, currentVersion: new NovaSemanticVersion(0, 8, 1));
+            var result = await checker.CheckForUpdatesAsync();
+            Assert.Equal(NovaUpdateCheckStatus.Failed, result.Status);
+        }
+
+        using (var loopHandler = new StubHttpMessageHandler(_ =>
+        {
+            var redirect = new HttpResponseMessage(HttpStatusCode.Found);
+            redirect.Headers.Location = new Uri(redirectedUrl);
+            return redirect;
+        }))
+        using (var checker = new NovaReleaseUpdateChecker(loopHandler, currentVersion: new NovaSemanticVersion(0, 8, 1)))
+        {
+            var result = await checker.CheckForUpdatesAsync();
+            Assert.Equal(NovaUpdateCheckStatus.Failed, result.Status);
+        }
+    }
+
     private static HttpResponseMessage JsonResponse(string json) =>
         new(HttpStatusCode.OK)
         {

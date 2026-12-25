@@ -184,7 +184,7 @@ internal sealed class NovaReleaseUpdater : IDisposable
                CryptographicOperations.FixedTimeEquals(actualHashBytes, expectedBytes);
     }
 
-    internal static bool TryLaunchVerifiedUpdate(NovaUpdateDownloadResult result, out string? errorMessage)
+    internal static bool VerifyVerifiedFileBeforeLaunch(NovaUpdateDownloadResult result, out string? errorMessage)
     {
         if (!result.Succeeded ||
             string.IsNullOrWhiteSpace(result.VerifiedFilePath) ||
@@ -194,22 +194,73 @@ internal sealed class NovaReleaseUpdater : IDisposable
             return false;
         }
 
+        if (string.IsNullOrWhiteSpace(result.ExpectedSha256) || !IsHex64(result.ExpectedSha256))
+        {
+            errorMessage = "更新ファイルの期待 SHA-256 ハッシュが不正なため起動を中止しました。";
+            return false;
+        }
+
+        try
+        {
+            using var stream = new FileStream(
+                result.VerifiedFilePath,
+                FileMode.Open,
+                FileAccess.Read,
+                FileShare.Read);
+            var actualHash = SHA256.HashData(stream);
+            if (!VerifySha256Hex(actualHash, result.ExpectedSha256))
+            {
+                errorMessage = "更新ファイルの起動前 SHA-256 再検証に失敗しました（ファイルが変更された可能性があります）。";
+                return false;
+            }
+        }
+        catch
+        {
+            errorMessage = "更新ファイルの起動前 SHA-256 再検証に失敗しました。";
+            return false;
+        }
+
+        errorMessage = null;
+        return true;
+    }
+
+    internal static bool TryLaunchVerifiedUpdate(NovaUpdateDownloadResult result, out string? errorMessage)
+    {
+        if (!VerifyVerifiedFileBeforeLaunch(result, out errorMessage))
+        {
+            return false;
+        }
+
+        var verifiedFilePath = result.VerifiedFilePath!;
         try
         {
             if (result.IsInstallerExecutable)
             {
-                _ = Process.Start(new ProcessStartInfo(result.VerifiedFilePath)
+                _ = Process.Start(new ProcessStartInfo(verifiedFilePath)
                 {
                     UseShellExecute = true,
                     Arguments = "/CLOSEAPPLICATIONS",
                 });
             }
-            else
+            else if (!verifiedFilePath.Contains('"', StringComparison.Ordinal))
             {
-                _ = Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{result.VerifiedFilePath}\"")
+                _ = Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{verifiedFilePath}\"")
                 {
                     UseShellExecute = true,
                 });
+            }
+            else
+            {
+                var parentDirectory = Path.GetDirectoryName(verifiedFilePath);
+                if (string.IsNullOrEmpty(parentDirectory))
+                {
+                    errorMessage = "更新ファイルのフォルダーを特定できませんでした。";
+                    return false;
+                }
+
+                var start = new ProcessStartInfo("explorer.exe") { UseShellExecute = true };
+                start.ArgumentList.Add(parentDirectory);
+                _ = Process.Start(start);
             }
 
             errorMessage = null;

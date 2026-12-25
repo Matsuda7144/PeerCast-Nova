@@ -218,6 +218,7 @@ internal sealed class NovaReleaseUpdateChecker : IDisposable
     internal const string DefaultRepositoryOwner = "Matsuda7144";
     internal const string DefaultRepositoryName = "PeerCast-Nova";
     internal const int MaxResponseBytes = 512 * 1024;
+    internal const int MaxRedirects = 5;
     private static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(10);
 
     internal static readonly Uri DefaultLatestReleaseApiUri =
@@ -238,9 +239,13 @@ internal sealed class NovaReleaseUpdateChecker : IDisposable
         Uri? apiUri = null,
         NovaSemanticVersion? currentVersion = null)
     {
-        _httpClient = NovaHttpClientFactory.Create(
-            timeout: RequestTimeout,
-            handler: httpMessageHandler);
+        _httpClient = httpMessageHandler is null
+            ? NovaHttpClientFactory.Create(
+                timeout: RequestTimeout,
+                configureHandler: static h => h.AllowAutoRedirect = false)
+            : NovaHttpClientFactory.Create(
+                timeout: RequestTimeout,
+                handler: httpMessageHandler);
         _apiUri = apiUri ?? DefaultLatestReleaseApiUri;
         _currentVersion = currentVersion ?? GetCurrentVersion();
     }
@@ -366,15 +371,7 @@ internal sealed class NovaReleaseUpdateChecker : IDisposable
     {
         try
         {
-            using var request = new HttpRequestMessage(HttpMethod.Get, _apiUri);
-            request.Headers.UserAgent.Clear();
-            request.Headers.UserAgent.Add(new ProductInfoHeaderValue(
-                "PeerCast-Nova",
-                $"{_currentVersion.Major}.{_currentVersion.Minor}.{_currentVersion.Patch}"));
-            request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
-
-            using var response = await _httpClient
-                .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
+            using var response = await SendWithApprovedRedirectsAsync(_apiUri, cancellationToken)
                 .ConfigureAwait(false);
 
             if (response.StatusCode == HttpStatusCode.NotFound)
@@ -479,6 +476,75 @@ internal sealed class NovaReleaseUpdateChecker : IDisposable
                 "更新情報の取得中にエラーが発生しました。");
         }
     }
+
+    internal static bool IsApprovedApiRedirectUri(Uri? uri)
+    {
+        if (uri is null ||
+            !uri.IsAbsoluteUri ||
+            !string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) ||
+            !string.IsNullOrEmpty(uri.UserInfo) ||
+            uri.IsLoopback)
+        {
+            return false;
+        }
+
+        if (!uri.IsDefaultPort && uri.Port != 443)
+        {
+            return false;
+        }
+
+        return string.Equals(uri.Host, "api.github.com", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private async Task<HttpResponseMessage> SendWithApprovedRedirectsAsync(
+        Uri initialUri,
+        CancellationToken cancellationToken)
+    {
+        var currentUri = initialUri;
+        for (var redirectCount = 0; redirectCount <= MaxRedirects; redirectCount++)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, currentUri);
+            request.Headers.UserAgent.Clear();
+            request.Headers.UserAgent.Add(new ProductInfoHeaderValue(
+                "PeerCast-Nova",
+                $"{_currentVersion.Major}.{_currentVersion.Minor}.{_currentVersion.Patch}"));
+            request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
+
+            var response = await _httpClient
+                .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
+                .ConfigureAwait(false);
+
+            if (!IsRedirectStatusCode(response.StatusCode))
+            {
+                return response;
+            }
+
+            var location = response.Headers.Location;
+            response.Dispose();
+
+            if (location is null || redirectCount >= MaxRedirects)
+            {
+                throw new InvalidDataException("更新確認のリダイレクトが上限を超えたか、遷移先が指定されていません。");
+            }
+
+            var nextUri = location.IsAbsoluteUri ? location : new Uri(currentUri, location);
+            if (!IsApprovedApiRedirectUri(nextUri))
+            {
+                throw new InvalidDataException("承認されていないホストまたは非 HTTPS へのリダイレクトを拒否しました。");
+            }
+
+            currentUri = nextUri;
+        }
+
+        throw new InvalidDataException("更新確認のリダイレクト回数が上限を超えました。");
+    }
+
+    private static bool IsRedirectStatusCode(HttpStatusCode statusCode) =>
+        statusCode is HttpStatusCode.MovedPermanently
+            or HttpStatusCode.Found
+            or HttpStatusCode.SeeOther
+            or HttpStatusCode.TemporaryRedirect
+            or HttpStatusCode.PermanentRedirect;
 
     public void Dispose() => _httpClient.Dispose();
 

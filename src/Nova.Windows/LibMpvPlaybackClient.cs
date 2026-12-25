@@ -18,7 +18,15 @@ internal sealed partial class LibMpvPlaybackClient : ILibMpvPlaybackClient
         "wid", "demuxer", "demuxer-lavf-format", "config", "config-dir",
         "load-scripts", "script", "scripts", "script-opts",
         "input-conf", "input-default-bindings", "include", "idle", "keep-open",
+        "input-ipc-server", "input-ipc-client", "log-file", "stream-record", "stream-dump",
+        "o", "of", "ytdl", "ytdl-path", "ytdl-raw-options", "ao-pcm-file",
+        "load-auto-profiles", "load-unsafe-playlists",
     };
+
+    private static readonly string[] ListOptionSuffixes =
+    [
+        "-append", "-add", "-pre", "-set", "-clr", "-remove", "-toggle", "-del",
+    ];
     private const uint ClientApiMajor = 2;
     private const ulong LoadFileReply = 1;
     private const ulong ReloadFileReply = 2;
