@@ -461,6 +461,29 @@ public sealed class BbsEnhancementsTests
         Assert.False(popup.HasLiveGdiBrushes);
     }
 
+    [Fact]
+    public void BbsNextThreadDetectorAndUrlParser_GeneratedRegexesConfigureFiniteTimeout()
+    {
+        var expectedTimeout = TimeSpan.FromMilliseconds(1000);
+        var detectorMethods = new[] { "TrailingPartRegex", "EmbeddedPartRegex" };
+        foreach (var methodName in detectorMethods)
+        {
+            var method = typeof(BbsNextThreadDetector).GetMethod(methodName, System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
+            Assert.NotNull(method);
+            var regex = Assert.IsAssignableFrom<System.Text.RegularExpressions.Regex>(method!.Invoke(null, null));
+            Assert.Equal(expectedTimeout, regex.MatchTimeout);
+        }
+
+        var parserMethods = new[] { "ShitarabaThreadRegex", "ShitarabaBoardRegex", "JpnknThreadRegex", "JpnknBoardRegex" };
+        foreach (var methodName in parserMethods)
+        {
+            var method = typeof(BbsUrlParser).GetMethod(methodName, System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
+            Assert.NotNull(method);
+            var regex = Assert.IsAssignableFrom<System.Text.RegularExpressions.Regex>(method!.Invoke(null, null));
+            Assert.Equal(expectedTimeout, regex.MatchTimeout);
+        }
+    }
+
     private sealed class StubHttpMessageHandler(Func<HttpRequestMessage, HttpResponseMessage> responder)
         : HttpMessageHandler
     {

@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+- **多層防御のセキュリティ強化（HTTP / リダイレクト / 自動更新 / `mpv.conf` / RTMP / BBS / 録画ファイル操作）**:
+  - ループバック HTTP-FLV 再生エンドポイント（`PcpHttpFlvPlaybackHost`）に `Sec-Fetch-Site` 検証を追加し、`same-origin` / `none` 以外のクロスサイト系リクエストを拒否するようにしました。
+  - 更新確認（`NovaReleaseUpdateChecker`）および公式 `libmpv` 自動導入（`LibMpvRuntimeProvisioner`）の自動リダイレクトを無効化し、承認済み GitHub / CDN HTTPS ホスト（ポート 443・認証情報なし・最大 5 回）のみ手動追従するように統一しました。`libmpv` 初期ダウンロード URL も認証情報なし HTTPS を必須化しました。
+  - 自動更新（`NovaReleaseUpdater.TryLaunchVerifiedUpdate`）で起動直前に `ExpectedSha256` と対象ファイルを再照合する TOCTOU 対策を追加し、ポータブル ZIP 時の `explorer.exe` 起動にも `"` 含有時のフォールバックを追加しました。
+  - `mpv.conf` 予約オプション保護（`LibMpvPlaybackClient`）に IPC・任意ファイル書き込み・外部実行系オプション（`input-ipc-server` / `log-file` / `stream-record` / `ytdl-path` 等。画質プリセット用 `profile` は維持）と、リスト修飾サフィックス（`-append` / `-add` / `-pre` / `-set` / `-clr` / `-remove` / `-toggle` / `-del`）を除去した正規化照合を追加しました。
+  - OBS RTMP ストリームキー照合（`ObsRtmpProtocolSession.RequireStreamName`）を UTF-8 の SHA-256 ダイジェストに対する定数時間比較（`CryptographicOperations.FixedTimeEquals`）に変更し、非文字列を明示的に拒否するようにしました。
+  - BBS 解析の正規表現（`BbsNextThreadDetector` / `BbsUrlParser`）にも `matchTimeoutMilliseconds: 1000` と `RegexMatchTimeoutException` 捕捉を統一適用しました。
+  - 録画ファイル操作（`GenesisRecordingFileContextActions`）で UNC／デバイスパス／混在スラッシュ／代替データストリーム（ADS）／制御文字／相対パス拒否の検証を `RevealInExplorer`・`DeleteFile`（および `SystemGenesisRecordingFileContextEffects`）へも共通化しました。
+
 - **内蔵プレイヤー（`libmpv`）BBS コメントポップアップのホバー対象をスレッドタイトル文字列上に限定（意図的仕様）**:
   - スレッドバー行全体ではなく、中央に描画されたスレッドタイトル文字列上へマウスホバーしたときのみコメントポップアップを表示・維持するように修正しました（左右余白でのホバー／ホイールによる誤表示を防ぐため。タイトルから余白へ外れた場合も即座に閉じます）。
   - 行の左右余白で反応しない挙動はバグではなく意図的な仕様であることを、コードコメント・単体テスト・本履歴へ明記しました。

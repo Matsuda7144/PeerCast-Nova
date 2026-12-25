@@ -41,20 +41,20 @@ PeerCast Nova は以下の境界を前提に設計されています。
 - **ネットワーク境界**:
   - PCP リレー、HTTP-FLV 再生エンドポイント（ループバック `127.0.0.1` 限定）、OBS RTMP / Enhanced RTMP v2 取り込み（ループバック限定、有界バッファおよび不正ヘッダ・過剰メタデータのフェイルクローズ検証）、UPnP IGD / NAT-PMP、および Yellow Pages（YP）取得を分離して管理しています。
   - UPnP IGD 探索・ポートマッピング（`UpnpIgdProtocol`）は選択されたデフォルトゲートウェイの IPv4 HTTP エンドポイント（ポート `1..65535`）のみを許可し、XML 応答サイズ上限（64 KiB）と DTD／外部エンティティ禁止により XXE および SSRF を防止しています。
-  - HTTP-FLV 再生エンドポイント（`PcpHttpFlvPlaybackHost`）は `Origin` ヘッダを含むブラウザ由来のクロスオリジンリクエストを全面拒否し、`Host` ヘッダが存在する場合は待受ポートに一致するループバックホスト（`127.0.0.1` / `localhost` / `[::1]`）のみを許可して DNS リバインディングを防止します。
+  - HTTP-FLV 再生エンドポイント（`PcpHttpFlvPlaybackHost`）は `Origin` ヘッダを含むブラウザ由来のクロスオリジンリクエストおよび `Sec-Fetch-Site` が `same-origin` / `none` 以外のリクエストを拒否し、`Host` ヘッダが存在する場合は待受ポートに一致するループバックホスト（`127.0.0.1` / `localhost` / `[::1]`）のみを許可して DNS リバインディングを防止します。
   - YP 取得時はリダイレクト回数上限・応答サイズ上限・タイムアウトを制限し、過度なリソース消費を防止しています。さらに、公開ホストからの初回接続およびリダイレクト先での DNS 解決先を含め、HTTPS→HTTP ダウングレードおよびループバック／プライベート／リンクローカル IP へのアクセスを拒否します。
   - BBS 連携クライアント（`PlaybackBbsClient`）は応答サイズ上限（4 MiB）のストリーミング検証を行い、自動リダイレクトを無効化した上で許可 BBS ホスト間（HTTPS→HTTP ダウングレード不可・最大 5 回）のみ手動追従します。
   - OBS オーバーレイ HTTP / SSE サーバー（`PublishingOverlayHttpServer`）および追っかけ再生 HTTP ホスト（`RecordingTimeshiftHttpHost`）は `127.0.0.1` ループバック限定で待受し、`Origin` ヘッダ付きリクエスト・`Sec-Fetch-Site` クロスサイトリクエスト・許可されていない `Host` ヘッダを拒否し、ヘッダ読取タイムアウトを適用します。
-  - OBS RTMP 取り込みのストリームキーは固定値ではなくプロファイル単位で暗号論的乱数（`publishing-stream-key.txt`）により生成・永続化されます。
+  - OBS RTMP 取り込みのストリームキーは固定値ではなくプロファイル単位で暗号論的乱数（`publishing-stream-key.txt`）により生成・永続化され、照合時には UTF-8 の SHA-256 ダイジェストに対する定数時間比較（`CryptographicOperations.FixedTimeEquals`）を使用します。
 - **設定バックアップ／インポートと外部ランタイム（`libmpv` / FFmpeg）および自動更新**:
   - 既定の配布パッケージには `libmpv` や FFmpeg のバイナリを同梱しません。
-  - 内蔵 `libmpv` の公式自動導入機能では、HTTPS による取得・固定 SHA-256 ハッシュ検証・ZIP エントリのパストラバーサル検証を実施した上で配置しています。
-  - アプリ内自動更新（`NovaReleaseUpdater`）は、承認済み GitHub リリース／CDN ホストへの HTTPS リダイレクトのみ許可し、サイズ上限・ファイル名サニタイズおよび `SHA256SUMS.txt` との定数時間 SHA-256 検証を通過したパッケージのみ起動を許可します。
+  - 内蔵 `libmpv` の公式自動導入機能では、HTTPS による取得・承認済み GitHub / CDN ホストへの手動リダイレクト検証・固定 SHA-256 ハッシュ検証・ZIP エントリのパストラバーサル検証を実施した上で配置しています。ユーザー設定 `mpv.conf` 読み込み時は、予約オプション（スクリプト実行・IPC・任意ファイル出力等）をリスト修飾サフィックス正規化込みで除外します。
+  - アプリ内自動更新（`NovaReleaseUpdateChecker` / `NovaReleaseUpdater`）は、自動リダイレクトを無効化した上で承認済み GitHub / CDN ホストへの HTTPS リダイレクトのみ手動追従し、サイズ上限・ファイル名サニタイズ・`SHA256SUMS.txt` との定数時間 SHA-256 検証・起動直前の SHA-256 再検証を通過したパッケージのみ起動を許可します。
   - 設定バックアップ復元（`NovaBackupArchive`）、PeCaRecorder インポート（`PeCaRecorderImportSource`）、およびスナップショット保存先設定（`LibMpvScreenshotPaths`）では、混在スラッシュ（`\/` / `/\`）を含む UNC／デバイスパス・相対パス（録画保存先／通知音パス等）・代替データストリーム（ADS）・制御文字・不正な実行バイナリ拡張子を拒否します。また、外部プレイヤー実行ファイル・起動引数・`libmpv` パスが含まれる場合や、保存先フォルダー／ファイルが存在しない場合は復元確認ダイアログで明示的に警告します。
   - 内蔵プレイヤー（`libmpv`）の下部ステータスバー／ツールチップ（`LibMpvPlaybackStatusBarFormatter`）では、YP カタログや PCP メタデータ由来の文字列に含まれる制御文字・改行をサニタイズし、`TTS_NOPREFIX` / `DT_NOPREFIX` により意図しないアクセスキー解釈や表示崩れを防止しています。
 - **外部 URL・外部プロセス起動**:
   - 外部プレイヤーの起動時は `UseShellExecute = false` を使用し、ループバックの HTTP-FLV 再生 URL のみを許可します。
-  - 録画ファイルの外部再生時は、UNC／デバイスパス・相対パス・代替データストリームを拒否し、許可された動画拡張子（`.flv` / `.mp4` / `.mkv` / `.ts` / `.wmv`）のローカルファイルのみを許可します。
+  - 録画ファイルの外部再生・エクスプローラー表示・削除操作では、UNC／デバイスパス・混在スラッシュ・相対パス・制御文字・代替データストリームを拒否し、外部再生では許可された動画拡張子（`.flv` / `.mp4` / `.mkv` / `.ts` / `.wmv`）のローカルファイルのみを許可します。
   - ブラウザ起動時は `http://` および `https://` スキームのみを許可し、それ以外の URI スキームや制御文字を含む URL を拒否します。
 - **Windows P/Invoke**:
   - Windows ネイティブ API の呼び出しには `[assembly: DefaultDllImportSearchPaths(DllImportSearchPath.System32)]` を指定し、作業ディレクトリ等からの意図しない DLL 読み込み（DLL ハイジャック）を防止しています。

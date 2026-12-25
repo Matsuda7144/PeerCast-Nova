@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.IO.Compression;
+using System.Net;
 using System.Security.Cryptography;
 using PeerCast.Nova.Foundation.Net;
 
@@ -57,7 +58,16 @@ internal sealed class LibMpvRuntimeProvisioner
     public const string OfficialSha256 =
         "8e5f77430efc53ef175804ba6618527e3af0448a0dcabf04d3cc72659d1a6fce";
     public const long MaxArchiveBytes = 128L * 1024 * 1024;
+    internal const int MaxRedirects = 5;
     private const string ApplicationDirectoryName = "PeerCast Nova";
+
+    private static readonly HashSet<string> ApprovedRedirectHosts = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "github.com",
+        "objects.githubusercontent.com",
+        "release-assets.githubusercontent.com",
+        "github-releases.githubusercontent.com",
+    };
 
     private readonly string _archiveUrl;
     private readonly string _expectedSha256;
@@ -222,12 +232,24 @@ internal sealed class LibMpvRuntimeProvisioner
         IProgress<LibMpvSetupProgress>? progress,
         CancellationToken cancellationToken)
     {
-        using var http = NovaHttpClientFactory.Create(
-            timeout: TimeSpan.FromMinutes(5),
-            userAgent: "PeerCastNova",
-            handler: _handler);
+        if (!Uri.TryCreate(_archiveUrl, UriKind.Absolute, out var initialUri) ||
+            !string.Equals(initialUri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) ||
+            !string.IsNullOrEmpty(initialUri.UserInfo))
+        {
+            throw new InvalidDataException("libmpv のダウンロード URL は認証情報を含まない HTTPS である必要があります。");
+        }
 
-        using var response = await http.GetAsync(_archiveUrl, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
+        using var http = _handler is null
+            ? NovaHttpClientFactory.Create(
+                timeout: TimeSpan.FromMinutes(5),
+                userAgent: "PeerCastNova",
+                configureHandler: static h => h.AllowAutoRedirect = false)
+            : NovaHttpClientFactory.Create(
+                timeout: TimeSpan.FromMinutes(5),
+                userAgent: "PeerCastNova",
+                handler: _handler);
+
+        using var response = await SendWithApprovedRedirectsAsync(http, initialUri, cancellationToken)
             .ConfigureAwait(false);
         response.EnsureSuccessStatusCode();
 
@@ -273,6 +295,70 @@ internal sealed class LibMpvRuntimeProvisioner
 
         return Convert.ToHexString(hasher.GetHashAndReset()).ToLowerInvariant();
     }
+
+    internal static bool IsApprovedRedirectUri(Uri? uri)
+    {
+        if (uri is null ||
+            !uri.IsAbsoluteUri ||
+            !string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) ||
+            !string.IsNullOrEmpty(uri.UserInfo) ||
+            uri.IsLoopback)
+        {
+            return false;
+        }
+
+        if (!uri.IsDefaultPort && uri.Port != 443)
+        {
+            return false;
+        }
+
+        return ApprovedRedirectHosts.Contains(uri.Host);
+    }
+
+    private static async Task<HttpResponseMessage> SendWithApprovedRedirectsAsync(
+        HttpClient http,
+        Uri initialUri,
+        CancellationToken cancellationToken)
+    {
+        var currentUri = initialUri;
+        for (var redirectCount = 0; redirectCount <= MaxRedirects; redirectCount++)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, currentUri);
+            var response = await http
+                .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
+                .ConfigureAwait(false);
+
+            if (!IsRedirectStatusCode(response.StatusCode))
+            {
+                return response;
+            }
+
+            var location = response.Headers.Location;
+            response.Dispose();
+
+            if (location is null || redirectCount >= MaxRedirects)
+            {
+                throw new InvalidDataException("リダイレクト回数が上限を超えたか、遷移先が指定されていません。");
+            }
+
+            var nextUri = location.IsAbsoluteUri ? location : new Uri(currentUri, location);
+            if (!IsApprovedRedirectUri(nextUri))
+            {
+                throw new InvalidDataException("承認されていないホストまたは非 HTTPS へのリダイレクトを拒否しました。");
+            }
+
+            currentUri = nextUri;
+        }
+
+        throw new InvalidDataException("リダイレクト回数が上限を超えました。");
+    }
+
+    private static bool IsRedirectStatusCode(HttpStatusCode statusCode) =>
+        statusCode is HttpStatusCode.MovedPermanently
+            or HttpStatusCode.Found
+            or HttpStatusCode.SeeOther
+            or HttpStatusCode.TemporaryRedirect
+            or HttpStatusCode.PermanentRedirect;
 
     private static string? ExtractSafeRuntimeFiles(string zipPath, string stagingDirectory)
     {

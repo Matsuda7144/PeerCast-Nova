@@ -162,6 +162,60 @@ public sealed class LibMpvRuntimeInstallerTests
         Assert.Equal("未導入", missing.SavedStateBadge);
     }
 
+    [Fact]
+    public async Task ProvisionAsyncFollowsApprovedGitHubRedirectAndRejectsUnapprovedOrInsecureUrls()
+    {
+        var zipBytes = CreateZipBytes(("libmpv-2.dll", "fake-libmpv-binary"u8.ToArray()));
+        var expectedSha256 = Convert.ToHexString(SHA256.HashData(zipBytes)).ToLowerInvariant();
+        const string initialUrl = "https://github.com/mpv-player/mpv/releases/download/v0.42.0/libmpv.zip";
+        const string approvedCdnUrl = "https://objects.githubusercontent.com/assets/libmpv.zip";
+        var tempDir = Directory.CreateTempSubdirectory("nova-libmpv-redir-");
+        try
+        {
+            using (var approvedHandler = new StubHttpHandler(request =>
+            {
+                if (request.RequestUri?.AbsoluteUri == initialUrl)
+                {
+                    var redirect = new HttpResponseMessage(HttpStatusCode.Found);
+                    redirect.Headers.Location = new Uri(approvedCdnUrl);
+                    return redirect;
+                }
+
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(zipBytes) };
+            }))
+            {
+                var provisioner = new LibMpvRuntimeProvisioner(initialUrl, expectedSha256, approvedHandler);
+                var result = await provisioner.ProvisionAsync(tempDir.FullName, null, CancellationToken.None);
+                Assert.True(result.Succeeded);
+                File.Delete(result.LibraryPath!);
+            }
+
+            foreach (var badTarget in new[] { "https://evil.example/libmpv.zip", "http://objects.githubusercontent.com/assets/libmpv.zip" })
+            {
+                using var badHandler = new StubHttpHandler(_ =>
+                {
+                    var redirect = new HttpResponseMessage(HttpStatusCode.Found);
+                    redirect.Headers.Location = new Uri(badTarget);
+                    return redirect;
+                });
+                var provisioner = new LibMpvRuntimeProvisioner(initialUrl, expectedSha256, badHandler);
+                var result = await provisioner.ProvisionAsync(tempDir.FullName, null, CancellationToken.None);
+                Assert.False(result.Succeeded);
+                Assert.Empty(Directory.GetFiles(tempDir.FullName));
+            }
+
+            using var unusedHandler = new StubHttpHandler(_ => new HttpResponseMessage(HttpStatusCode.OK));
+            var httpProvisioner = new LibMpvRuntimeProvisioner("http://github.com/mpv-player/mpv/releases/download/v0.42.0/libmpv.zip", expectedSha256, unusedHandler);
+            var httpResult = await httpProvisioner.ProvisionAsync(tempDir.FullName, null, CancellationToken.None);
+            Assert.False(httpResult.Succeeded);
+            Assert.Empty(Directory.GetFiles(tempDir.FullName));
+        }
+        finally
+        {
+            tempDir.Delete(recursive: true);
+        }
+    }
+
     private static byte[] CreateZipBytes(params (string EntryName, byte[] Content)[] entries)
     {
         using var memory = new MemoryStream();

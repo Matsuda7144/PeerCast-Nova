@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Security.Cryptography;
+using System.Text;
 using PeerCast.Nova.Core.Media;
 
 namespace PeerCast.Nova.Network.Rtmp;
@@ -409,11 +410,21 @@ internal sealed class ObsRtmpProtocolSession(
     private void RequireStreamName(RtmpMessage message, List<object?> values, uint streamId, int expectedCount = 4)
     {
         if (message.StreamId != streamId || values.Count != expectedCount ||
-            !Equals(values[3], options.StreamName))
+            values[3] is not string actualStreamName ||
+            !FixedTimeEqualsUtf8(actualStreamName, options.StreamName))
         {
             throw ObsRtmpRejection.Create(ObsRtmpRejectionStage.PublishCommand,
                 ObsRtmpRejectionReason.InvalidPublishRoute, "RTMP application or stream is outside the configured single stream.");
         }
+    }
+
+    private static bool FixedTimeEqualsUtf8(string actual, string expected)
+    {
+        Span<byte> actualHash = stackalloc byte[SHA256.HashSizeInBytes];
+        Span<byte> expectedHash = stackalloc byte[SHA256.HashSizeInBytes];
+        SHA256.HashData(Encoding.UTF8.GetBytes(actual), actualHash);
+        SHA256.HashData(Encoding.UTF8.GetBytes(expected), expectedHash);
+        return CryptographicOperations.FixedTimeEquals(actualHash, expectedHash);
     }
 
     private ValueTask SendCommandAsync(uint streamId, CancellationToken cancellationToken, params object?[] values) =>

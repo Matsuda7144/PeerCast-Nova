@@ -289,6 +289,38 @@ public sealed class NovaReleaseUpdaterTests
         }
     }
 
+    [Fact]
+    public void VerifyVerifiedFileBeforeLaunch_DetectsPostDownloadTamperingAndMissingHash()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), $"peercast-nova-updater-toctou-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var filePath = Path.Combine(tempDir, "PeerCast-Nova-0.8.2-win-x64-setup.exe");
+            var originalBytes = Encoding.UTF8.GetBytes("ORIGINAL-VERIFIED-INSTALLER");
+            var expectedHash = Convert.ToHexString(SHA256.HashData(originalBytes)).ToLowerInvariant();
+            File.WriteAllBytes(filePath, originalBytes);
+
+            var validResult = new NovaUpdateDownloadResult(true, filePath, expectedHash, true, "ok");
+            Assert.True(NovaReleaseUpdater.VerifyVerifiedFileBeforeLaunch(validResult, out var okError));
+            Assert.Null(okError);
+
+            var missingHashResult = validResult with { ExpectedSha256 = null };
+            Assert.False(NovaReleaseUpdater.VerifyVerifiedFileBeforeLaunch(missingHashResult, out var missingHashError));
+            Assert.NotNull(missingHashError);
+
+            var tamperedBytes = originalBytes.ToArray();
+            tamperedBytes[0] ^= 0x01;
+            File.WriteAllBytes(filePath, tamperedBytes);
+            Assert.False(NovaReleaseUpdater.VerifyVerifiedFileBeforeLaunch(validResult, out var tamperedError));
+            Assert.Contains("SHA-256", tamperedError, StringComparison.Ordinal);
+        }
+        finally
+        {
+            Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
     private static HttpResponseMessage JsonResponse(string json) =>
         new(HttpStatusCode.OK)
         {
