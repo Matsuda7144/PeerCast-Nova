@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.8.2] - 2026-12-28
+
 - **多層防御のセキュリティ強化（HTTP / リダイレクト / 自動更新 / `mpv.conf` / RTMP / BBS / 録画ファイル操作）**:
   - ループバック HTTP-FLV 再生エンドポイント（`PcpHttpFlvPlaybackHost`）に `Sec-Fetch-Site` 検証を追加し、`same-origin` / `none` 以外のクロスサイト系リクエストを拒否するようにしました。
   - 更新確認（`NovaReleaseUpdateChecker`）および公式 `libmpv` 自動導入（`LibMpvRuntimeProvisioner`）の自動リダイレクトを無効化し、承認済み GitHub / CDN HTTPS ホスト（ポート 443・認証情報なし・最大 5 回）のみ手動追従するように統一しました。`libmpv` 初期ダウンロード URL も認証情報なし HTTPS を必須化しました。
