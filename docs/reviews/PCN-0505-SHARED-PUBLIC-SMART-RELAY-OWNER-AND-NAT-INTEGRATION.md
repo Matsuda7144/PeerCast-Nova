@@ -76,3 +76,31 @@ OBS source, router or human audio/video acceptance was operated. Bind/map succes
 is not reachability proof. **WAN実機受入未確認** applies. New global endpoint
 discovery/advertising, IPv6 WAN, node SID migration, BCST propagation, seamless
 switching, bandwidth automation and relay-tree/manual-child GUI are not implemented.
+
+## Physical WAN acceptance update (2026-12-29, v0.8.2)
+
+- **Target**: `v0.8.2` (Windows x64, `WanRelayEnabled=true`,
+  `SmartRelayRecoveryEnabled=true`, `AutoPortMapping=true`, `ListenPort=7144`).
+- **Verified on real network / router**:
+  - Automatic port mapping (`Port ● 開放` status) and real inbound TCP reachability
+    to the shared public listener on port `7144` through the router.
+  - Automatic public-route registration on normal playback: receiving a live
+    channel from an upstream peer (`VP 27`, `FLV / 1000 kbps`), relaying to a
+    separate PC (PeerCast Nova) via port `7144` (`↑ 973k / ↓ 973k`, `relays="1"`),
+    and confirming live video/audio playback on the downstream PC.
+  - Relay-tree display of the direct downstream node and RT-4 manual disconnect:
+    the old downstream socket closed cleanly while main-PC playback and the
+    upstream connection remained uninterrupted.
+  - Smart Relay Phase C automatic recovery on the downstream PC: immediately after
+    the manual disconnect, the downstream client reconnected on a new ephemeral
+    port and resumed relaying (`relays="1"`).
+  - Clean stop on the downstream PC: socket released, `relays` returned `1 → 0`,
+    and no new errors appeared in `nova.log`.
+  - Separately on the same day, OBS self-broadcast WAN publishing (on a separate
+    configured WAN port) was confirmed live on YP with 3 external relay peers.
+- **Remaining acceptance limits**:
+  - Real-world capacity refusal (`503` + `HOST` + `QUIT 1003`) acceptance test.
+  - Real PeerCastStation binary acting as a downstream client (this run verified
+    upstream `VP 27` → Nova → downstream Nova).
+  - Router port-mapping release (Unmap) observation on application shutdown.
+  - IPv6 WAN, node SID migration, BCST propagation and seamless switching.
