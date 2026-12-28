@@ -14,7 +14,7 @@
 
 ## 今後の方向性・保留事項（Post-v0.8.2）
 
-- **ネットワーク／リレーの実機検証・拡張**: Smart Relay Phase W（ルーター・PeerCastStation との WAN 実機受入検証）、IPv6 WAN リレー対応、UPnP IGD / NAT-PMP の実機ルーター互換性継続改善
+- **ネットワーク／リレーの実機検証・拡張**: Smart Relay Phase W（基本 WAN 実機受入は `v0.8.2` で確認済み。満員時 `503`/`HOST` 紹介実機・下流 PeerCastStation 相互接続・終了時 Unmap は継続確認）、IPv6 WAN リレー対応、UPnP IGD / NAT-PMP の実機ルーター互換性継続改善
 - **大規模機能（現在保留中）**:
   - マルチトラック／マルチビットレート配信
   - Web UI ダッシュボード
@@ -27,8 +27,9 @@ integrate the existing shared public listener, current Owner/Admission, channel
 directory and central NAT manager with opt-in fixed-port GUI Relay. Recovery
 keeps the public listener but ends old media children before a fresh HEAD.
 Default OFF and next-start connection settings remain explicit. Managed TCP
-coverage is separate from Internet/router/Station/native acceptance:
-**WAN実機受入未確認**. IPv6 WAN, node SID migration and advanced relay GUI remain later work.
+coverage is separate from Internet/router/Station/native acceptance.
+**2026-12-29（`v0.8.2`）に WAN 実機の基本受入を確認済み**: 自動ポート開放（`Port ● 開放`）および共有公開ポート `7144` 経由で、実上流（`VP 27`・`FLV / 1000 kbps`）から受信したチャンネルの別 PC 実再生、リレーツリー表示および RT-4 個別下流切断（メイン PC 視聴・上流維持）、別 PC 側の Phase C 自動再接続、停止時のソケット／リレー枠クリーンアップを確認しました（詳細は [PCN-0505](docs/reviews/PCN-0505-SHARED-PUBLIC-SMART-RELAY-OWNER-AND-NAT-INTEGRATION.md)）。
+満員時 `503`＋`HOST` 紹介実機、下流実 PeerCastStation 相互接続、アプリ終了時 Unmap、IPv6 WAN、node SID migration、advanced relay GUI は引き続き今後の検証／拡張項目です。
 
 ## Smart Relay Phase C
 
